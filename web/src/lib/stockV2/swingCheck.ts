@@ -11,7 +11,7 @@ import {
 } from "./swingV1.ts";
 import { addTradingDays } from "./swingLiveScanner.ts";
 import { roundTripDeliveryCharges, type DeliveryOrderCharges } from "./risk.ts";
-import { istToday } from "../time.ts";
+import { istMinutes, istToday, isTradingDay } from "../time.ts";
 
 export interface SwingCheckLiveQuote {
   ltp: number | null;
@@ -52,12 +52,27 @@ export interface SwingAdvisoryChecks {
   };
 }
 
+export interface LastCompletedEodVerdict {
+  signalDate: string;
+  verdict: "BUY_SETUP" | "NO_TRADE";
+  setupType: "BREAKOUT" | "PULLBACK" | "NONE";
+  entryPrice: number;
+  stopLoss: number;
+  targetPrice: number;
+  volumeRatio: number | null;
+  rsVsNiftyPct: number | null;
+  summaryReason: string;
+}
+
 export interface SwingCheckEvaluation {
   symbol: string;
   name: string | null;
   instrumentKey: string | null;
   checkedAt: string;
   signalDate: string;
+  isIntradayPartial: boolean;
+  intradayNotice: string | null;
+  lastCompletedEod: LastCompletedEodVerdict | null;
   verdict: "BUY_SETUP" | "NO_TRADE";
   setupType: "BREAKOUT" | "PULLBACK" | "NONE";
   entryPrice: number;
@@ -129,46 +144,45 @@ function mergeTodayBar(
   return out;
 }
 
-export function evaluateSingleStockSwingModeB(input: {
-  symbol: string;
-  name?: string | null;
-  instrumentKey?: string | null;
-  stockBars: DailyBar[];
-  niftyBars: DailyBar[];
-  liveQuote?: SwingCheckLiveQuote | null;
-  now?: Date;
-}): SwingCheckEvaluation {
-  const now = input.now ?? new Date();
-  const cfg = SWING_CONFIG_DEFAULTS.MODE_B_10K;
-  const bars = mergeTodayBar(input.stockBars, input.liveQuote, now);
-  const niftyBars = input.niftyBars.slice().sort((a, b) => a.date.localeCompare(b.date));
+export const INTRADAY_PARTIAL_NOTICE =
+  "Intraday Partial Candle — volume is incomplete; re-check after 3:15 PM IST";
 
+interface ModeBSeriesEval {
+  signalDate: string;
+  verdict: "BUY_SETUP" | "NO_TRADE";
+  setupType: "BREAKOUT" | "PULLBACK" | "NONE";
+  entryPrice: number;
+  stopLoss: number;
+  stopPct: number;
+  targetPrice: number;
+  breakevenTrigger: number;
+  riskReward: number;
+  qty: number;
+  capitalAllocated: number;
+  e20Series: (number | null)[];
+  e50Series: (number | null)[];
+  e20: number | null;
+  e50: number | null;
+  volumeRatio: number | null;
+  stockRet10: number | null;
+  niftyRet10: number | null;
+  rsVsNifty: number | null;
+  passedReasons: string[];
+  failedReasons: string[];
+}
+
+function evaluateModeBSeries(
+  bars: DailyBar[],
+  niftyBars: DailyBar[],
+  cfg: (typeof SWING_CONFIG_DEFAULTS)["MODE_B_10K"],
+  now: Date
+): ModeBSeriesEval {
   const passedReasons: string[] = [];
   const failedReasons: string[] = [];
 
   const i = bars.length - 1;
   const latestBar = i >= 0 ? bars[i] : null;
   const signalDate = latestBar?.date ?? istToday(now);
-
-  // Advisory Check 1: NIFTY Trend (50-day EMA)
-  const niftyCloses = niftyBars.map((b) => b.close);
-  const niftyIdx = niftyBars.length - 1;
-  const niftyClose = niftyIdx >= 0 ? r2(niftyCloses[niftyIdx]) : null;
-  const niftyEma50Raw = niftyIdx >= 49 ? emaSeries(niftyCloses, 50)[niftyIdx] : null;
-  const niftyEma50 = niftyEma50Raw !== null ? r2(niftyEma50Raw) : null;
-  const aboveEma50 = niftyClose !== null && niftyEma50 !== null ? niftyClose > niftyEma50 : null;
-  const niftyTrend: SwingAdvisoryChecks["niftyTrend"] = {
-    status: aboveEma50 === null ? "UNAVAILABLE" : aboveEma50 ? "BULLISH" : "BEARISH",
-    aboveEma50,
-    niftyClose,
-    niftyEma50,
-    detail:
-      aboveEma50 === null
-        ? "Insufficient NIFTY 50 daily history for 50-day EMA"
-        : aboveEma50
-        ? `NIFTY 50 (${niftyClose!.toLocaleString("en-IN")}) is above 50-day EMA (${niftyEma50!.toLocaleString("en-IN")})`
-        : `NIFTY 50 (${niftyClose!.toLocaleString("en-IN")}) is below 50-day EMA (${niftyEma50!.toLocaleString("en-IN")})`,
-  };
 
   if (!latestBar || bars.length < 50) {
     failedReasons.push(`Need at least 50 daily candles (got ${bars.length})`);
@@ -181,6 +195,8 @@ export function evaluateSingleStockSwingModeB(input: {
   const highs = bars.map((b) => b.high);
   const lows = bars.map((b) => b.low);
   const volumes = bars.map((b) => b.volume);
+  const niftyCloses = niftyBars.map((b) => b.close);
+  const niftyIdx = niftyBars.length - 1;
 
   const e20Series = emaSeries(closes, 20);
   const e50Series = emaSeries(closes, 50);
@@ -259,7 +275,7 @@ export function evaluateSingleStockSwingModeB(input: {
     }
   }
 
-  // Gate F & Structural Levels / Costs
+  // Gate F & Structural Levels
   const qty = entryPrice > 0 ? Math.floor(cfg.allocationPerTrade / entryPrice) : 0;
   if (latestBar && bars.length >= 50 && qty <= 0) {
     failedReasons.push(`Cannot size >= 1 share within ₹${cfg.allocationPerTrade.toLocaleString("en-IN")}`);
@@ -283,6 +299,121 @@ export function evaluateSingleStockSwingModeB(input: {
   const riskReward =
     entryPrice > stopLoss ? r2((targetPrice - entryPrice) / (entryPrice - stopLoss)) : cfg.targetMultiplier;
   const capitalAllocated = r2(qty * entryPrice);
+
+  return {
+    signalDate,
+    verdict: failedReasons.length === 0 ? "BUY_SETUP" : "NO_TRADE",
+    setupType,
+    entryPrice,
+    stopLoss,
+    stopPct,
+    targetPrice,
+    breakevenTrigger,
+    riskReward,
+    qty,
+    capitalAllocated,
+    e20Series,
+    e50Series,
+    e20,
+    e50,
+    volumeRatio,
+    stockRet10,
+    niftyRet10,
+    rsVsNifty,
+    passedReasons,
+    failedReasons,
+  };
+}
+
+export function evaluateSingleStockSwingModeB(input: {
+  symbol: string;
+  name?: string | null;
+  instrumentKey?: string | null;
+  stockBars: DailyBar[];
+  niftyBars: DailyBar[];
+  liveQuote?: SwingCheckLiveQuote | null;
+  now?: Date;
+}): SwingCheckEvaluation {
+  const now = input.now ?? new Date();
+  const cfg = SWING_CONFIG_DEFAULTS.MODE_B_10K;
+  const bars = mergeTodayBar(input.stockBars, input.liveQuote, now);
+  const niftyBars = input.niftyBars.slice().sort((a, b) => a.date.localeCompare(b.date));
+
+  const todayYmd = istToday(now);
+  const istMins = istMinutes(now).minutes;
+  const tradingDay = isTradingDay(todayYmd);
+  const isIntradayPartial = tradingDay && istMins >= 9 * 60 + 15 && istMins < 15 * 60 + 15;
+  const intradayNotice = isIntradayPartial ? INTRADAY_PARTIAL_NOTICE : null;
+  const todaySessionCompleted = !tradingDay || istMins >= 15 * 60 + 30;
+
+  const liveEval = evaluateModeBSeries(bars, niftyBars, cfg, now);
+  const {
+    signalDate,
+    verdict,
+    setupType,
+    entryPrice,
+    stopLoss,
+    stopPct,
+    targetPrice,
+    breakevenTrigger,
+    riskReward,
+    qty,
+    capitalAllocated,
+    e20Series,
+    e50Series,
+    e20,
+    e50,
+    volumeRatio,
+    stockRet10,
+    niftyRet10,
+    rsVsNifty,
+    passedReasons,
+    failedReasons,
+  } = liveEval;
+  const i = bars.length - 1;
+  const latestBar = i >= 0 ? bars[i] : null;
+
+  // Evaluate most recent closed EOD candle independently of ongoing intraday session
+  const completedStockBars = todaySessionCompleted ? bars : bars.filter((b) => b.date < todayYmd);
+  const completedNiftyBars = todaySessionCompleted ? niftyBars : niftyBars.filter((b) => b.date < todayYmd);
+  let lastCompletedEod: LastCompletedEodVerdict | null = null;
+  if (completedStockBars.length > 0) {
+    const eodEval = evaluateModeBSeries(completedStockBars, completedNiftyBars, cfg, now);
+    lastCompletedEod = {
+      signalDate: eodEval.signalDate,
+      verdict: eodEval.verdict,
+      setupType: eodEval.setupType,
+      entryPrice: eodEval.entryPrice,
+      stopLoss: eodEval.stopLoss,
+      targetPrice: eodEval.targetPrice,
+      volumeRatio: eodEval.volumeRatio,
+      rsVsNiftyPct: eodEval.rsVsNifty !== null ? r2(eodEval.rsVsNifty * 100) : null,
+      summaryReason:
+        eodEval.verdict === "BUY_SETUP"
+          ? `Qualified all Mode B gates (${eodEval.setupType}) on EOD close`
+          : eodEval.failedReasons[0] ?? "Did not qualify Mode B criteria",
+    };
+  }
+
+  // Advisory Check 1: NIFTY Trend (50-day EMA)
+  const niftyCloses = niftyBars.map((b) => b.close);
+  const niftyIdx = niftyBars.length - 1;
+  const niftyClose = niftyIdx >= 0 ? r2(niftyCloses[niftyIdx]) : null;
+  const niftyEma50Raw = niftyIdx >= 49 ? emaSeries(niftyCloses, 50)[niftyIdx] : null;
+  const niftyEma50 = niftyEma50Raw !== null ? r2(niftyEma50Raw) : null;
+  const aboveEma50 = niftyClose !== null && niftyEma50 !== null ? niftyClose > niftyEma50 : null;
+  const niftyTrend: SwingAdvisoryChecks["niftyTrend"] = {
+    status: aboveEma50 === null ? "UNAVAILABLE" : aboveEma50 ? "BULLISH" : "BEARISH",
+    aboveEma50,
+    niftyClose,
+    niftyEma50,
+    detail:
+      aboveEma50 === null
+        ? "Insufficient NIFTY 50 daily history for 50-day EMA"
+        : aboveEma50
+        ? `NIFTY 50 (${niftyClose!.toLocaleString("en-IN")}) is above 50-day EMA (${niftyEma50!.toLocaleString("en-IN")})`
+        : `NIFTY 50 (${niftyClose!.toLocaleString("en-IN")}) is below 50-day EMA (${niftyEma50!.toLocaleString("en-IN")})`,
+  };
 
   const estimatedDeliveryCosts =
     qty > 0 && entryPrice > 0 && targetPrice > 0
@@ -355,7 +486,10 @@ export function evaluateSingleStockSwingModeB(input: {
     instrumentKey: input.instrumentKey ?? null,
     checkedAt: now.toISOString(),
     signalDate,
-    verdict: failedReasons.length === 0 ? "BUY_SETUP" : "NO_TRADE",
+    isIntradayPartial,
+    intradayNotice,
+    lastCompletedEod,
+    verdict,
     setupType,
     entryPrice,
     stopLoss,

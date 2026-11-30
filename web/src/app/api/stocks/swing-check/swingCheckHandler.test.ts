@@ -293,4 +293,86 @@ describe("POST /api/stocks/swing-check", () => {
     const checkedAfterDel = await checkRes3.json();
     assert.equal(checkedAfterDel.savedPick, null);
   });
+
+  it("7. flags Intraday Partial Candle during 09:15-15:15 IST and returns separate Last Completed EOD verdict", async () => {
+    // 2026-11-30 is Monday trading day; 05:17 UTC = 10:47 IST (inside 09:15-15:15 IST intraday window)
+    const intradayNow = new Date("2026-11-30T05:17:00.000Z");
+    const closedStockBars = makeBars(65, 400, 2, 400_000, 2.0); // dates through ~2026-10-18 (< 2026-11-30) -> strong EOD BUY_SETUP
+    const niftyBars = makeBars(65, 24000, 10, 1_000_000, 1.0);
+
+    const res = await handleSwingCheck(
+      authedReq("http://localhost/api/stocks/swing-check", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ symbol: "BEL" }),
+      }),
+      {
+        now: intradayNow,
+        resolveSymbolFn: async (sym) => ({
+          symbol: sym,
+          name: "Bharat Electronics Ltd",
+          exchange: "NSE",
+          instrumentKey: "NSE_EQ|INE263A01024",
+          kind: "EQUITY",
+        }),
+        fetchMarketInputsFn: async () => ({
+          stockBars: closedStockBars,
+          niftyBars,
+          // Live morning partial quote has low morning volume (0.2x) causing intraday NO_TRADE on vol
+          liveQuote: {
+            ltp: 530,
+            open: 528,
+            high: 531,
+            low: 527,
+            volume: 80_000,
+            exchangeTimestamp: "2026-11-30T10:46:00+05:30",
+            sessionDate: "2026-11-30",
+          },
+        }),
+      },
+    );
+
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.isIntradayPartial, true);
+    assert.equal(
+      body.intradayNotice,
+      "Intraday Partial Candle — volume is incomplete; re-check after 3:15 PM IST",
+    );
+    assert.equal(body.signalDate, "2026-11-30");
+    assert.equal(body.verdict, "NO_TRADE"); // morning partial vol fails 1.3x
+    assert.ok(body.lastCompletedEod);
+    assert.equal(body.lastCompletedEod.verdict, "BUY_SETUP"); // closed EOD bar passed cleanly
+    assert.equal(body.lastCompletedEod.setupType, "BREAKOUT");
+    assert.ok(body.lastCompletedEod.signalDate < "2026-11-30");
+
+    // After 15:30 IST (10:10 UTC = 15:40 IST): NOT partial intraday anymore
+    clearSwingCheckCache();
+    const afterCloseRes = await handleSwingCheck(
+      authedReq("http://localhost/api/stocks/swing-check", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ symbol: "BEL" }),
+      }),
+      {
+        now: new Date("2026-11-30T10:10:00.000Z"),
+        resolveSymbolFn: async (sym) => ({
+          symbol: sym,
+          name: "Bharat Electronics Ltd",
+          exchange: "NSE",
+          instrumentKey: "NSE_EQ|INE263A01024",
+          kind: "EQUITY",
+        }),
+        fetchMarketInputsFn: async () => ({
+          stockBars: closedStockBars,
+          niftyBars,
+          liveQuote: null,
+        }),
+      },
+    );
+    const afterCloseBody = await afterCloseRes.json();
+    assert.equal(afterCloseBody.isIntradayPartial, false);
+    assert.equal(afterCloseBody.intradayNotice, null);
+    assert.equal(afterCloseBody.lastCompletedEod?.verdict, "BUY_SETUP");
+  });
 });

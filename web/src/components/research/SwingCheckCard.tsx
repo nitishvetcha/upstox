@@ -224,6 +224,9 @@ export function SwingCheckCard() {
               <Badge tone={result.verdict === "BUY_SETUP" ? "bull" : "warn"}>
                 {result.verdict === "BUY_SETUP" ? `BUY SETUP (${result.setupType})` : "NO TRADE"}
               </Badge>
+              {result.isIntradayPartial && result.intradayNotice && (
+                <Badge tone="warn">{result.intradayNotice}</Badge>
+              )}
               {result.savedPick && (
                 <Badge tone="bull">
                   Saved · {fmtIstStamp(result.savedPick.savedAt)}
@@ -320,6 +323,29 @@ export function SwingCheckCard() {
               )}
             </div>
           </div>
+
+          {/* Compact Last Completed EOD Verdict */}
+          {result.lastCompletedEod && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-3 py-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-zinc-300">
+                  Last Completed EOD ({result.lastCompletedEod.signalDate}):
+                </span>
+                <Badge tone={result.lastCompletedEod.verdict === "BUY_SETUP" ? "bull" : "neutral"}>
+                  {result.lastCompletedEod.verdict === "BUY_SETUP"
+                    ? `BUY SETUP (${result.lastCompletedEod.setupType})`
+                    : "NO TRADE"}
+                </Badge>
+                <span className="font-mono text-zinc-300">
+                  Close ₹{result.lastCompletedEod.entryPrice.toFixed(2)} · SL ₹{result.lastCompletedEod.stopLoss.toFixed(2)} · T ₹{result.lastCompletedEod.targetPrice.toFixed(2)}
+                  {result.lastCompletedEod.volumeRatio != null
+                    ? ` · Vol ${result.lastCompletedEod.volumeRatio}x`
+                    : ""}
+                </span>
+              </div>
+              <span className="text-zinc-400">{result.lastCompletedEod.summaryReason}</span>
+            </div>
+          )}
 
           {/* Read-Only Advisory Checks */}
           <div className="border-t border-zinc-800/80 pt-2.5">
