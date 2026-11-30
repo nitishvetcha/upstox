@@ -11,7 +11,7 @@ const journalDir = path.join(tmp, "recommendations");
 process.env.SAVED_PICKS_FILE = picksFile;
 process.env.RECOMMENDATION_STORE_DIR = journalDir;
 
-const { pickFromStock, pickFromContract, stockProvenance, contractProvenance } = await import("./savedPickMapping.ts");
+const { pickFromStock, pickFromContract, pickFromSwingPick, stockProvenance, contractProvenance } = await import("./savedPickMapping.ts");
 process.env.OPERATOR_TOKEN = "test-operator-token-0123456789abcdef";
 const __TOKEN = process.env.OPERATOR_TOKEN;
 function authed(r: Request): Request { const h = new Headers(r.headers); h.set("authorization", "Bearer " + __TOKEN); return new Request(r, { headers: h }); }
@@ -189,4 +189,61 @@ test("I-5 both cards persist and list back in order", async () => {
   await POST(post(pickFromContract(contractBase)));
   const list = (await (await GET()).json()) as { picks: Array<{ instrument: string }> };
   assert.deepEqual(list.picks.map((p) => p.instrument), ["RELIANCE", "NIFTY 2026-11-12 24500 CE"]);
+});
+
+test("I-6 pickFromSwingPick saves ₹10k swing pick with savedAt, non-intraday flag, and dedup", async () => {
+  const mapped = pickFromSwingPick({
+    symbol: "BEL",
+    setupType: "BREAKOUT",
+    signalDate: "2026-11-30",
+    referenceEntry: 310.5,
+    qty: 32,
+    capitalAllocated: 9936,
+    stopLoss: 298.0,
+    target: 341.75,
+    breakevenTrigger: 329.25,
+    maxExitDate: "2026-12-21",
+  });
+  const res1 = await POST(post(mapped));
+  assert.equal(res1.status, 201);
+  const { pick } = (await res1.json()) as {
+    pick: { instrument: string; savedAt: string; isIntraday: boolean; isCompleted: boolean; statusLabel: string; note: string };
+  };
+  assert.equal(pick.instrument, "BEL");
+  assert.ok(Date.parse(pick.savedAt) > 0);
+  assert.equal(pick.isIntraday, false);
+  assert.equal(pick.isCompleted, false);
+  assert.match(pick.statusLabel, /NOT VALIDATED/);
+  assert.match(pick.note, /Swing-V1 Mode B \(₹10k\).*BREAKOUT.*Qty 32.*Signal 2026-11-30.*Max Exit 2026-12-21/);
+
+  const resDup = await POST(post(mapped));
+  assert.equal(resDup.status, 409);
+});
+
+test("I-7 pickFromSwingPick saves ₹10k Swing-V1 Mode B pick through API with timestamp and stays NOT VALIDATED", async () => {
+  const input = pickFromSwingPick({
+    symbol: "BEL",
+    setupType: "BREAKOUT",
+    signalDate: "2026-11-27",
+    referenceEntry: 300,
+    qty: 33,
+    capitalAllocated: 9900,
+    stopLoss: 288,
+    target: 330,
+    breakevenTrigger: 318,
+    maxExitDate: "2026-12-18",
+  });
+  assert.equal("validation" in input, false);
+  const res = await POST(post(input));
+  assert.equal(res.status, 201);
+  const { pick } = (await res.json()) as {
+    pick: { instrument: string; source: string; validation: string; isIntraday: boolean; savedAt: string; note: string };
+  };
+  assert.equal(pick.instrument, "BEL");
+  assert.equal(pick.source, "RESEARCH");
+  assert.equal(pick.validation, "NOT_VALIDATED");
+  assert.equal(pick.isIntraday, false);
+  assert.ok(Date.parse(pick.savedAt) > 0);
+  assert.match(pick.note, /Swing-V1 Mode B \(₹10k\)/);
+  assert.match(pick.note, /Max Exit 2026-12-18/);
 });

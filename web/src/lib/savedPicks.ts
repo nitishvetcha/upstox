@@ -65,6 +65,39 @@ export function validatePick(input: PickInput): string[] {
 }
 
 // Persistence: a single JSON file, written atomically. The path is supplied by the caller (never the journal path).
+export function defaultSavedPicksFile(): string {
+  if (process.env.SAVED_PICKS_FILE) return process.env.SAVED_PICKS_FILE;
+  const isTest =
+    process.env.NODE_ENV === "test" ||
+    process.argv.some((a) => a.includes(".test.") || a.includes("/test/") || a.includes("test-runner"));
+  return path.join(process.cwd(), isTest ? ".test-data" : ".data", "saved-picks", "picks.json");
+}
+
+export function findSwingPickMatch(
+  picks: SavedPick[],
+  swingPick: { symbol: string; referenceEntry: number; stopLoss: number; target: number; signalDate?: string }
+): SavedPick | null {
+  const sym = swingPick.symbol.trim().toUpperCase();
+  const signalTag = swingPick.signalDate ? `Signal ${swingPick.signalDate}` : null;
+  for (let i = picks.length - 1; i >= 0; i--) {
+    const p = picks[i];
+    if (p.instrument.trim().toUpperCase() !== sym || p.instrumentType !== "STOCK" || p.direction !== "LONG") {
+      continue;
+    }
+    const isSwing = (p.note ?? "").toLowerCase().includes("swing");
+    if (!isSwing) continue;
+    if (signalTag && (p.note ?? "").includes(signalTag)) return p;
+    if (
+      p.entry === swingPick.referenceEntry &&
+      p.stopLoss === swingPick.stopLoss &&
+      p.targets?.[0] === swingPick.target
+    ) {
+      return p;
+    }
+  }
+  return null;
+}
+
 export function loadPicks(file: string): SavedPick[] {
   try {
     const raw = fs.readFileSync(file, "utf8");

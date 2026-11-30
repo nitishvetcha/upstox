@@ -84,8 +84,9 @@ test("SP-8. corrupt file is treated as empty, not as an error that drops other d
 test("SP-9. isIntradayPick correctly identifies intraday stocks vs long-term investments", () => {
   // Stock from intraday momentum screener
   assert.equal(isIntradayPick({ instrumentType: "STOCK", note: "Saved from stock opportunity card" }), true);
-  // Stock marked as long-term accumulation
+  // Long-term accumulation and Swing-V1 Mode B stay active across sessions
   assert.equal(isIntradayPick({ instrumentType: "STOCK", note: "Long-term accumulation setup (BUY). Fundamental Score: 85/100." }), false);
+  assert.equal(isIntradayPick({ instrumentType: "STOCK", note: "Swing-V1 Mode B (₹10k) · BREAKOUT · Qty 33" }), false);
   // Multi-month holding
   assert.equal(isIntradayPick({ instrumentType: "STOCK", note: "Multi-months+ holding" }), false);
   // Standard option without intraday tag is positional/expiry based

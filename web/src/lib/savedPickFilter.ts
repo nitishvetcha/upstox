@@ -55,8 +55,13 @@ export function istDay(d: Date): string {
 export function isIntradayPick(p: { instrumentType: string; note?: string }): boolean {
   const note = (p.note ?? "").toLowerCase();
   if (p.instrumentType === "STOCK") {
-    // If explicitly marked as long-term or accumulation, it is swing/investment
-    if (note.includes("long-term") || note.includes("accumulation") || note.includes("months+")) {
+    // Swing-V1, long-term, and accumulation picks remain active across sessions until target/stop/max-exit
+    if (
+      note.includes("swing") ||
+      note.includes("long-term") ||
+      note.includes("accumulation") ||
+      note.includes("months+")
+    ) {
       return false;
     }
     return true;

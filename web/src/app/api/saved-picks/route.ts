@@ -1,8 +1,8 @@
 import { requireOperator } from "../../../lib/operatorSession.ts";
 // Saved picks API. Stores user-selected picks in their own file. Never touches the recommendation journal.
 export const dynamic = "force-dynamic";
-import * as path from "node:path";
 import {
+  defaultSavedPicksFile,
   loadPicks,
   savePick,
   removePick,
@@ -14,7 +14,7 @@ import {
 } from "../../../lib/savedPicks.ts";
 
 function picksFile(): string {
-  return process.env.SAVED_PICKS_FILE || path.join(process.cwd(), ".data", "saved-picks", "picks.json");
+  return defaultSavedPicksFile();
 }
 
 export async function GET(req: Request) {

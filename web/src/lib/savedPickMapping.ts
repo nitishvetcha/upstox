@@ -43,6 +43,19 @@ export interface ContractCardInput {
   isMultiLeg?: boolean | null;
 }
 
+export interface SwingCardInput {
+  symbol: string;
+  setupType: "BREAKOUT" | "PULLBACK";
+  signalDate: string;
+  referenceEntry: number;
+  qty: number;
+  capitalAllocated: number;
+  stopLoss: number;
+  target: number;
+  breakevenTrigger: number;
+  maxExitDate: string;
+}
+
 export interface Provenance {
   source: PickSource;
   reason: string;
@@ -82,6 +95,23 @@ export function pickFromStock(s: StockCardInput): PickInput {
     targets: [s.target1, s.target2].filter(finite),
     source: prov.source,
     note: `Saved from stock opportunity card. Data: ${prov.source} (${prov.reason}). Not a validated signal.`,
+  };
+}
+
+export function pickFromSwingPick(s: SwingCardInput): PickInput {
+  const qtyLabel = finite(s.qty) ? ` · Qty ${s.qty} (₹${Math.round(s.capitalAllocated).toLocaleString("en-IN")})` : "";
+  const beLabel = finite(s.breakevenTrigger) ? ` · BE ₹${s.breakevenTrigger.toFixed(2)}` : "";
+  const maxExitLabel = s.maxExitDate ? ` · Max Exit ${s.maxExitDate}` : "";
+  const signalLabel = s.signalDate ? ` · Signal ${s.signalDate}` : "";
+  return {
+    instrument: s.symbol,
+    instrumentType: "STOCK",
+    direction: "LONG",
+    entry: finite(s.referenceEntry) ? s.referenceEntry : null,
+    stopLoss: finite(s.stopLoss) ? s.stopLoss : null,
+    targets: finite(s.target) ? [s.target] : [],
+    source: "RESEARCH",
+    note: `Swing-V1 Mode B (₹10k) · ${s.setupType}${qtyLabel}${signalLabel}${beLabel}${maxExitLabel}. Not a validated signal.`,
   };
 }
 
