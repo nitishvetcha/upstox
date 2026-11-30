@@ -6,6 +6,7 @@ import {
   loadPicks,
   savePick,
   removePick,
+  updatePickFill,
   statusLabel,
   isPickCompleted,
   isIntradayPick,
@@ -54,6 +55,37 @@ export async function POST(request: Request) {
   if (!r.ok) return Response.json({ error: "validation failed", details: r.errors }, { status: 422 });
   const checkpointed = await checkpointSavedPicks(loadPicks(file));
   return Response.json({ pick: { ...r.pick, statusLabel: statusLabel(r.pick), isIntraday: isIntradayPick(r.pick), isCompleted: isPickCompleted(r.pick) }, checkpointed }, { status: 201 });
+}
+
+export async function PATCH(request: Request) {
+  const __refused = requireOperator(request);
+  if (__refused) return __refused;
+  let body: { id?: unknown; entry?: unknown; quantity?: unknown };
+  try {
+    body = (await request.json()) as { id?: unknown; entry?: unknown; quantity?: unknown };
+  } catch {
+    return Response.json({ error: "invalid JSON" }, { status: 400 });
+  }
+  const id = typeof body?.id === "string" ? body.id.trim() : "";
+  if (!id) return Response.json({ error: "id required" }, { status: 400 });
+
+  const file = picksFile();
+  await restoreSavedPicksIfMissing(file);
+  const res = updatePickFill(file, id, {
+    entry: body.entry !== undefined ? (body.entry === null ? null : Number(body.entry)) : undefined,
+    quantity: body.quantity !== undefined ? (body.quantity === null ? null : Number(body.quantity)) : undefined,
+  });
+  if (!res.ok) return Response.json({ error: res.error }, { status: res.status });
+  const checkpointed = await checkpointSavedPicks(loadPicks(file));
+  return Response.json({
+    pick: {
+      ...res.pick,
+      statusLabel: statusLabel(res.pick),
+      isIntraday: isIntradayPick(res.pick),
+      isCompleted: isPickCompleted(res.pick),
+    },
+    checkpointed,
+  });
 }
 
 export async function DELETE(request: Request) {

@@ -324,3 +324,78 @@ test("completed intraday trades from previous sessions are auto-archived and cle
   await act(async () => root.unmount());
 });
 
+test("renders LIVE PRICE & P&L, MILESTONE & TIME, Caution summary separation, and inline fill edit PATCH", async () => {
+  let savedPickState = {
+    id: "p-swing",
+    savedAt: "2026-11-30T04:30:00.000Z",
+    instrument: "BEL",
+    instrumentType: "STOCK",
+    direction: "LONG",
+    entry: 300,
+    quantity: 33,
+    stopLoss: 288,
+    targets: [330],
+    source: "RESEARCH",
+    note: "Swing-V1 Mode B (₹10k) · BREAKOUT · Qty 33 · Signal 2026-11-30 · BE ₹318.00 · Max Exit 2026-12-18",
+    validation: "NOT_VALIDATED",
+    statusLabel: "NOT VALIDATED",
+    isCompleted: false,
+    isIntraday: false,
+  };
+  let patchedBody: Record<string, unknown> | null = null;
+
+  g.fetch = async (url: string | URL, init?: RequestInit) => {
+    const urlStr = String(url);
+    if (init?.method === "PATCH") {
+      patchedBody = JSON.parse(String(init.body));
+      savedPickState = {
+        ...savedPickState,
+        entry: Number(patchedBody?.entry),
+        quantity: Number(patchedBody?.quantity),
+      };
+      return new Response(JSON.stringify({ pick: savedPickState }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (urlStr.includes("/api/saved-picks/quotes")) {
+      return new Response(JSON.stringify({ quotes: {} }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ picks: [savedPickState] }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+
+  const { container, root } = await mount();
+  await settle();
+
+  assert.match(container.textContent ?? "", /LIVE PRICE & P&L/);
+  assert.match(container.textContent ?? "", /MILESTONE & TIME/);
+  assert.match(container.textContent ?? "", /Day 1 \/ 15/);
+  assert.match(container.textContent ?? "", /BE \(\+1\.5R\): ₹318/);
+  assert.match(container.textContent ?? "", /Max Exit: 2026-12-18/);
+
+  const editBtn = container.querySelector('button[aria-label="Edit fill for BEL"]') as HTMLButtonElement | null;
+  assert.ok(editBtn, "inline Edit fill button is present");
+  await click(editBtn!);
+  await settle();
+
+  const entryInput = container.querySelector('input[aria-label="Edit fill entry for BEL"]') as HTMLInputElement | null;
+  const qtyInput = container.querySelector('input[aria-label="Edit quantity for BEL"]') as HTMLInputElement | null;
+  assert.ok(entryInput && qtyInput, "inline entry and quantity inputs are rendered");
+
+  // Trigger Save Fill
+  const saveFillBtn = clickButton(container, /Save Fill/);
+  assert.ok(saveFillBtn, "Save Fill button is present");
+  await click(saveFillBtn!);
+  await settle();
+
+  assert.ok(patchedBody, "PATCH /api/saved-picks body captured");
+  const body = patchedBody as Record<string, unknown>;
+  assert.equal(body.id, "p-swing");
+  assert.equal(body.entry, 300);
+  assert.equal(body.quantity, 33);
+  await act(async () => root.unmount());
+});
+

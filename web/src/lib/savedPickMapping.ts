@@ -110,6 +110,7 @@ export function pickFromSwingPick(s: SwingCardInput): PickInput {
     instrumentType: "STOCK",
     direction: "LONG",
     entry: finite(s.referenceEntry) ? s.referenceEntry : null,
+    quantity: finite(s.qty) && s.qty > 0 ? Math.round(s.qty) : null,
     stopLoss: finite(s.stopLoss) ? s.stopLoss : null,
     targets: finite(s.target) ? [s.target] : [],
     source: "RESEARCH",

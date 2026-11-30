@@ -28,6 +28,7 @@ export interface SavedPick {
   instrumentType: "INDEX" | "STOCK" | "INDEX_OPTION" | "STOCK_OPTION" | "OTHER";
   direction: "LONG" | "SHORT";
   entry?: number | null;
+  quantity?: number | null;
   stopLoss?: number | null;
   targets?: number[];
   source: PickSource;         // where the price data came from
@@ -55,6 +56,9 @@ export function validatePick(input: PickInput): string[] {
   if (!SOURCES.includes(input.source)) errs.push("source must be MOCK, LIVE or RESEARCH");
   if (input.direction !== "LONG" && input.direction !== "SHORT") errs.push("direction must be LONG or SHORT");
   if (input.entry != null && !(input.entry > 0)) errs.push("entry must be positive");
+  if (input.quantity != null && (typeof input.quantity !== "number" || !Number.isFinite(input.quantity) || !Number.isInteger(input.quantity) || input.quantity <= 0)) {
+    errs.push("quantity must be a positive integer");
+  }
   if (input.stopLoss != null && !(input.stopLoss > 0)) errs.push("stopLoss must be positive");
   if (input.entry != null && input.stopLoss != null) {
     if (input.direction === "LONG" && input.stopLoss >= input.entry) errs.push("LONG stop must be below entry");
@@ -148,6 +152,54 @@ export function removePick(file: string, id: string): boolean {
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
   fs.renameSync(tmp, file);
   return true;
+}
+
+export type UpdatePickFillResult =
+  | { ok: true; pick: SavedPick }
+  | { ok: false; error: string; status: number };
+
+export function updatePickFill(
+  file: string,
+  id: string,
+  patch: { entry?: number | null; quantity?: number | null },
+): UpdatePickFillResult {
+  const all = loadPicks(file);
+  const idx = all.findIndex((p) => p.id === id);
+  if (idx === -1) return { ok: false, error: "not found", status: 404 };
+
+  const current = all[idx];
+  const nextEntry = patch.entry !== undefined ? patch.entry : current.entry ?? null;
+  const nextQuantity = patch.quantity !== undefined ? patch.quantity : current.quantity ?? null;
+
+  if (nextEntry != null && (typeof nextEntry !== "number" || !Number.isFinite(nextEntry) || nextEntry <= 0)) {
+    return { ok: false, error: "entry must be positive", status: 422 };
+  }
+  if (
+    nextQuantity != null &&
+    (typeof nextQuantity !== "number" || !Number.isFinite(nextQuantity) || !Number.isInteger(nextQuantity) || nextQuantity <= 0)
+  ) {
+    return { ok: false, error: "quantity must be a positive integer", status: 422 };
+  }
+  if (nextEntry != null && current.stopLoss != null) {
+    if (current.direction === "LONG" && current.stopLoss >= nextEntry) {
+      return { ok: false, error: "LONG stop must be below entry", status: 422 };
+    }
+    if (current.direction === "SHORT" && current.stopLoss <= nextEntry) {
+      return { ok: false, error: "SHORT stop must be above entry", status: 422 };
+    }
+  }
+
+  const updated: SavedPick = {
+    ...current,
+    entry: nextEntry,
+    quantity: nextQuantity,
+  };
+  all[idx] = updated;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(all, null, 2));
+  fs.renameSync(tmp, file);
+  return { ok: true, pick: updated };
 }
 
 /**
