@@ -235,6 +235,19 @@ async function fetchDailyBarsFromUpstox(
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
+const SWING_ETFS = [
+  { symbol: "GOLDBEES", instrumentKey: "NSE_EQ|INF204KB17I5" },
+  { symbol: "SILVERBEES", instrumentKey: "NSE_EQ|INF204KC1402" },
+];
+
+export function resolveSwingInstrumentKey(symbol: string): string | null {
+  const upper = symbol.trim().toUpperCase();
+  const match =
+    ALL_LIQUID_CONSTITUENTS.find((c) => c.symbol.toUpperCase() === upper) ??
+    SWING_ETFS.find((c) => c.symbol.toUpperCase() === upper);
+  return match?.instrumentKey ?? null;
+}
+
 /** Run live EOD Swing V1 Mode B scan across ALL_LIQUID_CONSTITUENTS and persist result. */
 export async function runLiveSwingScan(now = new Date()): Promise<SwingScanResult> {
   const token = await getAccessToken();
@@ -258,10 +271,6 @@ export async function runLiveSwingScan(now = new Date()): Promise<SwingScanResul
   const niftyBars = await fetchDailyBarsFromUpstox(token, "NSE_INDEX|Nifty 50", toDate, fromDate);
   const stockData = new Map<string, DailyBar[]>();
 
-  const SWING_ETFS = [
-    { symbol: "GOLDBEES", instrumentKey: "NSE_EQ|INF204KB17I5" },
-    { symbol: "SILVERBEES", instrumentKey: "NSE_EQ|INF204KC1402" },
-  ];
   const universe = [...ALL_LIQUID_CONSTITUENTS, ...SWING_ETFS];
 
   // Fetch in batches of 10 with 150ms spacing to respect Upstox rate limits

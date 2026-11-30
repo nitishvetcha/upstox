@@ -2,8 +2,23 @@
 // No I/O, no clocks. Everything here is SIMULATION math, never a broker interaction.
 import type { PaperTradeLeg } from "./paperTypes.ts";
 import { costsFor, type Fill, type TradeCosts, type TransactionCostConfig } from "./services/transactionCosts.ts";
+import { roundTripDeliveryCharges } from "./stockV2/risk.ts";
 
 export const r2 = (n: number): number => Math.round(n * 100) / 100;
+
+export function deliveryCostsAsTradeCosts(entryFill: number, exitFill: number, qty: number): TradeCosts {
+  const d = roundTripDeliveryCharges("LONG", entryFill, exitFill, qty);
+  return {
+    brokerage: r2(d.brokerage),
+    stt: r2(d.stt),
+    exchangeCharges: r2(d.exchange),
+    gst: r2(d.gst),
+    sebiCharges: r2(d.sebi),
+    stampDuty: r2(d.stamp),
+    dpCharge: r2(d.dpCharge),
+    totalCosts: r2(d.total),
+  };
+}
 
 // IST calendar date (YYYY-MM-DD) of an instant. Day boundaries must not depend on the server's time zone.
 export function istDay(at: string | Date): string {

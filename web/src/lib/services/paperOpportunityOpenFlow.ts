@@ -92,7 +92,10 @@ async function attemptCommodityOpen(id: string, opp: PaperOpportunity, earlyFact
   if (!cb.allowed) return finish(id, decideOpen({ ...earlyFacts, circuitBreakerRejected: cb.reason }));
 
   const snapshot = await openDeps.getSnapshot(commodity);
-  const provenance = serverProvenance({ ...snapshot.sources, breadth: { status: snapshot.breadth?.status ?? null, source: snapshot.sources.breadth } } as never);
+  const provenance = serverProvenance(
+    { ...snapshot.sources, breadth: { status: snapshot.breadth?.status ?? null, source: snapshot.sources.breadth } } as never,
+    { requireBreadth: false },
+  );
   if (!provenance.ok) return finish(id, decideOpen({ ...earlyFacts, provenance }));
 
   const candidate = matchCandidate(evaluateOptionsOpportunity(snapshot, opp.underlying, now).topOpportunities, opp);

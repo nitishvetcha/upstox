@@ -14,8 +14,14 @@ import {
 import {
   createPaperOpportunity,
 } from "./paperOpportunityMonitor.ts";
-import type { ContractOpportunity, OptionsOpportunityResult } from "../engine/opportunityEngine.ts";
-import { OPPORTUNITY_ENGINE_VERSION } from "../engine/opportunityEngine.ts";
+import {
+  evaluateOptionsOpportunity,
+  validateSpreadIntegrity,
+  OPPORTUNITY_ENGINE_VERSION,
+  type ContractOpportunity,
+  type OptionsOpportunityResult,
+} from "../engine/opportunityEngine.ts";
+import { COMMODITIES, getUnderlyingInstrument, isCommodityId } from "./instrumentRegistry.ts";
 import { STOCK_OPPORTUNITY_VERSION } from "../engine/stockOpportunityEngine.ts";
 import type { StockOpportunity, StockOpportunityResult } from "../engine/stockOpportunityEngine.ts";
 import { commodityMarketStatus, tradeFreshnessOf } from "../time.ts";
@@ -35,8 +41,12 @@ export interface LiveCollectionRun {
   rejectedCount: number;
   niftyCount: number;
   bankNiftyCount: number;
+  finniftyCount?: number;
+  sensexCount?: number;
   crudeOilCount?: number;
   naturalGasCount?: number;
+  goldmCount?: number;
+  silvermCount?: number;
   stockCount: number;
   durationMs: number;
   errors: string[];
@@ -89,21 +99,60 @@ function identityKey(
   stop: number,
   target1: number,
   strategyVersion: string,
+  legs?: PaperOpportunity["legs"],
 ): string {
-  return [underlying, instrumentKey ?? "stock", direction, strategyType, entry, stop, target1, strategyVersion].join("|");
+  const legSig = legs && legs.length > 1
+    ? legs.map((l) => `${l.side}:${l.strike}${l.type}:${l.instrumentKey ?? ""}`).join(",")
+    : "";
+  return [underlying, instrumentKey ?? "stock", direction, strategyType, entry, stop, target1, strategyVersion, legSig].join("|");
 }
 
 function buildIdentityKey(opp: PaperOpportunity): string {
   return identityKey(
     opp.underlying, opp.instrumentKey, opp.direction,
     opp.strategyType, opp.entry, opp.stop, opp.target1, opp.strategyVersion,
+    opp.legs,
   );
 }
 
 // ── Source validation ─────────────────────────────────────────────────────────
 
-function isAllLive(dq: Record<string, string>): boolean {
-  return Object.values(dq).every((v) => v === "LIVE");
+const COMMODITY_LABELS = new Set(["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]);
+const INDEX_LABELS = new Set(["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY", "BANKEX"]);
+const OPENABLE_LABELS = new Set(["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]);
+
+function hasRequiredLiveQuality(dq: Record<string, string>, isCommodity: boolean): boolean {
+  const entries = Object.entries(dq ?? {});
+  if (entries.length === 0) return false;
+  if (!isCommodity) {
+    return entries.every(([, v]) => v === "LIVE");
+  }
+  // MCX commodities do not have equity-constituent breadth; soft sources cannot poison with MOCK/STALE/EOD,
+  // while hard feeds (market, optionChain, technical) must all be strictly LIVE.
+  for (const [k, v] of entries) {
+    if ((k === "breadth" || k === "news") && v === "UNAVAILABLE") continue;
+    if (v !== "LIVE") return false;
+  }
+  return true;
+}
+
+function lotSizeForLabel(label: string, rLotSize?: number | null): number {
+  if (typeof rLotSize === "number" && Number.isFinite(rLotSize) && rLotSize > 0) return rLotSize;
+  const id = label.trim().toLowerCase();
+  if (isCommodityId(id)) return COMMODITIES[id].lotSize;
+  if (label === "BANKNIFTY") return 30;
+  if (label === "SENSEX") return 20;
+  if (label === "FINNIFTY") return 65;
+  return getUnderlyingInstrument(id) ? 65 : 65;
+}
+
+function isMultiLegCandidate(c: ContractOpportunity): boolean {
+  return (
+    c.strategyType === "BEAR_PUT_SPREAD" ||
+    c.strategyType === "BULL_CALL_SPREAD" ||
+    Boolean(c.isMultiLeg) ||
+    ((c.legs?.length ?? 0) > 1)
+  );
 }
 
 // ── Option opportunity → PaperOpportunity ────────────────────────────────────
@@ -114,15 +163,29 @@ function optionToPaper(
   spot: number,
   regime: string,
 ): PaperOpportunity {
-  if (
-    c.strategyType === "BEAR_PUT_SPREAD" ||
-    c.strategyType === "BULL_CALL_SPREAD" ||
-    Boolean(c.isMultiLeg) ||
-    ((c.legs?.length ?? 0) > 1)
-  ) {
-    throw new Error(`Multi-leg strategy ${c.strategyType ?? "spread"} is not supported by single-contract paper trading model`);
+  const multiLeg = isMultiLegCandidate(c);
+  if (multiLeg) {
+    if (COMMODITY_LABELS.has(underlying.toUpperCase())) {
+      throw new Error(`Multi-leg strategy ${c.strategyType ?? "spread"} is not supported for commodity paper trading`);
+    }
+    const check = validateSpreadIntegrity(c);
+    if (!check.isValid || !c.legs || c.legs.length < 2 || typeof c.netDebit !== "number" || !(c.netDebit > 0)) {
+      throw new Error(`Invalid multi-leg strategy ${c.strategyType ?? "spread"}: ${check.error ?? "incomplete legs or net debit"}`);
+    }
   }
   const direction = c.optionType === "CE" ? "BULLISH" : "BEARISH";
+  const mappedLegs = multiLeg && c.legs
+    ? c.legs.map((l) => ({
+        side: l.side,
+        type: l.type,
+        strike: l.strike,
+        expiry: l.expiry ?? c.expiry ?? null,
+        instrumentKey: l.instrumentKey ?? null,
+        entryLtp: l.ltp,
+        executablePrice: l.executablePrice,
+      }))
+    : undefined;
+
   return createPaperOpportunity({
     instrumentType: "OPTION",
     underlying,
@@ -133,7 +196,7 @@ function optionToPaper(
     expiry: c.expiry,
     strategyType: c.strategyType,
     direction,
-    entry: c.entry,
+    entry: multiLeg ? c.netDebit! : c.entry,
     stop: c.stop,
     target1: c.target1,
     target2: c.target2,
@@ -154,6 +217,7 @@ function optionToPaper(
     strategyVersion: OPPORTUNITY_ENGINE_VERSION,
     source: "LIVE",
     provenance: "LIVE_COLLECTOR",
+    ...(multiLeg ? { isMultiLeg: true, netDebit: c.netDebit, legs: mappedLegs } : {}),
   });
 }
 
@@ -209,8 +273,12 @@ export interface CollectionResult {
   rejected: number;
   niftyCount: number;
   bankNiftyCount: number;
+  finniftyCount?: number;
+  sensexCount?: number;
   crudeOilCount?: number;
   naturalGasCount?: number;
+  goldmCount?: number;
+  silvermCount?: number;
   stockCount: number;
   errors: string[];
   reason?: string;
@@ -218,6 +286,36 @@ export interface CollectionResult {
 }
 
 export const ENTRY_CUTOFF_IST_MIN = 14 * 60 + 30;
+
+export type OptionSourceLabel =
+  | "NIFTY"
+  | "BANKNIFTY"
+  | "FINNIFTY"
+  | "SENSEX"
+  | "CRUDEOIL"
+  | "NATURALGAS"
+  | "GOLDM"
+  | "SILVERM";
+
+function collectOptionCandidates(r: OptionsOpportunityResult): ContractOpportunity[] {
+  const seen = new Set<string>();
+  const out: ContractOpportunity[] = [];
+  const push = (c: ContractOpportunity | null | undefined) => {
+    if (!c) return;
+    const key = `${c.strategyType}|${c.strike}|${c.optionType}|${c.expiry ?? ""}|${c.instrumentKey ?? ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(c);
+  };
+  for (const c of r.topOpportunities ?? []) push(c);
+  // Ensure single-leg eligible contracts from the triad are never displaced if top3 ranked a spread first.
+  if (r.contractTriad) {
+    push(r.contractTriad.atm);
+    push(r.contractTriad.itm1);
+    push(r.contractTriad.otm1);
+  }
+  return out;
+}
 
 // ── Main collector ────────────────────────────────────────────────────────────
 
@@ -228,7 +326,8 @@ export async function runLiveOpportunityCollection(
   now = new Date(),
   options?: {
     forceMarketOpen?: boolean;
-    commodityFetchers?: Array<{ label: "CRUDEOIL" | "NATURALGAS"; fetch: () => Promise<OptionsOpportunityResult> }>;
+    extraIndexFetchers?: Array<{ label: "FINNIFTY" | "SENSEX"; fetch: () => Promise<OptionsOpportunityResult> }>;
+    commodityFetchers?: Array<{ label: "CRUDEOIL" | "NATURALGAS" | "GOLDM" | "SILVERM"; fetch: () => Promise<OptionsOpportunityResult> }>;
   },
 ): Promise<CollectionResult> {
   const isForced = options?.forceMarketOpen || process.env.FORCE_MARKET_OPEN === "true";
@@ -238,13 +337,52 @@ export async function runLiveOpportunityCollection(
   const commodityOpen = commodityStatus === "OPEN";
   const mStatus = equityOpen || commodityOpen ? "OPEN" : equityStatus;
   if (!equityOpen && !commodityOpen) {
-    return { market: mStatus, source: "NONE", generated: 0, accepted: 0, created: 0, duplicates: 0, rejected: 0, niftyCount: 0, bankNiftyCount: 0, crudeOilCount: 0, naturalGasCount: 0, stockCount: 0, errors: [], reason: "MARKET_CLOSED" };
+    return {
+      market: mStatus,
+      source: "NONE",
+      generated: 0,
+      accepted: 0,
+      created: 0,
+      duplicates: 0,
+      rejected: 0,
+      niftyCount: 0,
+      bankNiftyCount: 0,
+      finniftyCount: 0,
+      sensexCount: 0,
+      crudeOilCount: 0,
+      naturalGasCount: 0,
+      goldmCount: 0,
+      silvermCount: 0,
+      stockCount: 0,
+      errors: [],
+      reason: "MARKET_CLOSED",
+    };
   }
-  // Phase 2 evaluation rule (docs/intraday-evaluation-rules.md): no new entries at or after 14:30 IST.
+  // Phase 2 evaluation rule (docs/intraday-evaluation-rules.md): no new equity entries at or after 14:30 IST.
   const istMin = Math.floor(((now.getTime() + 5.5 * 3600e3) % 86_400_000) / 60_000);
   if (!isForced && equityOpen && !commodityOpen && istMin >= ENTRY_CUTOFF_IST_MIN) {
-    return { market: mStatus, source: "NONE", generated: 0, accepted: 0, created: 0, duplicates: 0, rejected: 0, niftyCount: 0, bankNiftyCount: 0, crudeOilCount: 0, naturalGasCount: 0, stockCount: 0, errors: [], reason: "ENTRY_CUTOFF" };
+    return {
+      market: mStatus,
+      source: "NONE",
+      generated: 0,
+      accepted: 0,
+      created: 0,
+      duplicates: 0,
+      rejected: 0,
+      niftyCount: 0,
+      bankNiftyCount: 0,
+      finniftyCount: 0,
+      sensexCount: 0,
+      crudeOilCount: 0,
+      naturalGasCount: 0,
+      goldmCount: 0,
+      silvermCount: 0,
+      stockCount: 0,
+      errors: [],
+      reason: "ENTRY_CUTOFF",
+    };
   }
+  const equityEntryOpen = equityOpen && (isForced || istMin < ENTRY_CUTOFF_IST_MIN);
 
   const existing = listPaperOpportunities();
   const openOpps = existing.filter((o) => o.status === "OPEN");
@@ -264,8 +402,12 @@ export async function runLiveOpportunityCollection(
     rejected: 0,
     niftyCount: 0,
     bankNiftyCount: 0,
+    finniftyCount: 0,
+    sensexCount: 0,
     crudeOilCount: 0,
     naturalGasCount: 0,
+    goldmCount: 0,
+    silvermCount: 0,
     stockCount: 0,
     errors: [],
     createdOpenableOpportunityIds: [],
@@ -276,15 +418,23 @@ export async function runLiveOpportunityCollection(
   let hasAuthExpired = false;
   let hasAuthUnavailable = false;
 
-  // ── Options ──────────────────────────────────────────────────────────────
-  const optionSources: Array<{ label: "NIFTY" | "BANKNIFTY" | "CRUDEOIL" | "NATURALGAS"; fetch: () => Promise<OptionsOpportunityResult> }> = [];
-  if (equityOpen) optionSources.push({ label: "NIFTY", fetch: fetchNifty }, { label: "BANKNIFTY", fetch: fetchBankNifty });
-  if (commodityOpen) optionSources.push(...(options?.commodityFetchers ?? []));
+  // ── Options (sequential to keep RSS < 300 MB on Render 512 MB / 0.1 vCPU) ─
+  const optionSources: Array<{ label: OptionSourceLabel; fetch: () => Promise<OptionsOpportunityResult> }> = [];
+  if (equityEntryOpen) {
+    optionSources.push({ label: "NIFTY", fetch: fetchNifty }, { label: "BANKNIFTY", fetch: fetchBankNifty });
+    optionSources.push(...(options?.extraIndexFetchers ?? []));
+  }
+  if (commodityOpen) {
+    optionSources.push(...(options?.commodityFetchers ?? []));
+  }
+
   for (const { fetch: fetchFn, label } of optionSources) {
+    const isCommodity = COMMODITY_LABELS.has(label);
     try {
       const r = await fetchFn();
-      result.generated += r.topOpportunities.length + r.rejectedContracts.length;
-      result.rejected += r.rejectedContracts.length;
+      const candidates = collectOptionCandidates(r);
+      result.generated += (r.topOpportunities?.length ?? 0) + (r.rejectedContracts?.length ?? 0);
+      result.rejected += r.rejectedContracts?.length ?? 0;
 
       const dqValues = Object.values(r.dataQuality ?? {});
       if (dqValues.some((v) => v === "MOCK")) hasMock = true;
@@ -292,23 +442,38 @@ export async function runLiveOpportunityCollection(
       if (dqValues.some((v) => v === "AUTH_UNAVAILABLE")) hasAuthUnavailable = true;
 
       // Source quality check
-      if (!isAllLive(r.dataQuality)) {
-        result.rejected += r.topOpportunities.length;
+      if (!hasRequiredLiveQuality(r.dataQuality ?? {}, isCommodity)) {
+        result.rejected += r.topOpportunities?.length ?? 0;
         result.errors.push(`${label}: non-LIVE data quality`);
         continue;
       }
       hasLive = true;
 
-      for (const c of r.topOpportunities) {
-        if (
-          c.strategyType === "BEAR_PUT_SPREAD" ||
-          c.strategyType === "BULL_CALL_SPREAD" ||
-          Boolean(c.isMultiLeg) ||
-          ((c.legs?.length ?? 0) > 1)
-        ) {
-          result.rejected++;
-          result.errors.push(`${label} ${c.strike}${c.optionType}: Multi-leg strategy ${c.strategyType ?? "spread"} rejected (single-contract paper model only)`);
+      for (const c of candidates) {
+        const multiLeg = isMultiLegCandidate(c);
+        if (multiLeg && isCommodity) {
+          // Commodity path only models single-leg options; skip spreads quietly without stalling collection.
           continue;
+        }
+        if (multiLeg && !INDEX_LABELS.has(label)) {
+          result.rejected++;
+          result.errors.push(`${label} ${c.strike}${c.optionType}: Multi-leg strategy ${c.strategyType ?? "spread"} rejected`);
+          continue;
+        }
+        if (multiLeg) {
+          const check = validateSpreadIntegrity(c);
+          if (!check.isValid) {
+            result.rejected++;
+            result.errors.push(`${label} ${c.strike}${c.optionType}: Multi-leg strategy ${c.strategyType ?? "spread"} invalid (${check.error})`);
+            continue;
+          }
+          // Check short-leg wide spread too when present
+          const wideLeg = c.legs?.find((l) => l.spreadPct != null && l.spreadPct > 5.0);
+          if (wideLeg) {
+            result.rejected++;
+            result.errors.push(`${label} ${c.strike}${c.optionType}: spread leg ${wideLeg.strike}${wideLeg.type} spread ${wideLeg.spreadPct!.toFixed(1)}% exceeds 5.0% actionable limit`);
+            continue;
+          }
         }
         if (c.grade === "REJECT" || c.grade === "C") {
           result.rejected++;
@@ -331,7 +496,8 @@ export async function runLiveOpportunityCollection(
           continue;
         }
         if (c.lastTradeTime !== undefined) {
-          if (!c.lastTradeTime || tradeFreshnessOf(c.lastTradeTime, now).freshness !== "LIVE") {
+          const mktStat = isCommodity ? commodityMarketStatus(now) : marketStatus(now);
+          if (!c.lastTradeTime || tradeFreshnessOf(c.lastTradeTime, now, 1, mktStat as never).freshness !== "LIVE") {
             result.rejected++;
             result.errors.push(`${label} ${c.strike}${c.optionType}: unverified contract quote freshness`);
             continue;
@@ -357,22 +523,28 @@ export async function runLiveOpportunityCollection(
         openKeys.add(key);
         existingKeys.add(key);
         result.created++;
-        if (["NIFTY", "BANKNIFTY", "CRUDEOIL", "NATURALGAS"].includes(label)) result.createdOpenableOpportunityIds!.push(paper.id);
+        if (OPENABLE_LABELS.has(label)) result.createdOpenableOpportunityIds!.push(paper.id);
         if (label === "NIFTY") result.niftyCount++;
         else if (label === "BANKNIFTY") result.bankNiftyCount++;
+        else if (label === "FINNIFTY") result.finniftyCount = (result.finniftyCount ?? 0) + 1;
+        else if (label === "SENSEX") result.sensexCount = (result.sensexCount ?? 0) + 1;
         else if (label === "CRUDEOIL") result.crudeOilCount = (result.crudeOilCount ?? 0) + 1;
-        else result.naturalGasCount = (result.naturalGasCount ?? 0) + 1;
+        else if (label === "NATURALGAS") result.naturalGasCount = (result.naturalGasCount ?? 0) + 1;
+        else if (label === "GOLDM") result.goldmCount = (result.goldmCount ?? 0) + 1;
+        else if (label === "SILVERM") result.silvermCount = (result.silvermCount ?? 0) + 1;
 
         // Broadcast real-time signal to Telegram / Discord (non-blocking)
-        void notifyOpportunitySignal(paper, { underlying: label, lotSize: label === "NIFTY" ? 65 : label === "BANKNIFTY" ? 30 : label === "CRUDEOIL" ? 100 : 1250 });
+        void notifyOpportunitySignal(paper, { underlying: label, lotSize: lotSizeForLabel(label, r.lotSize) });
       }
     } catch (e) {
       result.errors.push(`${label}: ${(e as Error).message}`);
     }
+    // Yield to event loop between instruments so 0.1 vCPU stays responsive and GC reclaims chains.
+    await new Promise((res) => setImmediate(res));
   }
 
   // ── Stocks ───────────────────────────────────────────────────────────────
-  if (equityOpen) try {
+  if (equityEntryOpen) try {
     const stockResult = await fetchStocks();
     result.generated += stockResult.topOpportunities.length;
 

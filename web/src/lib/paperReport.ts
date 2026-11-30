@@ -1,8 +1,9 @@
 // Paper-trade ledger report and reconciliation. Pure functions over the trade ledger (PaperTrade[] + events).
 // Everything reported here comes from SIMULATED paper trades. It is never evidence of live-market profitability.
 import type { PaperTrade, PaperTradeEvent } from "./paperTypes.ts";
-import { calculateTradePnL, r2, tradeCostsFor } from "./paperMath.ts";
-import { DEFAULT_TRANSACTION_COSTS, type TransactionCostConfig } from "./services/transactionCosts.ts";
+import { calculateTradePnL, deliveryCostsAsTradeCosts, r2, tradeCostsFor } from "./paperMath.ts";
+import { configForAsset, DEFAULT_TRANSACTION_COSTS, type TransactionCostConfig } from "./services/transactionCosts.ts";
+import { isCommodityId } from "./services/instrumentRegistry.ts";
 import { sampleSizeLabel, type SampleSizeLabel } from "./services/paperOpportunityStore.ts";
 
 export const REPORT_LABEL = "SIMULATED PAPER TRADES — NOT LIVE-MARKET PROOF";
@@ -228,7 +229,11 @@ export function reconcileLedger(
       if (Math.abs(gross - stored) > TOL) add("PNL_MISMATCH", t.id, `recomputed gross ${gross} != stored ${stored}`);
 
       if (t.transactionCosts) {
-        const c = tradeCostsFor(t.legs, t.quantity, (l) => l.exitPrice ?? l.entryFillPrice, cfg).totalCosts;
+        const isSwingStock = t.instrumentType === "STOCK" || t.strategy === "Swing-V1 Mode B";
+        const effectiveCfg = cfg !== DEFAULT_TRANSACTION_COSTS ? cfg : isCommodityId(t.index) ? configForAsset(t.index) : cfg;
+        const c = isSwingStock && t.legs[0]
+          ? deliveryCostsAsTradeCosts(t.legs[0].entryFillPrice, t.legs[0].exitPrice ?? t.legs[0].entryFillPrice, t.quantity).totalCosts
+          : tradeCostsFor(t.legs, t.quantity, (l) => l.exitPrice ?? l.entryFillPrice, effectiveCfg).totalCosts;
         if (Math.abs(c - t.transactionCosts.totalCosts) > TOL) add("COSTS_MISMATCH", t.id, `recomputed costs ${c} != stored ${t.transactionCosts.totalCosts}`);
         if (Math.abs(r2((t.grossPnL ?? gross) - t.transactionCosts.totalCosts) - t.realizedPnL) > TOL) {
           add("NET_NOT_GROSS_MINUS_COSTS", t.id, `net ${t.realizedPnL} != gross ${t.grossPnL ?? gross} - costs ${t.transactionCosts.totalCosts}`);
@@ -249,7 +254,11 @@ export function reconcileLedger(
       if (Math.abs(gross - stored) > TOL) add("PNL_MISMATCH", t.id, `recomputed gross ${gross} != stored ${stored}`);
 
       if (t.transactionCosts) {
-        const c = tradeCostsFor(t.legs, t.quantity, (l) => l.exitPrice ?? l.entryFillPrice, cfg).totalCosts;
+        const isSwingStock = t.instrumentType === "STOCK" || t.strategy === "Swing-V1 Mode B";
+        const effectiveCfg = cfg !== DEFAULT_TRANSACTION_COSTS ? cfg : isCommodityId(t.index) ? configForAsset(t.index) : cfg;
+        const c = isSwingStock && t.legs[0]
+          ? deliveryCostsAsTradeCosts(t.legs[0].entryFillPrice, t.legs[0].exitPrice ?? t.legs[0].entryFillPrice, t.quantity).totalCosts
+          : tradeCostsFor(t.legs, t.quantity, (l) => l.exitPrice ?? l.entryFillPrice, effectiveCfg).totalCosts;
         if (Math.abs(c - t.transactionCosts.totalCosts) > TOL) add("COSTS_MISMATCH", t.id, `recomputed costs ${c} != stored ${t.transactionCosts.totalCosts}`);
         if (Math.abs(r2((t.grossPnL ?? gross) - t.transactionCosts.totalCosts) - t.realizedPnL) > TOL) {
           add("NET_NOT_GROSS_MINUS_COSTS", t.id, `net ${t.realizedPnL} != gross ${t.grossPnL ?? gross} - costs ${t.transactionCosts.totalCosts}`);

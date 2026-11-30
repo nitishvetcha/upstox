@@ -12,6 +12,12 @@ import { POST as collectPaperOpportunities } from "@/app/api/paper-opportunities
 import { POST as monitorPaperOpportunities } from "@/app/api/paper-opportunities/monitor/route";
 import { runOpenFlow } from "@/lib/services/paperOpportunityOpenFlow";
 import { syncLinkedOpportunities } from "@/lib/services/paperOpportunitySync";
+import { getPaperTradingEngine } from "@/lib/services/paperStore";
+import { getSnapshot } from "@/lib/services/market";
+import { isUnderlyingId } from "@/lib/services/instrumentRegistry";
+import { evaluateOpenSwingPositions, runDailySwingPaperHook } from "@/lib/services/swingPaperEodRunner";
+import { marketStatus } from "@/lib/time";
+import type { UnderlyingId } from "@/lib/types";
 
 function equal(a: string, b: string): boolean {
   return timingSafeEqual(createHash("sha256").update(a).digest(), createHash("sha256").update(b).digest());
@@ -36,11 +42,37 @@ export async function POST(request: Request) {
     stage = "collect_response";
     const collect = await collectResponse.json();
     stage = "auto_open";
-    for (const id of (collect.createdOpenableOpportunityIds ?? []) as string[]) await runOpenFlow(id).catch(() => null);
+    for (const oppId of (collect.createdOpenableOpportunityIds ?? []) as string[]) await runOpenFlow(oppId).catch(() => null);
+    stage = "ledger_evaluate";
+    const now = new Date();
+    const engine = getPaperTradingEngine();
+    const activeOptionUnderlyings = Array.from(
+      new Set(
+        engine
+          .getTrades()
+          .filter((t) => t.status === "OPEN" && t.instrumentType !== "STOCK" && isUnderlyingId(String(t.index)))
+          .map((t) => String(t.index) as UnderlyingId),
+      ),
+    );
+    for (const underlyingId of activeOptionUnderlyings) {
+      const snap = await getSnapshot(underlyingId).catch(() => null);
+      if (snap) {
+        engine.evaluateOpenTrades(snap, now);
+      }
+      await new Promise((r) => setImmediate(r));
+    }
+    if (marketStatus(now) === "OPEN") {
+      await evaluateOpenSwingPositions(now).catch(() => null);
+    }
     stage = "monitor_request";
     const monitorResponse = await monitorPaperOpportunities(new Request("http://internal/api/paper-opportunities/monitor", { method: "POST", headers }));
     stage = "monitor_response";
     const monitor = await monitorResponse.json();
+    stage = "swing_eod";
+    const swingEod = await runDailySwingPaperHook(now).catch((err) => ({
+      status: "ERROR" as const,
+      error: err instanceof Error ? err.message : String(err),
+    }));
     syncLinkedOpportunities();
     const status = collectResponse.ok && monitorResponse.ok ? "SUCCESS" : "PARTIAL";
     stage = "checkpoint";
@@ -50,11 +82,11 @@ export async function POST(request: Request) {
     // cannot report a misleading green run while Supabase is unavailable.
     if (!checkpointed) {
       const persistenceIssue = supabasePersistenceIssue();
-      await recordAutomationRun(id, "PAPER_CYCLE", "ERROR", { error: "supabase_checkpoint_unavailable", persistenceIssue, collect, monitor, recovery });
+      await recordAutomationRun(id, "PAPER_CYCLE", "ERROR", { error: "supabase_checkpoint_unavailable", persistenceIssue, collect, monitor, swingEod, recovery });
       return Response.json({ id, error: "supabase checkpoint unavailable", persistenceIssue, stage }, { status: 503 });
     }
-    await recordAutomationRun(id, "PAPER_CYCLE", status, { collect, monitor, recovery, checkpointed });
-    return Response.json({ id, status, collect, monitor, recovery, checkpointed });
+    await recordAutomationRun(id, "PAPER_CYCLE", status, { collect, monitor, swingEod, recovery, checkpointed });
+    return Response.json({ id, status, collect, monitor, swingEod, recovery, checkpointed });
   } catch {
     console.error(JSON.stringify({ event: "paper_cycle_failed", id, stage }));
     await recordAutomationRun(id, "PAPER_CYCLE", "ERROR", { error: "internal paper cycle request failed", stage });

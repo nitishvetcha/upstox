@@ -17,7 +17,11 @@ export interface ServerProvenance {
 
 const REQUIRED = ["market", "optionChain", "technical"] as const;
 
-export function serverProvenance(sources: SnapshotSourcesLike | null | undefined): ServerProvenance {
+export function serverProvenance(
+  sources: SnapshotSourcesLike | null | undefined,
+  options: { requireBreadth?: boolean } = {},
+): ServerProvenance {
+  const requireBreadth = options.requireBreadth ?? true;
   const reasons: string[] = [];
   const labels: Record<string, string> = {};
   const s = sources ?? {};
@@ -32,7 +36,9 @@ export function serverProvenance(sources: SnapshotSourcesLike | null | undefined
   const breadthStatus = s.breadth?.status ?? "UNAVAILABLE";
   const breadthSrc = s.breadth?.source ?? null;
   labels.breadth = breadthSrc?.provider === "MOCK" ? "MOCK" : breadthStatus;
-  if (labels.breadth !== "LIVE") reasons.push(`breadth is ${labels.breadth} (must be verified LIVE)`);
+  if (labels.breadth === "MOCK" || (requireBreadth && labels.breadth !== "LIVE")) {
+    reasons.push(`breadth is ${labels.breadth} (must be verified LIVE)`);
+  }
   const capturedAt = s.market?.fetchedAt ?? null;
   return { ok: reasons.length === 0, labels, reasons, capturedAt };
 }

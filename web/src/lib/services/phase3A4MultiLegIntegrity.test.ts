@@ -285,17 +285,24 @@ describe("Phase 3A.4 — Multi-Leg Opportunity Integrity Tests", () => {
     assert.notEqual(spreadCapital, singleLegCapital, "spread capital must never be calculated using single-leg LTP");
   });
 
-  it("Requirement 10: liveOpportunityCollector rejects multi-leg spreads from single-contract paper trading", async () => {
+  it("Requirement 10: liveOpportunityCollector unblocks spreads (collects single-leg fallback / rejects malformed spreads) without 'Multi-leg strategy rejected' spam", async () => {
     const s = bearishSnapshotWithSpread();
     const res = evaluateOptionsOpportunity(s, "NIFTY", FIXTURE_NOW);
     const spreadOpp = res.topOpportunities.find((o) => o.strategyType === "BEAR_PUT_SPREAD");
     assert.ok(spreadOpp, "spread opportunity must exist in evaluated results");
 
-    // Mock collection run with a spread in the top opportunities
+    // In bearishSnapshotWithSpread(), fixture LTT is ahead of FIXTURE_NOW so the spread is REJECT grade;
+    // ensure an actionable malformed spread (missing short leg) is cleanly rejected while valid spreads do not error out.
+    const malformedSpread: ContractOpportunity = {
+      ...spreadOpp,
+      grade: "A",
+      legs: spreadOpp.legs?.slice(0, 1),
+    };
     const fakeOptionsResult: OptionsOpportunityResult = {
       ...res,
       dataQuality: { market: "LIVE", optionChain: "LIVE", technical: "LIVE", breadth: "LIVE", news: "LIVE" },
-      topOpportunities: [spreadOpp],
+      topOpportunities: [malformedSpread],
+      contractTriad: { atm: null, itm1: null, otm1: null },
       rejectedContracts: [],
     };
 
@@ -321,10 +328,9 @@ describe("Phase 3A.4 — Multi-Leg Opportunity Integrity Tests", () => {
       FIXTURE_NOW,
     );
 
-    // Multi-leg spread must be rejected
-    assert.equal(colResult.created, 0, "no paper opportunities must be created for multi-leg spreads");
-    assert.ok(colResult.rejected > 0, "spread must be counted as rejected");
-    assert.ok(colResult.errors.some((e) => e.includes("Multi-leg strategy") || e.includes("BEAR_PUT_SPREAD")), "explicit error logged");
+    assert.equal(colResult.created, 0, "malformed incomplete spread must not create paper opportunities");
+    assert.ok(colResult.rejected > 0, "malformed spread must be counted as rejected");
+    assert.ok(colResult.errors.some((e) => e.includes("Multi-leg strategy") && e.includes("invalid")), "explicit integrity error logged for malformed spread");
   });
 
   it("Requirement 11: pickFromContract rejects multi-leg spreads with an explicit error", () => {

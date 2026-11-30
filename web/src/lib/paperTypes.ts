@@ -23,6 +23,7 @@ export type ExitReason = "TARGET" | "STOP_LOSS" | "EXPIRY" | "MANUAL_CLOSE" | "C
 export interface PaperTradeLeg {
   side: "BUY" | "SELL";
   type: "CE" | "PE";
+  instrumentKind?: "EQUITY" | "OPTION";
   strike: number;
   entryLtp: number;
   entryFillPrice: number;
@@ -93,8 +94,14 @@ export interface PaperTradeMonitoring {
 export interface PaperTrade {
   id: string; // UUID / unique string
   status: PaperTradeStatus;
-  index: UnderlyingId;
-  strategy: StrategyName;
+  index: UnderlyingId | string;
+  instrumentType?: "OPTION" | "STOCK";
+  symbol?: string | null;
+  strategy: StrategyName | "Swing-V1 Mode B";
+  signalDate?: string | null;
+  maxExitDate?: string | null;
+  breakevenTrigger?: number | null;
+  breakevenTriggered?: boolean;
   createdAt: string; // ISO
   updatedAt: string; // ISO
 

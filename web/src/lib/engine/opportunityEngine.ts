@@ -679,7 +679,15 @@ export function evaluateOptionsOpportunity(
   if (!chainAnalyticsVerified) whyReasons.push("⚠ Chain analytics unverified: OI/volume surface is diagnostic only");
 
   const expiryYears = s.expiry ? calculateExpiryYears(s.expiry, now) : null;
-  const isComm = s.index === "crudeoil" || s.index === "naturalgas" || underlyingLabel === "CRUDEOIL" || underlyingLabel === "NATURALGAS";
+  const isComm =
+    s.index === "crudeoil" ||
+    s.index === "naturalgas" ||
+    s.index === "goldm" ||
+    s.index === "silverm" ||
+    underlyingLabel === "CRUDEOIL" ||
+    underlyingLabel === "NATURALGAS" ||
+    underlyingLabel === "GOLDM" ||
+    underlyingLabel === "SILVERM";
   const mktStatus = isComm ? commodityMarketStatus(now) : marketStatus(now);
 
   for (const row of sideways ? [] : candidates) {

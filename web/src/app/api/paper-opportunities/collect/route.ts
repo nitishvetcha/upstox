@@ -157,14 +157,22 @@ export async function POST(req: Request) {
     }
 
     const result = await runLiveOpportunityCollection(
-      () => getSnapshot("nifty").then((s) => Promise.resolve(evaluateOptionsOpportunity(s, "NIFTY"))),
-      () => getSnapshot("banknifty").then((s) => Promise.resolve(evaluateOptionsOpportunity(s, "BANKNIFTY"))),
+      () => getSnapshot("nifty").then((s) => evaluateOptionsOpportunity(s, "NIFTY")),
+      () => getSnapshot("banknifty").then((s) => evaluateOptionsOpportunity(s, "BANKNIFTY")),
       () => scanStocks("intraday"),
       new Date(),
-      { commodityFetchers: [
-        { label: "CRUDEOIL", fetch: () => getSnapshot("crudeoil").then((s) => Promise.resolve(evaluateOptionsOpportunity(s, "CRUDEOIL"))) },
-        { label: "NATURALGAS", fetch: () => getSnapshot("naturalgas").then((s) => Promise.resolve(evaluateOptionsOpportunity(s, "NATURALGAS"))) },
-      ] },
+      {
+        extraIndexFetchers: [
+          { label: "FINNIFTY", fetch: () => getSnapshot("finnifty").then((s) => evaluateOptionsOpportunity(s, "FINNIFTY")) },
+          { label: "SENSEX", fetch: () => getSnapshot("sensex").then((s) => evaluateOptionsOpportunity(s, "SENSEX")) },
+        ],
+        commodityFetchers: [
+          { label: "CRUDEOIL", fetch: () => getSnapshot("crudeoil").then((s) => evaluateOptionsOpportunity(s, "CRUDEOIL")) },
+          { label: "NATURALGAS", fetch: () => getSnapshot("naturalgas").then((s) => evaluateOptionsOpportunity(s, "NATURALGAS")) },
+          { label: "GOLDM", fetch: () => getSnapshot("goldm").then((s) => evaluateOptionsOpportunity(s, "GOLDM")) },
+          { label: "SILVERM", fetch: () => getSnapshot("silverm").then((s) => evaluateOptionsOpportunity(s, "SILVERM")) },
+        ],
+      },
     );
 
     saveCollectionRun({
@@ -179,6 +187,12 @@ export async function POST(req: Request) {
       rejectedCount: result.rejected,
       niftyCount: result.niftyCount,
       bankNiftyCount: result.bankNiftyCount,
+      finniftyCount: result.finniftyCount ?? 0,
+      sensexCount: result.sensexCount ?? 0,
+      crudeOilCount: result.crudeOilCount ?? 0,
+      naturalGasCount: result.naturalGasCount ?? 0,
+      goldmCount: result.goldmCount ?? 0,
+      silvermCount: result.silvermCount ?? 0,
       stockCount: result.stockCount,
       durationMs: Date.now() - start,
       errors: result.errors,

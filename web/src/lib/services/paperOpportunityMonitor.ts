@@ -5,6 +5,7 @@
 import type {
   PaperOpportunity,
   PaperOpportunityEvent,
+  PaperOpportunityLeg,
   PaperStatus,
   DataSourceState,
   Provenance,
@@ -124,8 +125,14 @@ export function sessionCloseFor(openedAtIso: string): Date {
   return close;
 }
 
+export function isMultiDaySwingStrategy(strategyType: string | null | undefined): boolean {
+  return typeof strategyType === "string" && strategyType.startsWith("SWING_V1");
+}
+
 export function applyEndOfDay(opp: PaperOpportunity, now = new Date()): EvalResult | null {
   if (opp.status !== "OPEN" || opp.instrumentType !== "STOCK") return null;
+  // Multi-day Swing-V1 positions carry overnight up to 15 trading days (evaluated by daily EOD hook).
+  if (isMultiDaySwingStrategy(opp.strategyType)) return null;
   const closeAt = sessionCloseFor(opp.openedAt);
   if (now < closeAt) return null;
 
@@ -349,6 +356,9 @@ interface CreatePaperOpportunityInput {
   strategyVersion: string;
   source: DataSourceState;
   provenance?: Provenance;
+  isMultiLeg?: boolean;
+  netDebit?: number | null;
+  legs?: PaperOpportunityLeg[];
 }
 
 export function createPaperOpportunity(
@@ -422,6 +432,9 @@ export function createPaperOpportunity(
     underlyingMfe: 0,
     underlyingMae: 0,
     durationSeconds: null,
+    ...(input.isMultiLeg !== undefined ? { isMultiLeg: input.isMultiLeg } : {}),
+    ...(input.netDebit !== undefined ? { netDebit: input.netDebit } : {}),
+    ...(input.legs !== undefined ? { legs: input.legs } : {}),
     ...(input.provenance ? { provenance: input.provenance } : {}),
     events: [],
   };

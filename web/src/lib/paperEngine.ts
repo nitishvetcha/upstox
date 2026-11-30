@@ -12,9 +12,9 @@ import { evaluateTradeRisk } from "./services/risk/riskService.ts";
 import { getRiskConfig, type RiskConfig } from "./services/risk/riskConfig.ts";
 import { configForAsset, costsFor, DEFAULT_TRANSACTION_COSTS, type TransactionCostConfig } from "./services/transactionCosts.ts";
 import { isCommodityId } from "./services/instrumentRegistry.ts";
-import { calculateNetValue, calculateTradePnL, expiryInstant, istDay, r2, tradeCostsFor } from "./paperMath.ts";
+import { calculateNetValue, calculateTradePnL, deliveryCostsAsTradeCosts, expiryInstant, istDay, r2, tradeCostsFor } from "./paperMath.ts";
 import { buildPaperLedgerReport, CLOSED_STATUSES } from "./paperReport.ts";
-import { tradeFreshnessOf } from "./time.ts";
+import { isTradingDay, tradeFreshnessOf } from "./time.ts";
 import {
   DEFAULT_SETTLEMENT_DIR,
   buildContractKey,
@@ -55,9 +55,12 @@ function quoteForLeg(row: OptionRow | undefined, type: "CE" | "PE"): Quote | und
  */
 export function matchLegQuote(
   snapshot: Snapshot,
-  trade: { index: UnderlyingId; expiry: string },
-  leg: { strike: number; type: "CE" | "PE"; instrumentKey?: string | null },
+  trade: { index: UnderlyingId | string; expiry: string },
+  leg: { strike: number; type: "CE" | "PE"; instrumentKind?: "EQUITY" | "OPTION"; instrumentKey?: string | null },
 ): { quote: Quote | undefined; reason?: string } {
+  if (leg.instrumentKind === "EQUITY") {
+    return { quote: undefined, reason: "Equity leg does not map to option chain" };
+  }
   if (snapshot.index !== trade.index) {
     return { quote: undefined, reason: `Underlying mismatch: expected ${trade.index}, got ${snapshot.index}` };
   }
@@ -547,8 +550,336 @@ export class PaperTradingEngine {
   // Unrealized P&L in INR: gross mark-to-market minus the estimated round-trip costs if closed at current prices.
   private markToMarket(trade: PaperTrade): number {
     const gross = calculateTradePnL(trade.legs, trade.quantity, false).pnl;
+    if ((trade.instrumentType === "STOCK" || trade.strategy === "Swing-V1 Mode B") && trade.legs[0]) {
+      const est = deliveryCostsAsTradeCosts(
+        trade.legs[0].entryFillPrice,
+        trade.legs[0].currentPrice ?? trade.legs[0].entryFillPrice,
+        trade.quantity,
+      ).totalCosts;
+      return r2(gross - est);
+    }
     const estCosts = tradeCostsFor(trade.legs, trade.quantity, (l) => l.currentPrice ?? l.entryFillPrice, this.costsFor(trade.index)).totalCosts;
     return r2(gross - estCosts);
+  }
+
+  private countTradingDaysHeld(signalDate: string | null | undefined, todayYmd: string): number {
+    if (!signalDate || todayYmd <= signalDate) return 0;
+    let count = 0;
+    const startMs = Date.parse(`${signalDate}T00:00:00Z`) + 86_400_000;
+    const endMs = Date.parse(`${todayYmd}T00:00:00Z`);
+    for (let t = startMs; t <= endMs; t += 86_400_000) {
+      const d = new Date(t).toISOString().slice(0, 10);
+      if (isTradingDay(d)) count++;
+    }
+    return count;
+  }
+
+  /**
+   * Opens a daily delivery Swing-V1 Mode B paper stock position in the durable paper ledger.
+   * Idempotent per (symbol, signalDate) and enforces Swing-V1 Mode B maxPositions = 1.
+   */
+  public openSwingStockTrade(
+    input: {
+      symbol: string;
+      instrumentKey?: string | null;
+      setupType: "BREAKOUT" | "PULLBACK";
+      signalDate: string;
+      referenceEntry: number;
+      qty: number;
+      stopLoss: number;
+      target: number;
+      breakevenTrigger: number;
+      maxExitDate: string;
+      score: number;
+      slippagePct?: number;
+      marketDataSource?: string;
+    },
+    now: Date = new Date(),
+  ): { created: boolean; trade: PaperTrade | null; reason: string } {
+    if (this.blocked) {
+      return { created: false, trade: null, reason: `LEDGER_UNAVAILABLE: ${this.blocked}` };
+    }
+    const sym = input.symbol.trim().toUpperCase();
+    if (!sym || !Number.isFinite(input.referenceEntry) || input.referenceEntry <= 0 || !Number.isFinite(input.qty) || input.qty < 1) {
+      return { created: false, trade: null, reason: "INVALID_SWING_INPUT: symbol, entry, or quantity invalid" };
+    }
+    if (!Number.isFinite(input.stopLoss) || input.stopLoss <= 0 || input.stopLoss >= input.referenceEntry || !Number.isFinite(input.target) || input.target <= input.referenceEntry) {
+      return { created: false, trade: null, reason: "INVALID_SWING_LEVELS: requires 0 < stopLoss < entry < target" };
+    }
+
+    // Idempotent per (symbol, signalDate) regardless of current status
+    const duplicate = this.trades.find(
+      (t) =>
+        (t.instrumentType === "STOCK" || t.strategy === "Swing-V1 Mode B") &&
+        (t.symbol === sym || t.index === sym) &&
+        t.signalDate === input.signalDate,
+    );
+    if (duplicate) {
+      return { created: false, trade: null, reason: `DUPLICATE_TRADE_PREVENTED: ${sym} signal ${input.signalDate} already exists (${duplicate.id})` };
+    }
+
+    // Mode B concurrency cap: 1 open Swing-V1 Mode B trade at a time
+    const openSwing = this.trades.find(
+      (t) =>
+        t.strategy === "Swing-V1 Mode B" &&
+        (t.status === "OPEN" || t.status === "PENDING"),
+    );
+    if (openSwing) {
+      return { created: false, trade: null, reason: `MAX_SWING_POSITIONS_REACHED: ${openSwing.symbol ?? openSwing.index} (${openSwing.id}) is already OPEN` };
+    }
+
+    const slippagePct = input.slippagePct ?? 0.0005;
+    const entryFill = r2(input.referenceEntry * (1 + slippagePct));
+    if (!(entryFill > input.stopLoss)) {
+      return { created: false, trade: null, reason: "INVALID_SWING_LEVELS: entry fill does not preserve positive risk" };
+    }
+
+    const qty = Math.round(input.qty);
+    const riskPerUnit = entryFill - input.stopLoss;
+    const riskAmount = r2(riskPerUnit * qty);
+    const rr = r2((input.target - entryFill) / riskPerUnit);
+    const riskConfig = getRiskConfig(this.overrideConfig);
+    const riskAssessment = {
+      status: "APPROVED" as const,
+      allowed: true,
+      strategyAllowed: true,
+      portfolioAllowed: true,
+      index: "nifty" as UnderlyingId,
+      lotSize: qty,
+      entryPrice: entryFill,
+      stopPrice: input.stopLoss,
+      targetPrice: input.target,
+      riskPerUnit: r2(riskPerUnit),
+      riskPerLot: riskAmount,
+      entryFill,
+      quantity: qty,
+      lots: 1,
+      maxLotsAllowed: 1,
+      totalRisk: riskAmount,
+      maxTheoreticalLoss: riskAmount,
+      maxProfit: r2((input.target - entryFill) * qty),
+      riskRewardRatio: rr,
+      capitalRequired: r2(entryFill * qty),
+      riskPercent: riskConfig.accountCapital > 0 ? r2((riskAmount / riskConfig.accountCapital) * 100) : 0,
+      breakevens: [entryFill],
+      reasons: [],
+      warnings: ["Swing-V1 Mode B ₹10,000 delivery paper trade"],
+      humanReasons: [],
+    };
+
+    const legs: PaperTradeLeg[] = [
+      {
+        side: "BUY",
+        type: "CE",
+        instrumentKind: "EQUITY",
+        strike: 0,
+        entryLtp: input.referenceEntry,
+        entryFillPrice: entryFill,
+        entryFillSource: "LTP_FALLBACK",
+        currentPrice: entryFill,
+        exitPrice: null,
+        instrumentKey: input.instrumentKey ?? null,
+      },
+    ];
+
+    const tradeId = generateId();
+    const trade: PaperTrade = {
+      id: tradeId,
+      status: "OPEN",
+      index: sym,
+      instrumentType: "STOCK",
+      symbol: sym,
+      strategy: "Swing-V1 Mode B",
+      signalDate: input.signalDate,
+      maxExitDate: input.maxExitDate,
+      breakevenTrigger: input.breakevenTrigger,
+      breakevenTriggered: false,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+      signalTimestamp: now.toISOString(),
+      entryTimestamp: now.toISOString(),
+      exitTimestamp: null,
+      expiry: input.maxExitDate,
+      legs,
+      entryPrice: entryFill,
+      currentPrice: entryFill,
+      exitPrice: null,
+      quantity: qty,
+      lots: 1,
+      lotSize: qty,
+      stopLoss: input.stopLoss,
+      target1: input.target,
+      target2: input.target,
+      realizedPnL: null,
+      grossPnL: null,
+      transactionCosts: null,
+      unrealizedPnL: 0,
+      maxProfit: r2((input.target - entryFill) * qty),
+      maxLoss: riskAmount,
+      exitReason: null,
+      targetReached: null,
+      recommendationScore: input.score,
+      confidence: 70,
+      riskAmount,
+      riskReward: rr,
+      marketDataTimestamp: now.toISOString(),
+      marketDataSource: input.marketDataSource ?? "UPSTOX_LIVE",
+      executionMode: "PAPER",
+      monitoring: { status: "OK", lastValidQuoteAt: now.toISOString(), reason: null },
+      riskConfigSnapshot: riskConfig,
+      riskAssessmentSnapshot: riskAssessment,
+    };
+    trade.unrealizedPnL = this.markToMarket(trade);
+
+    validateTransition("PENDING", "OPEN");
+    const snapshotTrades = structuredClone(this.trades);
+    const snapshotEvents = structuredClone(this.events);
+    this.trades.push(trade);
+    this.events.push({
+      timestamp: now.toISOString(),
+      tradeId,
+      event: "PAPER_TRADE_OPENED",
+      marketDataTimestamp: trade.marketDataTimestamp,
+      price: entryFill,
+      reason: `Swing-V1 Mode B EOD paper trade opened (${input.setupType} on ${input.signalDate})`,
+      details: {
+        legs: structuredClone(legs),
+        quantity: qty,
+        totalRisk: riskAmount,
+        setupType: input.setupType,
+        signalDate: input.signalDate,
+        maxExitDate: input.maxExitDate,
+      },
+    });
+
+    const err = this.persist();
+    if (err) {
+      this.rollbackToSnapshot(snapshotTrades, snapshotEvents);
+      return { created: false, trade: null, reason: `LEDGER_WRITE_FAILED: ${err}` };
+    }
+    return { created: true, trade, reason: "PAPER_TRADE_OPENED" };
+  }
+
+  /**
+   * Evaluates OPEN Swing-V1 Mode B stock trades against latest LIVE/EOD quotes/bars:
+   * triggers +1.5R breakeven stop move, closes on Stop Loss, Target, or 15-day max hold,
+   * and applies Upstox equity delivery round-trip transaction costs.
+   */
+  public evaluateOpenSwingTrades(
+    quotesBySymbol: Record<string, { price: number; open?: number; high?: number; low?: number; source: string }>,
+    now: Date = new Date(),
+  ): PaperTrade[] {
+    const updated: PaperTrade[] = [];
+    const todayYmd = istDay(now);
+    let changed = false;
+
+    const snapshotTrades = structuredClone(this.trades);
+    const snapshotEvents = structuredClone(this.events);
+
+    for (const trade of this.trades) {
+      if (trade.status !== "OPEN") continue;
+      if (trade.instrumentType !== "STOCK" && trade.strategy !== "Swing-V1 Mode B") continue;
+
+      const sym = (trade.symbol ?? trade.index).toUpperCase();
+      const q = quotesBySymbol[sym];
+      if (!q || (q.source !== "LIVE" && q.source !== "END_OF_DAY") || !Number.isFinite(q.price) || q.price <= 0) {
+        continue;
+      }
+
+      const leg = trade.legs[0];
+      if (!leg) continue;
+
+      leg.currentPrice = q.price;
+      trade.currentPrice = q.price;
+      trade.unrealizedPnL = this.markToMarket(trade);
+      trade.updatedAt = now.toISOString();
+      trade.marketDataTimestamp = now.toISOString();
+      trade.monitoring = { status: "OK", lastValidQuoteAt: now.toISOString(), reason: null };
+      changed = true;
+
+      // Never trigger SL/Target/Time-exit on the same Day 0 EOD signal bar.
+      if (trade.signalDate && todayYmd <= trade.signalDate) {
+        updated.push(trade);
+        continue;
+      }
+
+      const openPx = typeof q.open === "number" && Number.isFinite(q.open) && q.open > 0 ? q.open : q.price;
+      const highPx = typeof q.high === "number" && Number.isFinite(q.high) && q.high > 0 ? Math.max(q.high, q.price) : q.price;
+      const lowPx = typeof q.low === "number" && Number.isFinite(q.low) && q.low > 0 ? Math.min(q.low, q.price) : q.price;
+
+      if (!trade.breakevenTriggered && trade.breakevenTrigger && highPx >= trade.breakevenTrigger) {
+        trade.breakevenTriggered = true;
+        trade.stopLoss = Math.max(trade.stopLoss, trade.entryPrice);
+      }
+
+      const holdingDays = this.countTradingDaysHeld(trade.signalDate, todayYmd);
+      const maxHoldReached = (trade.maxExitDate != null && todayYmd >= trade.maxExitDate) || holdingDays >= 15;
+      const slippageMult = 1 - 0.0005;
+
+      let nextStatus: PaperTradeStatus | null = null;
+      let exitReason: PaperTrade["exitReason"] = null;
+      let exitFill = q.price;
+
+      if (lowPx <= trade.stopLoss) {
+        nextStatus = "STOPPED_OUT";
+        exitReason = "STOP_LOSS";
+        exitFill = r2(Math.min(openPx, trade.stopLoss) * slippageMult);
+      } else if (highPx >= trade.target1) {
+        nextStatus = "TARGET_HIT";
+        exitReason = "TARGET";
+        trade.targetReached = 1;
+        exitFill = r2(Math.max(openPx, trade.target1));
+      } else if (maxHoldReached) {
+        nextStatus = "CLOSED";
+        exitReason = "EXPIRY";
+        exitFill = r2(q.price * slippageMult);
+      }
+
+      if (nextStatus !== null) {
+        validateTransition(trade.status, nextStatus);
+        trade.status = nextStatus;
+        trade.exitReason = exitReason;
+        trade.exitTimestamp = now.toISOString();
+        leg.exitPrice = exitFill;
+        leg.exitFillSource = "LTP_FALLBACK";
+        trade.exitPrice = exitFill;
+
+        const gross = calculateTradePnL(trade.legs, trade.quantity, true).pnl;
+        const costs = deliveryCostsAsTradeCosts(leg.entryFillPrice, exitFill, trade.quantity);
+        trade.grossPnL = gross;
+        trade.transactionCosts = costs;
+        trade.realizedPnL = r2(gross - costs.totalCosts);
+        trade.unrealizedPnL = 0;
+
+        this.events.push({
+          timestamp: now.toISOString(),
+          tradeId: trade.id,
+          event: "PAPER_TRADE_EXITED",
+          marketDataTimestamp: trade.marketDataTimestamp,
+          price: exitFill,
+          reason: `Swing-V1 Mode B exited via ${exitReason}${maxHoldReached ? ` (15-day max hold / ${holdingDays}d)` : ""}`,
+          details: {
+            realizedPnL: trade.realizedPnL,
+            grossPnL: gross,
+            costs: costs.totalCosts,
+            exitPrice: exitFill,
+            holdingDays,
+            breakevenTriggered: trade.breakevenTriggered ?? false,
+          },
+        });
+      }
+
+      updated.push(trade);
+    }
+
+    if (changed) {
+      const err = this.persist();
+      if (err) {
+        this.rollbackToSnapshot(snapshotTrades, snapshotEvents);
+        return [];
+      }
+    }
+    return updated;
   }
 
   /**
@@ -571,6 +902,7 @@ export class PaperTradingEngine {
 
     for (const trade of this.trades) {
       if (trade.status !== "OPEN") continue;
+      if (trade.instrumentType === "STOCK" || trade.strategy === "Swing-V1 Mode B") continue;
       if (trade.index !== snapshot.index) continue;
 
       const expiryDate = expiryInstant(trade.expiry);
@@ -768,7 +1100,10 @@ export class PaperTradingEngine {
 
     trade.exitPrice = Math.round(exitNet * 100) / 100;
     const gross = calculateTradePnL(trade.legs, trade.quantity, true).pnl;
-    const costs = tradeCostsFor(trade.legs, trade.quantity, (l) => l.exitPrice ?? l.entryFillPrice, this.costsFor(trade.index));
+    const costs =
+      (trade.instrumentType === "STOCK" || trade.strategy === "Swing-V1 Mode B") && trade.legs[0]
+        ? deliveryCostsAsTradeCosts(trade.legs[0].entryFillPrice, trade.legs[0].exitPrice ?? trade.legs[0].entryFillPrice, trade.quantity)
+        : tradeCostsFor(trade.legs, trade.quantity, (l) => l.exitPrice ?? l.entryFillPrice, this.costsFor(trade.index));
     trade.grossPnL = gross;
     trade.transactionCosts = costs;
     trade.realizedPnL = r2(gross - costs.totalCosts);
@@ -880,6 +1215,8 @@ export class PaperTradingEngine {
 
     const eligible = this.trades.filter(
       (t) =>
+        t.instrumentType !== "STOCK" &&
+        t.strategy !== "Swing-V1 Mode B" &&
         (t.status === "SETTLEMENT_PENDING" || t.status === "SETTLEMENT_UNVERIFIED") &&
         t.expiry.slice(0, 10) === tradeDate,
     );

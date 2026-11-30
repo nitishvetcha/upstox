@@ -83,6 +83,16 @@ export interface PaperOpportunityEvent {
 
 export type InstrumentType = "OPTION" | "STOCK";
 
+export interface PaperOpportunityLeg {
+  side: "BUY" | "SELL";
+  type: "CE" | "PE";
+  strike: number;
+  expiry: string | null;
+  instrumentKey: string | null;
+  entryLtp: number;
+  executablePrice: number;
+}
+
 export interface PaperOpportunity {
   id: string;
   createdAt: string;
@@ -99,6 +109,9 @@ export interface PaperOpportunity {
   expiry: string | null;
   strategyType: string;
   direction: "BULLISH" | "BEARISH" | "NEUTRAL";
+  isMultiLeg?: boolean;
+  netDebit?: number | null;
+  legs?: PaperOpportunityLeg[];
 
   // Trade plan (immutable after creation)
   entry: number;

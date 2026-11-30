@@ -8,7 +8,7 @@ import {
   getPaperOpportunity,
   isFixture,
 } from "./paperOpportunityStore.ts";
-import { evaluatePaperOpportunity, applyEndOfDay } from "./paperOpportunityMonitor.ts";
+import { evaluatePaperOpportunity, applyEndOfDay, isMultiDaySwingStrategy } from "./paperOpportunityMonitor.ts";
 import type { EvalInput } from "./paperOpportunityMonitor.ts";
 import type { PaperOpportunity } from "./paperOpportunityStore.ts";
 import { pruneRunFiles } from "./runLogRetention.ts";
@@ -114,6 +114,12 @@ export async function runOnce(
 
   for (const opp of genuineOpps) {
     try {
+      // Swing-V1 Mode B linked opportunities are evaluated via paperLedgerStore (with delivery costs, +1.5R BE, 15d hold) and synced.
+      if (isMultiDaySwingStrategy(opp.strategyType) && opp.openedPaperTradeId) {
+        trackSkip("managed_by_swing_ledger");
+        continue;
+      }
+
       // Decision 1: Apply end-of-day handling for intraday stock positions whose session has closed
       if (opp.instrumentType === "STOCK") {
         const eodResult = applyEndOfDay(opp, now);

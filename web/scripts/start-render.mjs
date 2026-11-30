@@ -217,7 +217,7 @@ function startPaperCycleRunner() {
       const res = await fetch(`http://127.0.0.1:${port}/api/automation/paper-cycle`, {
         method: "POST",
         headers: { "x-scheduler-token": schedulerToken },
-        signal: AbortSignal.timeout(90000),
+        signal: AbortSignal.timeout(120000),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {

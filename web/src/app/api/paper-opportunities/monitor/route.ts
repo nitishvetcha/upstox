@@ -30,8 +30,8 @@ function buildPriceFetcher(): PriceFetcher {
       }
       const snap = optionSnapshots.get(key);
       if (!snap) return null;
-      // Priced from the full chain (so any open contract can be priced) and only when the snapshot says LIVE.
-      return optionMonitorInput(snap, opp.instrumentKey);
+      // Priced from the full chain (so any open contract or multi-leg spread can be priced) and only when the snapshot says LIVE.
+      return optionMonitorInput(snap, opp);
     }
 
     if (opp.instrumentType === "STOCK") {

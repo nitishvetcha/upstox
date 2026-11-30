@@ -157,6 +157,7 @@ export interface TradeCosts {
   gst: number;
   sebiCharges: number;
   stampDuty: number;
+  dpCharge?: number;
   totalCosts: number;
 }
 
