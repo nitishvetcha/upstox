@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { StrategyReadinessReport } from "@/lib/services/strategyReadiness";
 import type { McxContractHealth } from "@/lib/services/mcxContractHealth";
+import { UpstoxTokenBanner } from "@/components/UpstoxTokenBanner";
 
 type Payload = {
   generatedAt: string;
@@ -32,6 +33,7 @@ export default function ReadinessPage() {
   if (error) return <p className="text-red-300">{error}</p>;
   if (!data) return <p className="text-zinc-400">Loading live-paper readiness…</p>;
   return <div className="mx-auto max-w-6xl space-y-6 text-zinc-200">
+    <UpstoxTokenBanner />
     <header>
       <p className="text-xs font-semibold uppercase tracking-widest text-sky-400">Validation control room</p>
       <h1 className="mt-1 text-2xl font-bold text-zinc-100">Strategy Readiness</h1>

@@ -14,6 +14,8 @@ import { isScheduledScanTime, SCHEDULE_SLOTS } from "../../../lib/services/marke
 import { readBotHeartbeat, type BotHeartbeatState } from "../../../lib/services/botHeartbeat.ts";
 import { upstoxCacheSize } from "../../../lib/services/cache.ts";
 import { istToday, isTradingDay, marketStatus } from "../../../lib/time.ts";
+import { tokenStatus } from "../../../lib/services/upstoxAuth.ts";
+import { anyMarketOpen, RECONNECT_PATH, upstoxTokenWarning } from "../../../lib/services/upstoxTokenWarning.ts";
 
 export const FROZEN_STRATEGY_114_SHA256 = "d0170b40a4b9fb6265697edda03917779b9b8acddcaddc4c43488a4b29eb3f18";
 
@@ -55,6 +57,13 @@ export interface SystemHealthReport {
     strategySha256: string;
     strategyTampered: boolean;
     tradingVerdict: "NO-GO";
+  };
+  upstoxToken: {
+    ok: boolean;
+    status: string;
+    marketOpen: boolean;
+    warning: string | null;
+    reconnectPath: string;
   };
   memory: {
     rssMb: number;
@@ -231,6 +240,11 @@ export async function generateHealthReport(
     overallStatus = "DEGRADED";
   }
 
+  // Local token state only (no network). A missing or expired token during market hours is a warning, not a 503.
+  const tok = await tokenStatus(now);
+  const tokenMarketOpen = anyMarketOpen(now);
+  const tokenWarning = upstoxTokenWarning(tok.status, tokenMarketOpen);
+
   const report: SystemHealthReport = {
     status: overallStatus,
     timestamp: now.toISOString(),
@@ -241,6 +255,13 @@ export async function generateHealthReport(
       }) + " IST",
     botRunner: botRunnerHealth,
     telegram: telegramHealth,
+    upstoxToken: {
+      ok: tokenWarning === null,
+      status: tok.status,
+      marketOpen: tokenMarketOpen,
+      warning: tokenWarning,
+      reconnectPath: RECONNECT_PATH,
+    },
     marketSchedule: {
       isMarketDay,
       isMarketHours,

@@ -18,6 +18,7 @@ import { SwingCheckCard } from "@/components/research/SwingCheckCard";
 import { MarketPulseTable } from "@/components/MarketPulseTable";
 import { AccordionSection } from "@/components/ui/AccordionSection";
 import { TradingViewQuickBar } from "@/components/ui/TradingViewQuickBar";
+import { UpstoxTokenBanner } from "@/components/UpstoxTokenBanner";
 
 export default async function Dashboard() {
   const [{ analyses, today, generatedAt, warming }, authoritativeBest] = await Promise.all([
@@ -27,6 +28,7 @@ export default async function Dashboard() {
 
   return (
     <div className="mx-auto max-w-[90rem] space-y-4">
+      <UpstoxTokenBanner />
       {/* 1. Compact Status Strip (Always Open) */}
       <section className="app-surface rounded-2xl p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
