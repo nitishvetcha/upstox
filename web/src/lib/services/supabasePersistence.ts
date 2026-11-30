@@ -183,6 +183,11 @@ async function ensureSchema(): Promise<void> {
       events JSONB NOT NULL,
       opportunities JSONB NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS saved_picks_state (
+      state_key TEXT PRIMARY KEY,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      picks JSONB NOT NULL
+    );
   `).then(() => undefined);
   await schemaReady;
 }
@@ -248,6 +253,46 @@ export async function loadPaperValidationSnapshot(): Promise<PaperValidationSnap
       events: row.events as PaperTradeEvent[],
       opportunities: row.opportunities as PaperOpportunity[],
     };
+  } catch (error) {
+    lastPersistenceIssue = classifyPersistenceError(error);
+    return null;
+  }
+}
+
+export async function saveSavedPicksSnapshot(picks: unknown[]): Promise<boolean> {
+  try {
+    const client = db();
+    if (!client) return false;
+    await ensureSchema();
+    await client.query(
+      `INSERT INTO saved_picks_state (state_key, picks)
+       VALUES ($1, $2)
+       ON CONFLICT (state_key) DO UPDATE SET
+         updated_at = now(),
+         picks = EXCLUDED.picks`,
+      [PAPER_VALIDATION_STATE_KEY, JSON.stringify(picks)],
+    );
+    lastPersistenceIssue = null;
+    return true;
+  } catch (error) {
+    lastPersistenceIssue = classifyPersistenceError(error);
+    return false;
+  }
+}
+
+export async function loadSavedPicksSnapshot(): Promise<unknown[] | null> {
+  try {
+    const client = db();
+    if (!client) return null;
+    await ensureSchema();
+    const result = await client.query<{ picks: unknown }>(
+      `SELECT picks FROM saved_picks_state WHERE state_key = $1`,
+      [PAPER_VALIDATION_STATE_KEY],
+    );
+    const row = result.rows[0];
+    if (!row || !Array.isArray(row.picks)) return null;
+    lastPersistenceIssue = null;
+    return row.picks;
   } catch (error) {
     lastPersistenceIssue = classifyPersistenceError(error);
     return null;

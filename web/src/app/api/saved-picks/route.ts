@@ -12,6 +12,10 @@ import {
   removeCompletedPicks,
   type PickInput,
 } from "../../../lib/savedPicks.ts";
+import {
+  checkpointSavedPicks,
+  restoreSavedPicksIfMissing,
+} from "../../../lib/services/savedPicksPersistence.ts";
 
 function picksFile(): string {
   return defaultSavedPicksFile();
@@ -20,11 +24,16 @@ function picksFile(): string {
 export async function GET(req: Request) {
   const __refused = requireOperator(req);
   if (__refused) return __refused;
+  const file = picksFile();
+  await restoreSavedPicksIfMissing(file);
   const url = new URL(req.url);
   if (url.searchParams.get("cleanCompleted") === "true") {
-    removeCompletedPicks(picksFile());
+    const res = removeCompletedPicks(file);
+    if (res.removed.length > 0) {
+      await checkpointSavedPicks(res.remaining);
+    }
   }
-  const picks = loadPicks(picksFile()).map((p) => ({
+  const picks = loadPicks(file).map((p) => ({
     ...p,
     statusLabel: statusLabel(p),
     isIntraday: isIntradayPick(p),
@@ -38,18 +47,26 @@ export async function POST(request: Request) {
   if (__refused) return __refused;
   let body: PickInput;
   try { body = (await request.json()) as PickInput; } catch { return Response.json({ error: "invalid JSON" }, { status: 400 }); }
-  const r = savePick(picksFile(), body);
+  const file = picksFile();
+  await restoreSavedPicksIfMissing(file);
+  const r = savePick(file, body);
   if ("duplicate" in r) return Response.json({ error: "already saved today", existing: { ...r.existing, statusLabel: statusLabel(r.existing) } }, { status: 409 });
   if (!r.ok) return Response.json({ error: "validation failed", details: r.errors }, { status: 422 });
-  return Response.json({ pick: { ...r.pick, statusLabel: statusLabel(r.pick), isIntraday: isIntradayPick(r.pick), isCompleted: isPickCompleted(r.pick) } }, { status: 201 });
+  const checkpointed = await checkpointSavedPicks(loadPicks(file));
+  return Response.json({ pick: { ...r.pick, statusLabel: statusLabel(r.pick), isIntraday: isIntradayPick(r.pick), isCompleted: isPickCompleted(r.pick) }, checkpointed }, { status: 201 });
 }
 
 export async function DELETE(request: Request) {
   const __refused = requireOperator(request);
   if (__refused) return __refused;
+  const file = picksFile();
+  await restoreSavedPicksIfMissing(file);
   const url = new URL(request.url);
   if (url.searchParams.get("purgeCompleted") === "true") {
-    const result = removeCompletedPicks(picksFile());
+    const result = removeCompletedPicks(file);
+    if (result.removed.length > 0) {
+      await checkpointSavedPicks(result.remaining);
+    }
     return Response.json({
       purged: true,
       removedCount: result.removed.length,
@@ -59,6 +76,9 @@ export async function DELETE(request: Request) {
   }
   const id = url.searchParams.get("id") ?? "";
   if (!id) return Response.json({ error: "id required" }, { status: 400 });
-  const ok = removePick(picksFile(), id);
+  const ok = removePick(file, id);
+  if (ok) {
+    await checkpointSavedPicks(loadPicks(file));
+  }
   return ok ? Response.json({ deleted: id }) : Response.json({ error: "not found" }, { status: 404 });
 }

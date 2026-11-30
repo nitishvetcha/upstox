@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Bookmark, Check } from "lucide-react";
+import { Bookmark, Check, Trash2 } from "lucide-react";
 import { Badge, Card } from "@/components/ui";
 import { pickFromSwingPick } from "@/lib/savedPickMapping";
 
@@ -66,6 +66,7 @@ export function TodaySwingPickCard() {
   const [data, setData] = useState<SwingScanResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [savedMeta, setSavedMeta] = useState<SavedSwingMeta | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -126,6 +127,26 @@ export function TodaySwingPickCard() {
       setSaveError("Network error: not saved");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function removeSwingPick() {
+    if (!savedMeta || removing) return;
+    setRemoving(true);
+    setSaveError(null);
+    try {
+      const res = await fetch(`/api/saved-picks?id=${encodeURIComponent(savedMeta.id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        setSaveError("Could not remove saved pick.");
+        return;
+      }
+      setSavedMeta(null);
+    } catch {
+      setSaveError("Network error: not removed");
+    } finally {
+      setRemoving(false);
     }
   }
 
@@ -208,10 +229,22 @@ export function TodaySwingPickCard() {
                   <span>{saving ? "Saving…" : "Save to Saved Picks"}</span>
                 </button>
               ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-700/60 bg-emerald-950/60 px-3 py-1.5 text-xs font-medium text-emerald-300">
-                  <Check size={13} aria-hidden />
-                  <span>Saved · {fmtIstStamp(savedMeta.savedAt)}</span>
-                </span>
+                <>
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-700/60 bg-emerald-950/60 px-3 py-1.5 text-xs font-medium text-emerald-300">
+                    <Check size={13} aria-hidden />
+                    <span>Saved · {fmtIstStamp(savedMeta.savedAt)}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={removeSwingPick}
+                    disabled={removing}
+                    className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-red-700/70 hover:text-red-300 disabled:opacity-60 transition-colors"
+                    title="Remove from Saved Picks"
+                  >
+                    <Trash2 size={12} aria-hidden />
+                    <span>{removing ? "Removing…" : "Remove"}</span>
+                  </button>
+                </>
               )}
 
               <Link

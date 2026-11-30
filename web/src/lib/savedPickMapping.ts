@@ -45,7 +45,7 @@ export interface ContractCardInput {
 
 export interface SwingCardInput {
   symbol: string;
-  setupType: "BREAKOUT" | "PULLBACK";
+  setupType: "BREAKOUT" | "PULLBACK" | "NONE";
   signalDate: string;
   referenceEntry: number;
   qty: number;
@@ -54,6 +54,7 @@ export interface SwingCardInput {
   target: number;
   breakevenTrigger: number;
   maxExitDate: string;
+  verdict?: "BUY_SETUP" | "NO_TRADE";
 }
 
 export interface Provenance {
@@ -103,6 +104,7 @@ export function pickFromSwingPick(s: SwingCardInput): PickInput {
   const beLabel = finite(s.breakevenTrigger) ? ` · BE ₹${s.breakevenTrigger.toFixed(2)}` : "";
   const maxExitLabel = s.maxExitDate ? ` · Max Exit ${s.maxExitDate}` : "";
   const signalLabel = s.signalDate ? ` · Signal ${s.signalDate}` : "";
+  const verdictLabel = s.verdict ? ` · ${s.verdict}` : "";
   return {
     instrument: s.symbol,
     instrumentType: "STOCK",
@@ -111,7 +113,7 @@ export function pickFromSwingPick(s: SwingCardInput): PickInput {
     stopLoss: finite(s.stopLoss) ? s.stopLoss : null,
     targets: finite(s.target) ? [s.target] : [],
     source: "RESEARCH",
-    note: `Swing-V1 Mode B (₹10k) · ${s.setupType}${qtyLabel}${signalLabel}${beLabel}${maxExitLabel}. Not a validated signal.`,
+    note: `Swing-V1 Mode B (₹10k) · ${s.setupType}${verdictLabel}${qtyLabel}${signalLabel}${beLabel}${maxExitLabel}. Not a validated signal.`,
   };
 }
 

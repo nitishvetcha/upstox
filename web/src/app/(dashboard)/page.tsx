@@ -14,6 +14,7 @@ import { BookOpen, Target } from "lucide-react";
 import { getAuthoritativeRecommendation } from "@/lib/services/authoritativeOpportunity";
 import { AuthoritativeRecommendationHero } from "@/components/AuthoritativeRecommendationHero";
 import { TodaySwingPickCard } from "@/components/research/TodaySwingPickCard";
+import { SwingCheckCard } from "@/components/research/SwingCheckCard";
 import { MarketPulseTable } from "@/components/MarketPulseTable";
 import { AccordionSection } from "@/components/ui/AccordionSection";
 import { TradingViewQuickBar } from "@/components/ui/TradingViewQuickBar";
@@ -60,6 +61,9 @@ export default async function Dashboard() {
         <AuthoritativeRecommendationHero best={authoritativeBest} />
         <TodaySwingPickCard />
       </div>
+
+      {/* 2b. On-Demand Swing v1 (Mode B) Quick Checker */}
+      <SwingCheckCard />
 
       {/* TradingView Quick-Link Bar */}
       <TradingViewQuickBar />

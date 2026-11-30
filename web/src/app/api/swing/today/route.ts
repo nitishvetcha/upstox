@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { loadTodaySwingScan } from "../../../../lib/stockV2/swingLiveScanner.ts";
 import { defaultSavedPicksFile, findSwingPickMatch, loadPicks, statusLabel } from "../../../../lib/savedPicks.ts";
+import { restoreSavedPicksIfMissing } from "../../../../lib/services/savedPicksPersistence.ts";
 
 export async function GET(): Promise<Response> {
   const data = loadTodaySwingScan();
@@ -18,9 +19,11 @@ export async function GET(): Promise<Response> {
     });
   }
 
+  const file = defaultSavedPicksFile();
+  await restoreSavedPicksIfMissing(file);
   const matched =
     data.status === "PICK" && data.pick
-      ? findSwingPickMatch(loadPicks(defaultSavedPicksFile()), data.pick)
+      ? findSwingPickMatch(loadPicks(file), data.pick)
       : null;
 
   return Response.json({

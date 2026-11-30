@@ -1,8 +1,9 @@
 import { timingSafeEqual, createHash } from "node:crypto";
 import { runLiveSwingScan, type SwingScanResult } from "../../../../lib/stockV2/swingLiveScanner.ts";
 import { sendSwingPickAlert, sendDailyWrapHeartbeat } from "../../../../lib/services/notificationService.ts";
-import { defaultSavedPicksFile, savePick, type SaveResult } from "../../../../lib/savedPicks.ts";
+import { defaultSavedPicksFile, loadPicks, savePick, type SaveResult } from "../../../../lib/savedPicks.ts";
 import { pickFromSwingPick } from "../../../../lib/savedPickMapping.ts";
+import { checkpointSavedPicks } from "../../../../lib/services/savedPicksPersistence.ts";
 
 function equal(a: string, b: string): boolean {
   return timingSafeEqual(
@@ -47,6 +48,9 @@ export async function handleSwingScan(
         const saved = saveFn(pickFromSwingPick(result.pick), now);
         if (saved.ok) {
           savedPick = { id: saved.pick.id, savedAt: saved.pick.savedAt, alreadySaved: false };
+          if (!deps.savePickFn) {
+            await checkpointSavedPicks(loadPicks(defaultSavedPicksFile()));
+          }
         } else if ("duplicate" in saved && saved.duplicate) {
           savedPick = { id: saved.existing.id, savedAt: saved.existing.savedAt, alreadySaved: true };
         }
