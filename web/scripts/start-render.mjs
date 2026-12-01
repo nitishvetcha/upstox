@@ -207,7 +207,7 @@ function startPaperCycleRunner() {
     return;
   }
 
-  console.log("[RENDER] Spawning Autonomous Paper Cycle Loop (every 2m during market hours)...");
+  console.log("[RENDER] Spawning Autonomous Paper Cycle Loop (every 60s during market hours, in-flight lock)...");
   updateRunnerHeartbeat({ lastCycleAt: new Date().toISOString() });
 
   const runCycle = async () => {
@@ -256,7 +256,7 @@ function startPaperCycleRunner() {
       void runCycle();
       paperCycleTimer = setInterval(() => {
         void runCycle();
-      }, 120_000); // every 2 minutes
+      }, 60_000); // every 60 seconds; paperCycleInFlight prevents overlap
     }
   }, 12_000);
 }

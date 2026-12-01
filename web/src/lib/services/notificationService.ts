@@ -6,6 +6,9 @@
 import type { PaperOpportunity } from "./paperOpportunityStore.ts";
 import type { ContractOpportunity, OpportunityGrade } from "../engine/opportunityEngine.ts";
 import { getTradingViewChartUrl } from "../tradingView.ts";
+import { evaluateAlertGuard } from "./alertGuard.ts";
+import { logEvent } from "../ops/structuredLog.ts";
+import { istToday } from "../time.ts";
 
 export interface NotificationConfig {
   enabled: boolean;
@@ -26,6 +29,7 @@ export interface DispatchResult {
 
 // In-memory alert deduplication cache: key -> timestamp (epoch ms)
 const alertCache = new Map<string, number>();
+const MCX_SYMBOLS = new Set(["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]);
 const ALERT_RETENTION_MS = 24 * 60 * 60 * 1000; // longer than the 30m entry window: exit alerts are checked with no window
 const ALERT_CACHE_MAX = 1000;
 
@@ -39,7 +43,6 @@ export function rememberAlert(key: string, at: number): void {
 export function alertCacheSize(): number {
   return alertCache.size;
 }
-const DEDUPLICATION_WINDOW_MS = 30 * 60 * 1000; // 30 minutes throttle for identical setups
 
 export function clearAlertCache(): void {
   alertCache.clear();
@@ -65,7 +68,7 @@ export function getNotificationConfig(): NotificationConfig {
           .split(",")
           .map((s) => s.trim().toUpperCase())
           .filter(Boolean)
-      : ["NIFTY"];
+      : ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"];
 
   return {
     enabled,
@@ -220,7 +223,7 @@ export async function sendDiscordWebhook(
 /** Formats and broadcasts a new high-conviction opportunity signal. */
 export async function notifyOpportunitySignal(
   item: PaperOpportunity | ContractOpportunity,
-  context?: { underlying?: string; lotSize?: number; accountCapital?: number },
+  context?: { underlying?: string; lotSize?: number; accountCapital?: number; signalAt?: string | null; liveLtp?: number | null },
 ): Promise<DispatchResult> {
   const cfg = getNotificationConfig();
   if (!cfg.enabled) {
@@ -241,18 +244,40 @@ export async function notifyOpportunitySignal(
     return { alerted: false, telegram: false, discord: false, reason: `Grade ${item.grade} below min ${cfg.minGrade}` };
   }
 
-  // Deduplication check
   const strike = "strike" in item && item.strike != null ? item.strike : "STOCK";
   const optType = "optionType" in item && item.optionType != null ? item.optionType : item.direction;
-  const dedupKey = `SIGNAL|${underlying}|${strike}|${optType}|${item.grade}`;
-
-  const lastAlertAt = alertCache.get(dedupKey);
   const now = Date.now();
-  if (lastAlertAt && now - lastAlertAt < DEDUPLICATION_WINDOW_MS) {
-    return { alerted: false, telegram: false, discord: false, reason: "Throttled (recently alerted)" };
+
+  // Per-pick dedup: one alert per pick ID, no global time throttle. Items without an ID (scheduled scans) dedupe per contract per IST day.
+  const istDay = istToday(new Date(now));
+  const pickKey =
+    "id" in item && typeof item.id === "string"
+      ? `PICK|${item.id}`
+      : `SIGNAL|${underlying}|${strike}|${optType}|${"expiry" in item ? item.expiry : ""}|${istDay}`;
+  if (alertCache.has(pickKey)) {
+    return { alerted: false, telegram: false, discord: false, reason: "Already alerted for this pick" };
   }
 
-  rememberAlert(dedupKey, now);
+  // Pre-send guard: stale quote or premium already through Target 1 / Stop.
+  const guard = evaluateAlertGuard({
+    signalAtMs: context?.signalAt ? Date.parse(context.signalAt) : now,
+    nowMs: now,
+    direction: "strategyType" in item && item.strategyType ? item.strategyType : (optType === "CE" ? "LONG_CALL" : "LONG_PUT"),
+    target1: item.target1,
+    stop: item.stop,
+    liveLtp: context?.liveLtp ?? null,
+  });
+  if (!guard.ok) {
+    logEvent("warn", "alert_suppressed", { pickKey, code: guard.code, detail: guard.detail, underlying });
+    return { alerted: false, telegram: false, discord: false, reason: `${guard.code}: ${guard.detail}` };
+  }
+
+  rememberAlert(pickKey, now);
+
+  const fmtIst = (ms: number) =>
+    new Date(ms).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) + " IST";
+  const signalTimeIst = fmtIst(context?.signalAt ? Date.parse(context.signalAt) : now);
+  const alertSentIst = fmtIst(now);
 
   const thetaExitTime =
     new Date(now + 45 * 60 * 1000).toLocaleTimeString("en-IN", {
@@ -282,6 +307,8 @@ export async function notifyOpportunitySignal(
   const tgHtml = [
     `🧪 <b>[PAPER VALIDATION — DO NOT TRADE LIVE]</b>`,
     `<b>${emoji} ${gradeBadge} SIGNAL · ${underlying}</b>`,
+    `<b>Segment:</b> ${MCX_SYMBOLS.has(underlying.toUpperCase()) ? "MCX Commodity" : "NSE Index F&O"}`,
+    `<b>Signal Time:</b> ${signalTimeIst} | <b>Alert Sent:</b> ${alertSentIst}`,
     `<b>Contract:</b> ${underlying} ${strike} ${optType} (<code>${strategy}</code>)`,
     `<b>Score:</b> ${score}/100 | <b>Confidence:</b> ${item.confidence}%`,
     ``,
@@ -498,11 +525,21 @@ export async function sendSwingPickAlert(pick: {
     return { ok: false, error: "Telegram not configured" };
   }
 
+  // Per-pick dedup: one swing alert per symbol and signal date.
+  const swingKey = `PICK|SWING|${pick.symbol}|${pick.signalDate}`;
+  if (alertCache.has(swingKey)) {
+    return { ok: false, error: "Already alerted for this pick" };
+  }
+  const sentAt = Date.now();
+  rememberAlert(swingKey, sentAt);
+  const alertSentIst = new Date(sentAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) + " IST";
+
   const text = [
     `✅ <b>[ACTIONABLE ₹10K SWING — MODE B]</b>`,
     `📈 <b>Swing-V1 Mode B (₹10k Delivery Pick)</b>`,
     `<b>Symbol:</b> <code>${pick.symbol}</code> (${pick.setupType})`,
-    `<b>Signal Date:</b> ${pick.signalDate}`,
+    `<b>Segment:</b> NSE Equity (Delivery)`,
+    `<b>Signal Date:</b> ${pick.signalDate} | <b>Alert Sent:</b> ${alertSentIst}`,
     `<b>Next-Day Open Entry Ref:</b> ₹${pick.referenceEntry.toFixed(2)}`,
     `<b>Exact Qty (₹10,000):</b> ${pick.qty} shares (₹${Math.round(pick.qty * pick.referenceEntry).toLocaleString("en-IN")})`,
     `<b>Structural SL:</b> ₹${pick.stopLoss.toFixed(2)} (-${pick.stopPct.toFixed(2)}%)`,

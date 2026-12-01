@@ -534,7 +534,12 @@ export async function runLiveOpportunityCollection(
         else if (label === "SILVERM") result.silvermCount = (result.silvermCount ?? 0) + 1;
 
         // Broadcast real-time signal to Telegram / Discord (non-blocking)
-        void notifyOpportunitySignal(paper, { underlying: label, lotSize: lotSizeForLabel(label, r.lotSize) });
+        void notifyOpportunitySignal(paper, {
+          underlying: label,
+          lotSize: lotSizeForLabel(label, r.lotSize),
+          signalAt: c.lastTradeTime ?? null,
+          liveLtp: c.ltp ?? null,
+        });
       }
     } catch (e) {
       result.errors.push(`${label}: ${(e as Error).message}`);

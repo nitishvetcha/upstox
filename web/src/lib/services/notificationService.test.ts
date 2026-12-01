@@ -138,14 +138,17 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
     assert.ok(res.reason?.includes("below min"));
   });
 
-  it("notifyOpportunitySignal throttles duplicate setups within the 30-minute window", async () => {
-    const opp = createDummyOpportunity({ grade: "A+" });
-    // First call without credentials returns not alerted (or false without error crashing)
-    const res1 = await notifyOpportunitySignal(opp);
-    // Second call with same contract key must be throttled by the alertCache
+  it("notifyOpportunitySignal dedupes strictly by pick id, with no global time throttle", async () => {
+    const opp = createDummyOpportunity({ grade: "A+", id: "dedup-pick-1" });
+    await notifyOpportunitySignal(opp);
+    // Same pick id: suppressed as already alerted
     const res2 = await notifyOpportunitySignal(opp);
     assert.equal(res2.alerted, false);
-    assert.equal(res2.reason, "Throttled (recently alerted)");
+    assert.equal(res2.reason, "Already alerted for this pick");
+    // A different pick on the same contract is not blocked by a time window
+    const other = createDummyOpportunity({ grade: "A+", id: "dedup-pick-2" });
+    const res3 = await notifyOpportunitySignal(other);
+    assert.notEqual(res3.reason, "Already alerted for this pick");
   });
 
   it("notifyTradeExit deduplicates identical exit events", async () => {
@@ -190,7 +193,7 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
   });
 
   it("suppresses BANKNIFTY alerts when only NIFTY is allowed", async () => {
-    delete process.env.NOTIFICATION_ALLOWED_UNDERLYINGS; // defaults to NIFTY
+    process.env.NOTIFICATION_ALLOWED_UNDERLYINGS = "NIFTY"; // explicit allowlist overrides the all-instrument default
     const bankOpp = createDummyOpportunity({ underlying: "BANKNIFTY", grade: "A" });
     const res = await notifyOpportunitySignal(bankOpp);
     assert.equal(res.alerted, false);
