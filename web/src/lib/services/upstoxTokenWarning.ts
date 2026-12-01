@@ -11,8 +11,12 @@ export function anyMarketOpen(now: Date): boolean {
   return marketStatus(now) === "OPEN" || commodityMarketStatus(now) === "OPEN";
 }
 
+export function isUsableTokenStatus(status: string): boolean {
+  return !BAD_STATUSES.has(status);
+}
+
 export function upstoxTokenWarning(status: string, marketOpen: boolean): string | null {
   if (!marketOpen) return null;
-  if (!BAD_STATUSES.has(status)) return null;
+  if (isUsableTokenStatus(status)) return null;
   return `Upstox connection is ${status.toLowerCase()} during market hours, so the paper cycle cannot collect live data. Reconnect Upstox to resume.`;
 }

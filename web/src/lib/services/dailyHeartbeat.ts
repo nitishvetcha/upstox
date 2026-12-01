@@ -1,0 +1,108 @@
+// Daily Telegram heartbeat: a 09:10 IST Upstox token check and a 15:35 IST evidence summary.
+// Pure logic with injected dependencies, so the window and idempotency rules are testable offline.
+import { istMinutes, istToday, isTradingDay } from "../time.ts";
+import { isUsableTokenStatus, RECONNECT_PATH } from "./upstoxTokenWarning.ts";
+
+export type HeartbeatSlot = "TOKEN_CHECK" | "DAILY_SUMMARY";
+
+const TOKEN_WINDOW: [number, number] = [9 * 60 + 10, 9 * 60 + 20]; // 09:10 to 09:19 IST
+const SUMMARY_WINDOW: [number, number] = [15 * 60 + 35, 15 * 60 + 50]; // 15:35 to 15:49 IST
+
+// Returns the slot whose window contains `now` on an NSE trading day, else null.
+export function heartbeatSlot(now: Date): HeartbeatSlot | null {
+  if (!isTradingDay(istToday(now))) return null;
+  const { minutes } = istMinutes(now);
+  if (minutes >= TOKEN_WINDOW[0] && minutes < TOKEN_WINDOW[1]) return "TOKEN_CHECK";
+  if (minutes >= SUMMARY_WINDOW[0] && minutes < SUMMARY_WINDOW[1]) return "DAILY_SUMMARY";
+  return null;
+}
+
+export interface ReadinessLine {
+  strategy: string;
+  completedTrades: number;
+  wins: number;
+  losses: number;
+  netR: number;
+  profitFactor: number | null;
+  verdict: string;
+}
+
+export interface OpenSwingLine {
+  symbol: string;
+  entry: number;
+  stop: number;
+  target: number;
+  status: string;
+}
+
+export interface HeartbeatDeps {
+  tokenStatus: () => Promise<string>;
+  readiness: () => Promise<ReadinessLine[]>;
+  openSwing: () => Promise<OpenSwingLine[]>;
+  send: (text: string) => Promise<{ success: boolean; error?: string }>;
+  appBaseUrl?: string;
+}
+
+// Idempotency markers: one dispatch per slot per IST date. In memory only; a restart inside the window may re-send once.
+const sentMarkers = new Set<string>();
+
+export function resetHeartbeatMarkers(): void {
+  sentMarkers.clear();
+}
+
+export function buildTokenReminder(status: string, appBaseUrl?: string): string {
+  const link = appBaseUrl ? `${appBaseUrl.replace(/\/+$/, "")}${RECONNECT_PATH}` : RECONNECT_PATH;
+  return [
+    `⚠️ <b>Upstox connection needs attention before the market opens</b>`,
+    `Token status: <code>${status}</code>`,
+    `The paper cycle cannot collect live data until you reconnect.`,
+    `🔗 Reconnect: ${link}`,
+  ].join("\n");
+}
+
+export function buildDailySummary(date: string, readiness: ReadinessLine[], openSwing: OpenSwingLine[]): string {
+  const rows = readiness.map((r) => {
+    const decided = r.wins + r.losses;
+    const winRate = decided > 0 ? `${Math.round((r.wins / decided) * 100)}%` : "n/a";
+    const pf = r.profitFactor === null ? "n/a" : r.profitFactor.toFixed(2);
+    return `• <b>${r.strategy}</b>: ${r.completedTrades} closed, win rate ${winRate}, net ${r.netR.toFixed(2)}R, PF ${pf} (${r.verdict})`;
+  });
+  const swing =
+    openSwing.length === 0
+      ? ["• No open swing-v1 positions."]
+      : openSwing.map((s) => `• ${s.symbol}: entry ₹${s.entry.toFixed(2)}, SL ₹${s.stop.toFixed(2)}, T ₹${s.target.toFixed(2)} (${s.status})`);
+  return [
+    `📊 <b>Daily paper summary · ${date}</b>`,
+    `<i>Paper validation only. Not a trading instruction.</i>`,
+    ``,
+    `<b>Readiness (live-paper)</b>`,
+    ...rows,
+    ``,
+    `<b>Open swing-v1 positions</b>`,
+    ...swing,
+  ].join("\n");
+}
+
+// Runs the slot's check once per IST date. Returns what happened, for logs and tests.
+export async function runDailyHeartbeat(
+  now: Date,
+  deps: HeartbeatDeps,
+): Promise<{ slot: HeartbeatSlot | null; sent: boolean; reason: string }> {
+  const slot = heartbeatSlot(now);
+  if (!slot) return { slot: null, sent: false, reason: "OUTSIDE_WINDOW" };
+
+  const marker = `${slot}|${istToday(now)}`;
+  if (sentMarkers.has(marker)) return { slot, sent: false, reason: "ALREADY_SENT_TODAY" };
+  sentMarkers.add(marker);
+
+  if (slot === "TOKEN_CHECK") {
+    const status = await deps.tokenStatus();
+    if (isUsableTokenStatus(status)) return { slot, sent: false, reason: "TOKEN_OK" };
+    const res = await deps.send(buildTokenReminder(status, deps.appBaseUrl));
+    return { slot, sent: res.success, reason: res.success ? "REMINDER_SENT" : `SEND_FAILED: ${res.error ?? "unknown"}` };
+  }
+
+  const [readiness, openSwing] = await Promise.all([deps.readiness(), deps.openSwing()]);
+  const res = await deps.send(buildDailySummary(istToday(now), readiness, openSwing));
+  return { slot, sent: res.success, reason: res.success ? "SUMMARY_SENT" : `SEND_FAILED: ${res.error ?? "unknown"}` };
+}

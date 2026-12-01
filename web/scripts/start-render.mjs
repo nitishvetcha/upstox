@@ -436,8 +436,46 @@ process.on("unhandledRejection", (reason) => {
 
 // Launch processes
 startNextServer();
+// 4c. Daily Telegram heartbeat: 09:10 IST Upstox token check, 15:35 IST paper summary.
+// Checked once a minute in-process; the route enforces the window, trading day and once-per-slot idempotency.
+let heartbeatTimer = null;
+
+function startDailyHeartbeatRunner() {
+  const schedulerToken = process.env.SCHEDULER_TOKEN;
+  if (!schedulerToken) return;
+
+  const istMinuteOfDay = () => {
+    const ist = new Date(Date.now() + 330 * 60_000);
+    return ist.getUTCHours() * 60 + ist.getUTCMinutes();
+  };
+  const inHeartbeatWindow = () => {
+    const m = istMinuteOfDay();
+    return (m >= 550 && m < 560) || (m >= 935 && m < 950); // 09:10-09:19 and 15:35-15:49 IST
+  };
+
+  const tick = async () => {
+    if (shuttingDown || !inHeartbeatWindow()) return;
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/cron/daily-heartbeat`, {
+        method: "POST",
+        headers: { "x-scheduler-token": schedulerToken },
+        signal: AbortSignal.timeout(30000),
+      });
+      const data = await res.json().catch(() => ({}));
+      console.log(`[HEARTBEAT] slot=${data.slot ?? "NONE"} sent=${data.sent ?? false} reason=${data.reason ?? "unknown"}`);
+    } catch (e) {
+      if (!shuttingDown) console.warn(`[HEARTBEAT:ERROR] ${e.message}`);
+    }
+  };
+
+  heartbeatTimer = setInterval(() => {
+    void tick();
+  }, 60_000);
+}
+
 startPaperCycleRunner();
 startStockScanRunner();
 startSwingScanRunner();
+startDailyHeartbeatRunner();
 startKeepAlivePinger();
 startBotRunner();
