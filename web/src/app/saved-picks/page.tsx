@@ -29,6 +29,7 @@ import {
 } from "@/lib/savedPickFilter";
 import { SavedPickCalculator } from "@/components/SavedPickCalculator";
 import { analyzeSavedPick, type PickLiveAnalysis } from "@/lib/savedPickAnalytics";
+import { impliedStopPct, recalcSwingLevels, SWING_DEFAULT_STOP_PCT } from "@/lib/levelRecalc";
 import { computePositionPnl, extractSwingPickMeta, isCautionWatch } from "@/lib/savedPickDisplay";
 import type { SavedPickQuote } from "@/app/api/saved-picks/quotes/route";
 import type { SavedPick } from "@/lib/savedPicks";
@@ -942,6 +943,15 @@ export default function SavedPicksPage() {
                   >
                     Cancel
                   </button>
+                  {meta.isSwing && Number(editEntryVal) > 0 && (() => {
+                    const pct = p.entry != null && p.stopLoss != null ? impliedStopPct(p.entry, p.stopLoss) : SWING_DEFAULT_STOP_PCT;
+                    const l = recalcSwingLevels(Number(editEntryVal), pct);
+                    return (
+                      <p className="w-full font-mono text-[11px] text-sky-300">
+                        Recalculated at ₹{editEntryVal}: stop ₹{l.stopLoss} (−{pct}%) · target ₹{l.target1} · BE ₹{l.breakevenTrigger}
+                      </p>
+                    );
+                  })()}
                 </div>
               )}
               <div className="mt-3 rounded-lg bg-zinc-900/80 px-3 py-2 text-sm text-sky-300"><span className="font-semibold">Next action:</span> {analysis.actionableStep}</div>

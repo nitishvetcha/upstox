@@ -60,9 +60,9 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   const __refused = requireOperator(request);
   if (__refused) return __refused;
-  let body: { id?: unknown; entry?: unknown; quantity?: unknown };
+  let body: { id?: unknown; entry?: unknown; quantity?: unknown; stopLoss?: unknown; target?: unknown };
   try {
-    body = (await request.json()) as { id?: unknown; entry?: unknown; quantity?: unknown };
+    body = (await request.json()) as typeof body;
   } catch {
     return Response.json({ error: "invalid JSON" }, { status: 400 });
   }
@@ -74,6 +74,8 @@ export async function PATCH(request: Request) {
   const res = updatePickFill(file, id, {
     entry: body.entry !== undefined ? (body.entry === null ? null : Number(body.entry)) : undefined,
     quantity: body.quantity !== undefined ? (body.quantity === null ? null : Number(body.quantity)) : undefined,
+    stopLoss: body.stopLoss !== undefined ? (body.stopLoss === null ? null : Number(body.stopLoss)) : undefined,
+    target: body.target !== undefined ? (body.target === null ? null : Number(body.target)) : undefined,
   });
   if (!res.ok) return Response.json({ error: res.error }, { status: res.status });
   const checkpointed = await checkpointSavedPicks(loadPicks(file));

@@ -21,74 +21,59 @@ describe("Swing-V1 ₹10k Saved Picks Integration", () => {
     try { fs.unlinkSync(swingFile); } catch {}
   });
 
-  it("auto-saves qualifying ₹10k swing pick with savedAt and avoids duplicates on re-run", async () => {
+  it("EOD scan alerts the pick but never writes it to Saved Picks, on the first run or a re-run", async () => {
     const now = new Date("2026-11-30T10:10:00.000Z"); // 15:40 IST
     const scanResult = {
       status: "PICK" as const,
       scannedAt: now.toISOString(),
       signalDate: "2026-11-30",
       universeCount: 52,
-      qualifiedCount: 1,
+      qualifiedCount: 3,
       pick: {
         symbol: "BEL",
         setupType: "BREAKOUT" as const,
         signalDate: "2026-11-30",
-        referenceEntry: 310,
-        qty: 32,
-        capitalAllocated: 9920,
-        stopLoss: 298,
-        stopPct: 3.87,
-        target: 340,
-        breakevenTrigger: 328,
+        referenceEntry: 300,
+        qty: 33,
+        capitalAllocated: 9900,
+        score: 80,
+        stopLoss: 286.5,
+        stopPct: 4.5,
+        target: 337.5,
+        breakevenTrigger: 322.5,
         maxExitDate: "2026-12-21",
-        rsVsNiftyPct: 5.4,
-        volumeRatio: 1.8,
-        score: 4.1,
+        rsVsNiftyPct: 1.2,
+        volumeRatio: 1.5,
       },
     };
-
-    const req = new Request("http://localhost/api/cron/swing-scan", {
-      method: "POST",
-      headers: { "x-scheduler-token": "test-scheduler-token" },
-    });
-
-    const res1 = await handleSwingScan(req, {
+    const alerts: string[] = [];
+    const req = new Request("http://localhost/api/cron/swing-scan", { method: "POST", headers: { "x-scheduler-token": "test-scheduler-token" } });
+    const deps = (at: Date) => ({
       token: "test-scheduler-token",
-      now,
+      now: at,
       scanFn: async () => {
         saveTodaySwingScan(scanResult);
         return scanResult;
       },
-      notifyFn: async () => ({ ok: true }),
+      notifyFn: async (pick: { symbol: string }) => {
+        alerts.push(pick.symbol);
+        return { ok: true };
+      },
     });
+    const res1 = await handleSwingScan(req, deps(now));
     assert.equal(res1.status, 200);
     const json1 = await res1.json();
-    assert.ok(json1.savedPick);
-    assert.equal(json1.savedPick.alreadySaved, false);
-    assert.equal(json1.savedPick.savedAt, now.toISOString());
+    assert.equal(json1.alertSent, true);
+    assert.equal("savedPick" in json1, false, "the scan response carries no saved-pick record");
 
-    const stored = loadPicks(picksFile);
-    assert.equal(stored.length, 1);
-    assert.equal(stored[0].instrument, "BEL");
-    assert.equal(stored[0].savedAt, now.toISOString());
+    await handleSwingScan(req, deps(new Date("2026-11-30T10:15:00.000Z")));
+    assert.deepEqual(alerts, ["BEL", "BEL"], "each run alerts; the alert is not a save");
+    assert.equal(loadPicks(picksFile).length, 0, "nothing is written to saved_picks");
 
-    // Re-running on same day does not create a duplicate
-    const res2 = await handleSwingScan(req, {
-      token: "test-scheduler-token",
-      now: new Date("2026-11-30T10:15:00.000Z"),
-      scanFn: async () => scanResult,
-      notifyFn: async () => ({ ok: true }),
-    });
-    const json2 = await res2.json();
-    assert.equal(json2.savedPick.alreadySaved, true);
-    assert.equal(loadPicks(picksFile).length, 1);
-
-    // GET /api/swing/today surfaces the savedPick metadata and savedAt time
+    // GET /api/swing/today reports no saved pick for today's signal.
     const todayRes = await getTodaySwing();
     assert.equal(todayRes.status, 200);
     const todayJson = await todayRes.json();
-    assert.equal(todayJson.savedPick?.id, stored[0].id);
-    assert.equal(todayJson.savedPick?.savedAt, now.toISOString());
-    assert.match(todayJson.savedPick?.statusLabel ?? "", /NOT VALIDATED/);
+    assert.equal(todayJson.savedPick ?? null, null);
   });
 });

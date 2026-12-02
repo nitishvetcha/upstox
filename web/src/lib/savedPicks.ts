@@ -1,3 +1,4 @@
+import { recalcSwingLevels, impliedStopPct, SWING_DEFAULT_STOP_PCT } from "./levelRecalc.ts";
 // Saved picks: user-selected recommendations kept for review. Separate from the recommendation journal.
 // A pick is NEVER a validated signal unless its validation status says so. Mock data cannot be saved as LIVE.
 import * as fs from "node:fs";
@@ -158,10 +159,13 @@ export type UpdatePickFillResult =
   | { ok: true; pick: SavedPick }
   | { ok: false; error: string; status: number };
 
+// Swing-V1 Mode B picks (the ₹10k scan) carry this note prefix. Only they get automatic level recalculation on an entry edit.
+export const SWING_PICK_NOTE_PREFIX = "Swing-V1 Mode B";
+
 export function updatePickFill(
   file: string,
   id: string,
-  patch: { entry?: number | null; quantity?: number | null },
+  patch: { entry?: number | null; quantity?: number | null; stopLoss?: number | null; target?: number | null },
 ): UpdatePickFillResult {
   const all = loadPicks(file);
   const idx = all.findIndex((p) => p.id === id);
@@ -180,20 +184,32 @@ export function updatePickFill(
   ) {
     return { ok: false, error: "quantity must be a positive integer", status: 422 };
   }
-  if (nextEntry != null && current.stopLoss != null) {
-    if (current.direction === "LONG" && current.stopLoss >= nextEntry) {
+  // Swing picks: an entry change recalculates the stop (same % as before, default 4.5%), target 1 (+2.5R) and the
+  // breakeven trigger (+1.5R). An explicit stop or target in the patch is a manual override and wins.
+  let updated: SavedPick = { ...current, entry: nextEntry, quantity: nextQuantity };
+  const isSwing = typeof current.note === "string" && current.note.startsWith(SWING_PICK_NOTE_PREFIX);
+  const entryChanged = nextEntry != null && nextEntry !== current.entry;
+  if (isSwing && entryChanged && nextEntry != null && patch.stopLoss === undefined && patch.target === undefined) {
+    const pct = current.entry != null && current.stopLoss != null ? impliedStopPct(current.entry, current.stopLoss) : SWING_DEFAULT_STOP_PCT;
+    const levels = recalcSwingLevels(nextEntry, pct);
+    updated = {
+      ...updated,
+      stopLoss: levels.stopLoss,
+      targets: [levels.target1],
+      note: (current.note ?? "").replace(/BE ₹[\d.]+/, `BE ₹${levels.breakevenTrigger.toFixed(2)}`),
+    };
+  }
+  if (patch.stopLoss !== undefined) updated = { ...updated, stopLoss: patch.stopLoss };
+  if (patch.target !== undefined) updated = { ...updated, targets: patch.target === null ? [] : [patch.target] };
+  // Validate the final stop (after any recalculation or manual override) against the final entry.
+  if (updated.entry != null && updated.stopLoss != null) {
+    if (current.direction === "LONG" && updated.stopLoss >= updated.entry) {
       return { ok: false, error: "LONG stop must be below entry", status: 422 };
     }
-    if (current.direction === "SHORT" && current.stopLoss <= nextEntry) {
+    if (current.direction === "SHORT" && updated.stopLoss <= updated.entry) {
       return { ok: false, error: "SHORT stop must be above entry", status: 422 };
     }
   }
-
-  const updated: SavedPick = {
-    ...current,
-    entry: nextEntry,
-    quantity: nextQuantity,
-  };
   all[idx] = updated;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = file + ".tmp";

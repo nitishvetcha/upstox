@@ -193,6 +193,11 @@ async function ensureSchema(): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       snapshot JSONB NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS long_term_saved_state (
+      state_key TEXT PRIMARY KEY,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      holdings JSONB NOT NULL
+    );
   `).then(() => undefined);
   await schemaReady;
 }
@@ -351,6 +356,47 @@ export async function saveLongTermSnapshot(snapshot: unknown): Promise<boolean> 
          updated_at = now(),
          snapshot = EXCLUDED.snapshot`,
       [PAPER_VALIDATION_STATE_KEY, JSON.stringify(snapshot)],
+    );
+    lastPersistenceIssue = null;
+    return true;
+  } catch (error) {
+    lastPersistenceIssue = classifyPersistenceError(error);
+    return false;
+  }
+}
+
+// Saved long-term holdings. Load returns null when unavailable; an absent row is an empty list.
+export async function loadLongTermSavedHoldings(): Promise<unknown[] | null> {
+  try {
+    const client = db();
+    if (!client) return null;
+    await ensureSchema();
+    const result = await client.query<{ holdings: unknown }>(
+      `SELECT holdings FROM long_term_saved_state WHERE state_key = $1`,
+      [PAPER_VALIDATION_STATE_KEY],
+    );
+    const row = result.rows[0];
+    lastPersistenceIssue = null;
+    if (!row) return [];
+    return Array.isArray(row.holdings) ? row.holdings : null;
+  } catch (error) {
+    lastPersistenceIssue = classifyPersistenceError(error);
+    return null;
+  }
+}
+
+export async function saveLongTermSavedHoldings(holdings: unknown[]): Promise<boolean> {
+  try {
+    const client = db();
+    if (!client) return false;
+    await ensureSchema();
+    await client.query(
+      `INSERT INTO long_term_saved_state (state_key, holdings)
+       VALUES ($1, $2)
+       ON CONFLICT (state_key) DO UPDATE SET
+         updated_at = now(),
+         holdings = EXCLUDED.holdings`,
+      [PAPER_VALIDATION_STATE_KEY, JSON.stringify(holdings)],
     );
     lastPersistenceIssue = null;
     return true;

@@ -5,9 +5,10 @@ import { getAccessToken } from "./upstoxAuth.ts";
 import { UPSTOX_API_BASE } from "./upstoxEndpoints.ts";
 import { assertUpstoxNetworkAllowed } from "./upstoxNetworkGate.ts";
 import { getFundamentals } from "./longTermFundamentals.ts";
-import { loadLongTermSnapshot, saveLongTermSnapshot } from "./supabasePersistence.ts";
+import { loadLongTermSavedHoldings, loadLongTermSnapshot, saveLongTermSavedHoldings, saveLongTermSnapshot, supabaseEnabled } from "./supabasePersistence.ts";
 import { sendTelegramMessage } from "./notificationService.ts";
 import type { ScanCandidate, ScanDeps, StoreDeps } from "./longTermScanner.ts";
+import type { HoldingsIo } from "./longTermSavedStore.ts";
 import type { DailyBar } from "../stockV2/swingV1.ts";
 import { istToday } from "../time.ts";
 
@@ -76,3 +77,9 @@ export function tokenFor(): Promise<string | null> {
 }
 
 export { getFundamentals };
+
+export const holdingsIo: HoldingsIo = {
+  enabled: supabaseEnabled,
+  load: () => loadLongTermSavedHoldings(),
+  save: (h) => saveLongTermSavedHoldings(h),
+};
