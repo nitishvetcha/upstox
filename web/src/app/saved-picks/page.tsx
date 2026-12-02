@@ -1,7 +1,7 @@
 "use client";
 // Save and review picks. Every entry is labelled. Unvalidated picks are shown as NOT VALIDATED.
 // Filtering only hides rows; it never changes what a pick says.
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   Bookmark,
@@ -31,6 +31,7 @@ import { SavedPickCalculator } from "@/components/SavedPickCalculator";
 import { analyzeSavedPick, type PickLiveAnalysis } from "@/lib/savedPickAnalytics";
 import { impliedStopPct, recalcSwingLevels, SWING_DEFAULT_STOP_PCT } from "@/lib/levelRecalc";
 import { istToday } from "@/lib/time";
+import { plainNextAction } from "@/lib/nextAction";
 import { computePositionPnl, extractSwingPickMeta, isCautionWatch } from "@/lib/savedPickDisplay";
 import type { SavedPickQuote } from "@/app/api/saved-picks/quotes/route";
 import type { SavedPick } from "@/lib/savedPicks";
@@ -41,7 +42,7 @@ type Pick = SavedPick & {
   isCompleted?: boolean;
 };
 
-function PickDetailsDisclosure({ pick }: { pick: Pick }) {
+function PickDetailsDisclosure({ pick, extra }: { pick: Pick; extra?: ReactNode }) {
   const cleanTags = (pick.note ?? "")
     .replace(/\. Not a validated signal\.?$/i, "")
     .split("·")
@@ -53,6 +54,7 @@ function PickDetailsDisclosure({ pick }: { pick: Pick }) {
         Details
       </summary>
       <div className="mt-1.5 space-y-1 rounded-lg border border-zinc-800/80 bg-zinc-900/60 p-2 text-[10px]">
+        {extra}
         <div className="flex flex-wrap gap-1.5">
           <span className="rounded border border-zinc-700/60 bg-zinc-800/80 px-1.5 py-0.5 text-zinc-300">
             Status: {pick.statusLabel}
@@ -999,11 +1001,10 @@ export default function SavedPicksPage() {
         <table className="w-full min-w-[800px] text-left text-xs sm:text-sm">
           <thead className="bg-zinc-900/90 text-zinc-400 text-[11px] uppercase tracking-wider border-b border-zinc-800">
             <tr>
-              <th className="px-4 py-3">Instrument &amp; Setup</th>
-              <th className="px-4 py-3">Trade Plan</th>
-              <th className="px-4 py-3">LIVE PRICE &amp; P&amp;L</th>
-              <th className="px-4 py-3">MILESTONE &amp; TIME</th>
-              <th className="px-4 py-3">Smart Verdict (Keep vs Remove)</th>
+              <th className="px-4 py-3">Stock &amp; Time</th>
+              <th className="px-4 py-3">Live price &amp; net P&amp;L</th>
+              <th className="px-4 py-3">SL → Entry → T1</th>
+              <th className="px-4 py-3">Next action</th>
               <th className="px-4 py-3 text-right">
                 <span className="sr-only">Actions</span>
               </th>
@@ -1012,7 +1013,7 @@ export default function SavedPicksPage() {
           <tbody className="divide-y divide-zinc-800/80">
             {loading && (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-zinc-500">
+                <td colSpan={5} className="px-4 py-8 text-center text-zinc-500">
                   <div className="flex items-center justify-center gap-2">
                     <RefreshCw size={16} className="animate-spin text-sky-400" />
                     <span>Loading saved picks…</span>
@@ -1048,49 +1049,26 @@ export default function SavedPicksPage() {
                           : "hover:bg-zinc-900/50"
                       }`}
                     >
-                      {/* 1. Instrument & Setup */}
+                      {/* Zone 1: Stock & Time */}
                       <td className="px-4 py-3.5 align-top">
-                        <div className="font-bold text-white text-sm">{p.instrument}</div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-white text-sm">{p.instrument}</span>
                           <span
                             className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                              isLong
-                                ? "bg-emerald-950 text-emerald-400 border border-emerald-800"
-                                : "bg-red-950 text-red-400 border border-red-800"
+                              isLong ? "bg-emerald-950 text-emerald-400 border border-emerald-800" : "bg-red-950 text-red-400 border border-red-800"
                             }`}
                           >
-                            {p.direction} {isLong ? "(BUY)" : "(SELL)"}
+                            {p.direction}
                           </span>
-                          {isCompleted ? (
-                            <span className="rounded bg-amber-950/70 border border-amber-800/60 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
-                              SESSION SQUARED OFF
-                            </span>
-                          ) : isIntraday ? (
-                            <span className="rounded bg-sky-950/70 border border-sky-800/60 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
-                              ⚡ Intraday (3:15 PM)
-                            </span>
-                          ) : (
-                            <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">
-                              {p.instrumentType === "INDEX_OPTION"
-                                ? "Index Option"
-                                : meta.isSwing
-                                ? `Equity Swing${meta.setupLabel ? ` · ${meta.setupLabel}` : ""}`
-                                : p.instrumentType === "STOCK"
-                                ? "Equity"
-                                : p.instrumentType}
-                            </span>
-                          )}
+                          <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-200">
+                            {meta.maxHoldDays != null ? `Day ${meta.daysHeld} / ${meta.maxHoldDays}` : `Held ${meta.daysHeld}d`}
+                          </span>
                         </div>
-                        <div className="mt-1.5 text-[11px] font-mono text-zinc-400">
-                          Saved: {ist.date} {ist.time && `· ${ist.time}`}
-                        </div>
-                        <PickDetailsDisclosure pick={p} />
-                      </td>
-
-                      {/* 2. Consolidated Trade Plan */}
-                      <td className="px-4 py-3.5 align-top font-mono text-xs">
+                        {(isCompleted || isIntraday) && (
+                          <div className="mt-1 text-[10px] text-amber-300">{isCompleted ? "SESSION SQUARED OFF" : "⚡ Intraday (3:15 PM)"}</div>
+                        )}
                         {isEditing ? (
-                          <div className="space-y-1.5 rounded-lg border border-sky-800/60 bg-zinc-900 p-2">
+                          <div className="mt-2 space-y-1.5 rounded-lg border border-sky-800/60 bg-zinc-900 p-2 text-xs">
                             <div className="flex items-center gap-1.5">
                               <label className="text-[10px] text-zinc-400 w-10">Fill ₹</label>
                               <input
@@ -1114,6 +1092,17 @@ export default function SavedPicksPage() {
                                 className="w-24 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-xs text-zinc-100"
                               />
                             </div>
+                            <div className="flex items-center gap-1.5">
+                              <label className="text-[10px] text-zinc-400 w-10">Date</label>
+                              <input
+                                type="date"
+                                aria-label={`Edit entry date for ${p.instrument}`}
+                                max={istToday(new Date())}
+                                value={editEntryDateVal}
+                                onChange={(e) => setEditEntryDateVal(e.target.value)}
+                                className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-xs text-zinc-100"
+                              />
+                            </div>
                             <div className="flex items-center gap-1.5 pt-0.5">
                               <button
                                 type="button"
@@ -1133,195 +1122,104 @@ export default function SavedPicksPage() {
                             </div>
                           </div>
                         ) : (
-                          <div className="space-y-0.5">
-                            <div className="flex items-center gap-1.5 text-zinc-200">
-                              <span>
-                                Entry: <span className="font-bold text-white">₹{p.entry ?? "–"}</span>
-                                <span className="ml-1 text-[10px] text-zinc-400">({meta.qty} sh)</span>
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => startEditFill(p, meta.qty)}
-                                aria-label={`Edit fill for ${p.instrument}`}
-                                title="Edit actual broker fill price and quantity"
-                                className="inline-flex items-center rounded p-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-sky-300"
-                              >
-                                <Pencil size={11} aria-hidden />
-                              </button>
-                            </div>
-                            <div className="text-red-400">
-                              Stop: <span className="font-semibold">₹{p.stopLoss ?? "–"}</span>
-                              {p.entry && p.stopLoss && (
-                                <span className="ml-1 text-[10px]">
-                                  (-{Math.abs(((p.entry - p.stopLoss) / p.entry) * 100).toFixed(1)}%)
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-emerald-400">
-                              Target 1: <span className="font-semibold">₹{p.targets?.[0] ?? "–"}</span>
-                              {p.entry && p.targets?.[0] && (
-                                <span className="ml-1 text-[10px]">
-                                  (+{Math.abs(((p.targets[0] - p.entry) / p.entry) * 100).toFixed(1)}%)
-                                </span>
-                              )}
-                            </div>
-                            {p.targets?.[1] && (
-                              <div className="text-teal-400 text-[11px]">
-                                T2: ₹{p.targets[1]}
-                              </div>
-                            )}
-                            {meta.beTrigger != null && (
-                              <div className="text-amber-300 text-[11px]">
-                                BE (+1.5R): ₹{meta.beTrigger}
-                              </div>
-                            )}
-                            {meta.maxExitDate && (
-                              <div className="text-zinc-400 text-[11px]">
-                                Max Exit: {meta.maxExitDate}
-                              </div>
-                            )}
-                            {analysis.rr1 > 0 && (
-                              <div className="mt-1 text-[10px] font-semibold text-sky-400">
-                                R:R 1:{analysis.rr1.toFixed(2)}x
-                              </div>
-                            )}
+                          <div className="mt-1.5 font-mono text-xs text-zinc-200">
+                            {meta.qty} sh @ ₹{p.entry != null ? p.entry.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "–"}
                           </div>
                         )}
+                        <PickDetailsDisclosure
+                          pick={p}
+                          extra={
+                            <div className="grid grid-cols-1 gap-1 font-mono text-[10px] text-zinc-300">
+                              <div>Saved: {ist.date}{ist.time ? ` · ${ist.time}` : ""}</div>
+                              {meta.maxExitDate && <div>Max Exit: {meta.maxExitDate}</div>}
+                              {analysis.rr1 > 0 && <div>R:R 1:{analysis.rr1.toFixed(2)}x</div>}
+                              {meta.beTrigger != null && (
+                                <div>
+                                  BE (+1.5R): ₹{meta.beTrigger}
+                                  {p.entry != null && p.stopLoss != null && (
+                                    <span className="text-zinc-500"> = entry + 1.5 × (entry − SL)</span>
+                                  )}
+                                </div>
+                              )}
+                              <div className="text-zinc-400">Odds {analysis.probability}% · break-even win rate {analysis.breakevenWinRate}%</div>
+                            </div>
+                          }
+                        />
                       </td>
 
-                      {/* 3. LIVE PRICE & P&L */}
+                      {/* Zone 2: Live price & net P&L */}
                       <td className="px-4 py-3.5 align-top">
                         {analysis.hasLivePrice ? (
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                              <span className="font-mono text-base font-bold text-white">
-                                ₹{analysis.livePrice}
-                              </span>
-                              <span
-                                className={`font-mono text-xs font-bold ${
-                                  (analysis.pnlPercent ?? 0) >= 0 ? "text-emerald-400" : "text-red-400"
-                                }`}
-                              >
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-1.5 font-mono text-xs">
+                              <span className="text-[10px] text-zinc-500">LTP</span>
+                              <span className="font-bold text-white">₹{analysis.livePrice}</span>
+                              <span className={(analysis.pnlPercent ?? 0) >= 0 ? "text-emerald-400" : "text-red-400"}>
                                 {(analysis.pnlPercent ?? 0) >= 0 ? "+" : ""}
                                 {analysis.pnlPercent}%
                               </span>
                             </div>
-
-                            <div className="mt-1 font-mono">
-                              <div className="text-xs">
-                                <span className="text-zinc-400">Pos P&amp;L: </span>
-                                <span
-                                  className={`font-bold ${
-                                    (posPnl.totalGrossPnl ?? 0) >= 0 ? "text-emerald-300" : "text-red-300"
-                                  }`}
-                                >
-                                  {posPnl.totalGrossPnl == null
-                                    ? "—"
-                                    : `${posPnl.totalGrossPnl >= 0 ? "+" : ""}₹${posPnl.totalGrossPnl.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`}
-                                </span>
-                                <span className="ml-1 text-[10px] text-zinc-500">({meta.qty} sh)</span>
-                              </div>
-                              {posPnl.estimatedNetPnl != null && (
-                                <div className="text-[10px] text-zinc-500">
-                                  Est. net after delivery costs:{" "}
-                                  <span className={posPnl.estimatedNetPnl >= 0 ? "text-zinc-300" : "text-red-300"}>
-                                    {posPnl.estimatedNetPnl >= 0 ? "+" : ""}₹{posPnl.estimatedNetPnl.toFixed(2)}
-                                  </span>
-                                </div>
-                              )}
+                            <div
+                              className={`text-sm font-bold ${
+                                (posPnl.estimatedNetPnl ?? 0) >= 0 ? "text-emerald-400" : "text-red-400"
+                              }`}
+                              title="Estimated net P&L after delivery costs"
+                            >
+                              {posPnl.estimatedNetPnl == null
+                                ? "—"
+                                : `${posPnl.estimatedNetPnl >= 0 ? "+" : ""}₹${posPnl.estimatedNetPnl.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`}
+                              <span className="ml-1 text-[10px] font-normal text-zinc-400">est. net after delivery costs</span>
                             </div>
-
-                            {/* Live Progress Bar */}
-                            <div className="mt-2 w-44">
-                              <div className="flex justify-between text-[9px] font-mono text-zinc-400 mb-0.5">
-                                <span>SL ₹{p.stopLoss}</span>
-                                <span>T1 ₹{p.targets?.[0]}</span>
-                              </div>
-                              <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden relative">
-                                <div
-                                  className={`h-full transition-all duration-500 rounded-full ${
-                                    analysis.progressPercent >= 100
-                                      ? "bg-emerald-400"
-                                      : analysis.progressPercent <= 10
-                                      ? "bg-red-500"
-                                      : analysis.progressPercent > 50
-                                      ? "bg-sky-400"
-                                      : "bg-amber-400"
-                                  }`}
-                                  style={{ width: `${Math.min(100, Math.max(5, analysis.progressPercent))}%` }}
-                                ></div>
-                              </div>
-                              <div className="mt-0.5 text-[10px] text-zinc-400 font-mono text-right">
-                                {analysis.distanceToTarget1Percent != null && analysis.distanceToTarget1Percent > 0
-                                  ? `${analysis.distanceToTarget1Percent}% to T1`
-                                  : "Target touched!"}
-                              </div>
+                            <div className="font-mono text-[11px] text-zinc-500">
+                              Gross {posPnl.totalGrossPnl == null ? "—" : `${posPnl.totalGrossPnl >= 0 ? "+" : ""}₹${posPnl.totalGrossPnl.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`}
                             </div>
                           </div>
                         ) : (
-                          <div className="space-y-1">
-                            <span className="inline-flex items-center gap-1 rounded bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400">
-                              <Clock size={10} /> Market offline / quote pending
-                            </span>
-                            <div className="text-[11px] text-zinc-400">
-                              LTP pending Upstox sync ({meta.qty} sh)
-                            </div>
-                          </div>
+                          <span className="inline-flex items-center gap-1 rounded bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400">
+                            <Clock size={10} /> Quote pending
+                          </span>
                         )}
                       </td>
 
-                      {/* 4. MILESTONE & TIME */}
-                      <td className="px-4 py-3.5 align-top font-mono text-xs">
-                        <div className="space-y-1">
-                          <div className="font-semibold text-zinc-200">
-                            {meta.maxHoldDays != null
-                              ? `Day ${meta.daysHeld} / ${meta.maxHoldDays}`
-                              : `Held ${meta.daysHeld}d`}
-                          </div>
-                          {meta.beTrigger != null && (
-                            <div className="text-[11px]">
-                              <span className="text-zinc-400">To BE (+1.5R): </span>
-                              {!analysis.hasLivePrice ? (
-                                <span className="text-zinc-400">₹{meta.beTrigger}</span>
-                              ) : meta.beReached ? (
-                                <span className="text-emerald-400 font-semibold">Reached (₹{meta.beTrigger})</span>
-                              ) : (
-                                <span className="text-amber-300">
-                                  +{meta.distanceToBePct}% (₹{meta.distanceToBeRupees})
-                                </span>
-                              )}
+                      {/* Zone 3: SL → Entry → T1 bar */}
+                      <td className="px-4 py-3.5 align-top">
+                        {(() => {
+                          const sl = p.stopLoss ?? null;
+                          const t1 = p.targets?.[0] ?? null;
+                          const entry = p.entry ?? null;
+                          if (sl == null || t1 == null || entry == null || t1 === sl) {
+                            return <span className="text-[11px] text-zinc-500">Levels incomplete</span>;
+                          }
+                          const lo = Math.min(sl, t1);
+                          const hi = Math.max(sl, t1);
+                          const at = (x: number) => Math.min(100, Math.max(0, ((x - lo) / (hi - lo)) * 100));
+                          const live = analysis.hasLivePrice ? analysis.livePrice : null;
+                          return (
+                            <div className="w-56">
+                              <div className="flex justify-between font-mono text-[10px]">
+                                <span className="text-red-400">SL ₹{sl}</span>
+                                <span className="text-emerald-400">T1 ₹{t1}</span>
+                              </div>
+                              <div className="relative mt-1 h-2 rounded-full bg-zinc-800">
+                                <div className="absolute top-0 h-full w-0.5 bg-white" style={{ left: `${at(entry)}%` }} title={`Entry ₹${entry}`} />
+                                {live != null && (
+                                  <div className="absolute -top-0.5 h-3 w-1.5 rounded bg-sky-400" style={{ left: `${at(live)}%` }} title={`LTP ₹${live}`} />
+                                )}
+                              </div>
+                              <div className="relative mt-0.5 h-3 font-mono text-[10px] text-zinc-400">
+                                <span className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${at(entry)}%` }}>Entry ₹{entry}</span>
+                              </div>
+                              <div className="mt-1 text-[11px] text-zinc-300">
+                                {analysis.hasLivePrice && analysis.distanceToStopPercent != null && analysis.distanceToTarget1Percent != null
+                                  ? `${analysis.distanceToStopPercent}% above SL · ${analysis.distanceToTarget1Percent}% to Target`
+                                  : "Distances appear with a live quote"}
+                              </div>
                             </div>
-                          )}
-                          <div className="text-[11px]">
-                            <span className="text-zinc-400">SL Buffer: </span>
-                            {!analysis.hasLivePrice || analysis.distanceToStopPercent == null ? (
-                              <span className="text-zinc-400">—</span>
-                            ) : analysis.distanceToStop != null && analysis.distanceToStop <= 0 ? (
-                              <span className="text-red-400 font-semibold">Stop breached</span>
-                            ) : (
-                              <span
-                                className={
-                                  analysis.distanceToStopPercent <= 5
-                                    ? "text-amber-300 font-semibold"
-                                    : "text-zinc-200"
-                                }
-                              >
-                                {analysis.distanceToStopPercent}% (₹{analysis.distanceToStop})
-                              </span>
-                            )}
-                          </div>
-                          <div
-                            className="inline-flex items-center gap-1 pt-0.5 text-[10px] font-sans text-zinc-500 cursor-help"
-                            title={`Risk-neutral target-hit odds: ${analysis.probability}% | Required breakeven win rate: ${analysis.breakevenWinRate}%${analysis.statisticalEdge !== 0 ? ` | Edge: ${analysis.statisticalEdge > 0 ? "+" : ""}${analysis.statisticalEdge}%` : ""}`}
-                          >
-                            <Info size={11} aria-hidden />
-                            <span>Odds {analysis.probability}% · BE {analysis.breakevenWinRate}%</span>
-                          </div>
-                        </div>
+                          );
+                        })()}
                       </td>
 
-                      {/* 5. Smart Verdict (Keep vs Remove) */}
+                      {/* Zone 4: Next action */}
                       <td className="px-4 py-3.5 align-top max-w-xs">
                         {isCompleted ? (
                           <div className="space-y-1">
@@ -1329,49 +1227,37 @@ export default function SavedPicksPage() {
                               <Clock size={12} />
                               <span>SESSION COMPLETED</span>
                             </span>
-                            <div className="text-[11px] text-zinc-300 leading-tight">
-                              Intraday trading day concluded past 15:30 IST. Position squared off by broker.
-                            </div>
                             <div className="text-[10px] text-sky-400">
                               👉 Click &ldquo;Clean Completed Picks&rdquo; above to purge from storage.
                             </div>
                           </div>
                         ) : (
-                          <div className="space-y-1">
-                            <span
-                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold uppercase tracking-wider border ${
-                                analysis.verdict === "BOOK_PROFIT"
-                                  ? "border-emerald-600 bg-emerald-950 text-emerald-300"
-                                  : analysis.verdict === "KEEP" && !isCaution
-                                  ? "border-emerald-700 bg-emerald-950/70 text-emerald-300"
-                                  : analysis.verdict === "TIME_EXIT" || isCaution
-                                  ? "border-amber-600 bg-amber-950 text-amber-300"
-                                  : analysis.verdict === "REMOVE"
-                                  ? "border-red-600 bg-red-950 text-red-300"
-                                  : "border-zinc-700 bg-zinc-900 text-zinc-300"
-                              }`}
-                            >
-                              {analysis.verdict === "BOOK_PROFIT" && <CheckCircle2 size={12} />}
-                              {analysis.verdict === "KEEP" && !isCaution && <TrendingUp size={12} />}
-                              {(analysis.verdict === "TIME_EXIT" || isCaution) && <Clock size={12} />}
-                              {analysis.verdict === "REMOVE" && <AlertTriangle size={12} />}
-                              <span>{analysis.verdictLabel}</span>
-                            </span>
-
-                            <div className="text-[11px] text-zinc-300 leading-tight">
-                              {analysis.verdictReason}
-                            </div>
-
-                            <div className="text-[10px] text-sky-400 leading-tight">
-                              👉 {analysis.actionableStep}
-                            </div>
-                          </div>
+                          (() => {
+                            const action = plainNextAction(p, analysis.hasLivePrice ? analysis.livePrice : null, meta.beTrigger, analysis.distanceToStopPercent ?? null);
+                            const tone =
+                              action.tone === "amber"
+                                ? "border-amber-600 bg-amber-950 text-amber-300"
+                                : action.tone === "red"
+                                ? "border-red-600 bg-red-950 text-red-300"
+                                : "border-sky-700 bg-sky-950/60 text-sky-200";
+                            return <span className={`inline-block rounded-lg border px-2.5 py-1 text-xs font-semibold leading-snug ${tone}`}>{action.text}</span>;
+                          })()
                         )}
                       </td>
 
-                      {/* 6. Actions */}
+                      {/* Zone 5: Actions */}
                       <td className="px-4 py-3.5 align-top text-right">
                         <div className="flex flex-col items-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => startEditFill(p, meta.qty)}
+                            aria-label={`Edit fill for ${p.instrument}`}
+                            title="Edit entry price, quantity and buy date"
+                            className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 transition-colors hover:border-sky-600 hover:text-sky-300"
+                          >
+                            <Pencil size={12} aria-hidden />
+                            <span>Edit</span>
+                          </button>
                           <button
                             type="button"
                             aria-label={`Calculate investment for ${p.instrument}`}
@@ -1412,7 +1298,7 @@ export default function SavedPicksPage() {
                     {/* Integrated Calculator Drawer (Full Width, Zero Clipping) */}
                     {selectedPickId === p.id && (
                       <tr key={`${p.id}-calc`} className="border-t border-zinc-800 bg-zinc-950">
-                        <td colSpan={6} className="p-4">
+                        <td colSpan={5} className="p-4">
                           <SavedPickCalculator
                             pick={{
                               ...p,
@@ -1429,7 +1315,7 @@ export default function SavedPicksPage() {
 
             {!loading && visible.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-zinc-500">
+                <td colSpan={5} className="px-4 py-8 text-center text-zinc-500">
                   {picks.length === 0 ? "No saved picks yet." : "No saved picks match the filter."}
                 </td>
               </tr>

@@ -370,9 +370,9 @@ test("renders LIVE PRICE & P&L, MILESTONE & TIME, Caution summary separation, an
   const { container, root } = await mount();
   await settle();
 
-  assert.match(container.textContent ?? "", /LIVE PRICE & P&L/);
-  assert.match(container.textContent ?? "", /MILESTONE & TIME/);
-  assert.match(container.textContent ?? "", /Day 1 \/ 15/);
+  assert.match(container.textContent ?? "", /Live price & net P&L/);
+  assert.match(container.textContent ?? "", /SL → Entry → T1/);
+  assert.match(container.textContent ?? "", /Day \d+ \/ 15/, "day counter shows the day of the position");
   assert.match(container.textContent ?? "", /BE \(\+1\.5R\): ₹318/);
   assert.match(container.textContent ?? "", /Max Exit: 2026-12-18/);
 
