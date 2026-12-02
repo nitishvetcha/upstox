@@ -25,6 +25,7 @@ export interface StrategyReadinessReport {
   completedTrades: number;
   quarantinedTrades: number;
   excludedRecords: number;
+  exclusionReasons: Record<ExclusionReason, number>;
   costedLedgerRecords: number;
   wins: number;
   losses: number;
@@ -83,6 +84,20 @@ function isClosedCostedLiveTrade(trade: PaperTrade | undefined): trade is PaperT
     trade.transactionCosts !== null && trade.transactionCosts !== undefined;
 }
 
+// Why a record is not a costed ledger trade. Each excluded record has exactly one reason.
+export const EXCLUSION_REASONS = ["non_live", "still_open", "unpriced", "unlinked", "missing_costs"] as const;
+export type ExclusionReason = (typeof EXCLUSION_REASONS)[number];
+
+function exclusionOf(opp: PaperOpportunity, tradesById: Map<string, PaperTrade>): ExclusionReason {
+  if (opp.provenance !== "LIVE_COLLECTOR" || opp.source !== "LIVE") return "non_live";
+  const trade = opp.openedPaperTradeId ? tradesById.get(opp.openedPaperTradeId) : undefined;
+  if (!TERMINAL_STATES.includes(opp.status) || (trade && trade.exitTimestamp === null)) return "still_open";
+  if (opp.status === "EOD_UNPRICED" || typeof opp.realizedR !== "number") return "unpriced";
+  if (!trade) return "unlinked";
+  if (trade.marketDataSource !== "UPSTOX_LIVE") return "non_live";
+  return "missing_costs";
+}
+
 export interface ReadinessEvidenceOptions {
   costedTrades?: PaperTrade[];
   // The operator-facing API sets this true. Kept optional only so historic,
@@ -138,6 +153,9 @@ export function buildStrategyReadiness(opportunities: PaperOpportunity[], option
       return [{ ...opp, realizedR: r2(trade.realizedPnL! / trade.riskAmount), closedAt: trade.exitTimestamp! }];
     });
     const verifiedRecords = options.requireCostedLedger ? costedRecords : baseVerified;
+    const costedIds = new Set(costedRecords.map((record) => record.id));
+    const exclusionReasons = Object.fromEntries(EXCLUSION_REASONS.map((reason) => [reason, 0])) as Record<ExclusionReason, number>;
+    for (const opp of all) if (!costedIds.has(opp.id)) exclusionReasons[exclusionOf(opp, tradesById)]++;
     const recordsBySetup = new Map<string, PaperOpportunity[]>();
     for (const record of verifiedRecords) {
       recordsBySetup.set(record.strategyType, [...(recordsBySetup.get(record.strategyType) ?? []), record]);
@@ -190,6 +208,7 @@ export function buildStrategyReadiness(opportunities: PaperOpportunity[], option
       completedTrades: records.length,
       quarantinedTrades,
       excludedRecords: all.length - verifiedRecords.length,
+      exclusionReasons,
       costedLedgerRecords: costedRecords.length,
       wins,
       losses,

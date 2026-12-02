@@ -1,6 +1,7 @@
 import { requireOperator } from "../../../../lib/operatorSession.ts";
 import { NextResponse } from "next/server";
 import { getPaperTradingEngine } from "@/lib/services/paperStore";
+import { syncLinkedOpportunities } from "@/lib/services/paperOpportunitySync";
 import { getSnapshot } from "@/lib/services/market";
 import type { IndexId } from "@/lib/types";
 
@@ -14,6 +15,7 @@ export async function POST(request: Request) {
     const snapshot = await getSnapshot(index);
     const engine = getPaperTradingEngine();
     const updated = engine.evaluateOpenTrades(snapshot);
+    syncLinkedOpportunities();
 
     return NextResponse.json({
       status: "success",

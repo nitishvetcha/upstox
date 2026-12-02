@@ -130,7 +130,7 @@ export function isMultiDaySwingStrategy(strategyType: string | null | undefined)
 }
 
 export function applyEndOfDay(opp: PaperOpportunity, now = new Date()): EvalResult | null {
-  if (opp.status !== "OPEN" || opp.instrumentType !== "STOCK") return null;
+  if (opp.status !== "OPEN" || opp.instrumentType !== "STOCK" || opp.openedPaperTradeId) return null;
   // Multi-day Swing-V1 positions carry overnight up to 15 trading days (evaluated by daily EOD hook).
   if (isMultiDaySwingStrategy(opp.strategyType)) return null;
   const closeAt = sessionCloseFor(opp.openedAt);
@@ -187,6 +187,11 @@ export function evaluatePaperOpportunity(
   const opp = getPaperOpportunity(given.id) ?? given;
   if (TERMINAL_STATES.includes(opp.status)) {
     return { transitioned: false, toStatus: null, reason: "already terminal", mfe: opp.mfe ?? 0, mae: opp.mae ?? 0 };
+  }
+  // A linked opportunity is exited only by its PaperTrade, the costed ledger. Closing it here on a separate quote
+  // leaves the trade open and its costed result never reaches readiness.
+  if (opp.openedPaperTradeId) {
+    return { transitioned: false, toStatus: null, reason: "linked: exit owned by PaperTrade", mfe: opp.mfe ?? 0, mae: opp.mae ?? 0 };
   }
 
   const { currentPrice, source = "LIVE", timestamp = new Date().toISOString() } = input;
