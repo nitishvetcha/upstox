@@ -11,6 +11,7 @@ type Payload = {
   strategies: StrategyReadinessReport[];
   mcxContractHealth: McxContractHealth[];
   disclaimer: string;
+  collectorFilterVersion?: string;
 };
 
 const tone = (value: string) => value === "PAPER_EVIDENCE_SUFFICIENT" || value === "READY_FOR_LIVE_CHECK" || value === "LIVE_VERIFIED"
@@ -38,6 +39,9 @@ export default function ReadinessPage() {
       <p className="text-xs font-semibold uppercase tracking-widest text-sky-400">Validation control room</p>
       <h1 className="mt-1 text-2xl font-bold text-zinc-100">Strategy Readiness</h1>
       <p className="mt-2 max-w-3xl text-sm text-zinc-400">{data.disclaimer}</p>
+      {data.collectorFilterVersion && (
+        <p className="mt-1 text-xs text-zinc-500">Collector filter version: <span className="font-mono text-zinc-300">{data.collectorFilterVersion}</span> · trades opened under a different version are separated when reviewing results.</p>
+      )}
     </header>
     <section className="grid gap-3 sm:grid-cols-3">
       <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4"><div className="text-xs text-zinc-500">Required live-paper trades</div><div className="mt-1 text-2xl font-bold">{data.requirements.minimumCompletedTrades}</div></div>

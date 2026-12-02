@@ -70,7 +70,7 @@ describe("Phase 27 — Live Market Readiness & End-to-End Integration", () => {
       spot: 24000,
       topOpportunities: [{
         instrumentKey: "NSE_FO|1234", optionType: "CE" as const, strike: 24000, expiry: "2026-10-15", strategyType: "BREAKOUT",
-        entry: 100, stop: 80, target1: 130, target2: 160, iv: 15, delta: 0.5, oi: 1000, volume: 500, spreadPct: 0.1,
+        entry: 100, stop: 80, target1: 130, target2: 160, iv: 15, delta: 0.5, oi: 50000, volume: 20000, bid: 99.8, ask: 100.2, spreadPct: 0.4,
         opportunityScore: 85, confidence: 80, grade: "A" as const, signalAgreement: 4, reasons: [],
       }],
       rejectedContracts: [],
@@ -103,7 +103,7 @@ describe("Phase 27 — Live Market Readiness & End-to-End Integration", () => {
       spot: 24000,
       topOpportunities: [{
         instrumentKey: "NSE_FO|NIFTY_CE_100", optionType: "CE" as const, strike: 24000, expiry: "2026-10-15", strategyType: "MOMENTUM",
-        entry: 100, stop: 80, target1: 130, target2: 160, iv: 15, delta: 0.5, oi: 1000, volume: 500, spreadPct: 0.1,
+        entry: 100, stop: 80, target1: 130, target2: 160, iv: 15, delta: 0.5, oi: 50000, volume: 20000, bid: 99.8, ask: 100.2, spreadPct: 0.4,
         opportunityScore: 88, confidence: 85, grade: "A" as const, signalAgreement: 4, reasons: [],
       }],
       rejectedContracts: [],

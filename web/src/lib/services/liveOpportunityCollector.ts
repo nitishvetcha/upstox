@@ -4,6 +4,7 @@
 // Idempotent: duplicate identities are skipped, not re-created.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { COLLECTOR_FILTER_VERSION, executionBlockFor } from "./executionFilters.ts";
 import { isMarketOpen, marketStatus } from "./liveSessionController.ts";
 import { notifyOpportunitySignal } from "./notificationService.ts";
 import {
@@ -33,6 +34,8 @@ export interface LiveCollectionRun {
   id: string;
   timestamp: string;
   marketStatus: string;
+  filterVersion?: string;
+  executionBlocked?: Record<string, number>;
   sourceStatus: string;
   generatedCount: number;
   acceptedCount: number;
@@ -283,6 +286,8 @@ export interface CollectionResult {
   errors: string[];
   reason?: string;
   createdOpenableOpportunityIds?: string[];
+  filterVersion?: string;
+  executionBlocked?: Record<string, number>;
 }
 
 export const ENTRY_CUTOFF_IST_MIN = 14 * 60 + 30;
@@ -393,6 +398,8 @@ export async function runLiveOpportunityCollection(
   const existingKeys = new Set(existing.map(buildIdentityKey));
 
   const result: CollectionResult = {
+    filterVersion: COLLECTOR_FILTER_VERSION,
+    executionBlocked: {},
     market: mStatus,
     source: "UNAVAILABLE", // Never initialize as LIVE before verifying actual data source
     generated: 0,
@@ -488,6 +495,15 @@ export async function runLiveOpportunityCollection(
         if (c.spreadPct === null) {
           result.rejected++;
           result.errors.push(`${label} ${c.strike}${c.optionType}: missing bid/ask quote`);
+          continue;
+        }
+        const exec = executionBlockFor({
+          label, isCommodity, bid: c.bid, ask: c.ask, oi: c.oi, volume: c.volume, expiry: c.expiry, now,
+        });
+        if (exec) {
+          result.rejected++;
+          result.executionBlocked![exec.code] = (result.executionBlocked![exec.code] ?? 0) + 1;
+          result.errors.push(`${label} ${c.strike}${c.optionType}: ${exec.message}`);
           continue;
         }
         if (c.delta === null || !Number.isFinite(c.delta) || Math.abs(c.delta) < 0.10 || Math.abs(c.delta) > 0.80) {

@@ -196,6 +196,8 @@ export async function POST(req: Request) {
       stockCount: result.stockCount,
       durationMs: Date.now() - start,
       errors: result.errors,
+      filterVersion: result.filterVersion,
+      executionBlocked: result.executionBlocked,
     });
 
     return Response.json(result);

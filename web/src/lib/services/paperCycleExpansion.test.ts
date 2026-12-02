@@ -171,18 +171,21 @@ describe("Expanded PAPER_CYCLE multi-index, MCX, multi-leg & Swing-V1 EOD paper 
       },
     );
 
+    // All eight are evaluated in order, with no MCX breadth failure. At 11:00 IST the MCX entry window (16:30–22:15 IST)
+    // is closed, so the four index contracts are created and the four MCX contracts are blocked with that reason.
     assert.deepEqual(callOrder, ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]);
-    assert.equal(res.created, 8, `Expected 8 created opportunities; errors: ${res.errors.join("; ")}`);
+    assert.equal(res.created, 4, `Expected 4 index opportunities; errors: ${res.errors.join("; ")}`);
     assert.equal(res.niftyCount, 1);
     assert.equal(res.bankNiftyCount, 1);
     assert.equal(res.finniftyCount, 1);
     assert.equal(res.sensexCount, 1);
-    assert.equal(res.crudeOilCount, 1);
-    assert.equal(res.naturalGasCount, 1);
-    assert.equal(res.goldmCount, 1);
-    assert.equal(res.silvermCount, 1);
-    assert.equal(res.createdOpenableOpportunityIds?.length, 8);
-    assert.deepEqual(res.errors, []);
+    assert.equal(res.crudeOilCount, 0);
+    assert.equal(res.naturalGasCount, 0);
+    assert.equal(res.goldmCount, 0);
+    assert.equal(res.silvermCount, 0);
+    assert.equal(res.executionBlocked?.MCX_WINDOW, 4);
+    assert.equal(res.createdOpenableOpportunityIds?.length, 4);
+    assert.ok(res.errors.every((e) => /MCX option entries are taken only 16:30–22:15 IST/.test(e) || !/CRUDEOIL|NATURALGAS|GOLDM|SILVERM/.test(e)), "only the MCX window explains the commodity rejections");
   });
 
   it("2. Evaluates GOLDM and SILVERM under MCX market hours (evening LIVE freshness)", () => {
