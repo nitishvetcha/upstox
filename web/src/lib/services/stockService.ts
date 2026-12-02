@@ -18,6 +18,7 @@ export interface StockInstrument {
   exchange: "NSE";
   instrumentKey: string;
   kind: "EQUITY" | "INDEX";
+  isin?: string; // present once the instrument master has been refreshed with the ISIN field
 }
 
 export interface StockMarketData {
@@ -107,6 +108,7 @@ export async function equityMaster(fetchImpl: typeof fetch = fetch, now = Date.n
           exchange: "NSE",
           instrumentKey: r.instrument_key,
           kind: "EQUITY",
+          isin: typeof r.isin === "string" ? r.isin : undefined,
         };
       });
       fs.mkdirSync(path.dirname(MASTER_FILE), { recursive: true });

@@ -188,6 +188,11 @@ async function ensureSchema(): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       picks JSONB NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS long_term_state (
+      state_key TEXT PRIMARY KEY,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      snapshot JSONB NOT NULL
+    );
   `).then(() => undefined);
   await schemaReady;
 }
@@ -313,5 +318,44 @@ export async function recordAutomationRun(id: string, kind: string, status: stri
   } catch {
     // Automation must fail closed at the caller, but a database-audit failure
     // must never leak DATABASE_URL details into the response or logs.
+  }
+}
+
+// Long-term weekly scan snapshot. Load distinguishes "no row yet" (ok, null) from "unavailable" (not ok).
+export async function loadLongTermSnapshot(): Promise<{ ok: true; snapshot: unknown | null } | { ok: false }> {
+  try {
+    const client = db();
+    if (!client) return { ok: false };
+    await ensureSchema();
+    const result = await client.query<{ snapshot: unknown }>(
+      `SELECT snapshot FROM long_term_state WHERE state_key = $1`,
+      [PAPER_VALIDATION_STATE_KEY],
+    );
+    lastPersistenceIssue = null;
+    return { ok: true, snapshot: result.rows[0]?.snapshot ?? null };
+  } catch (error) {
+    lastPersistenceIssue = classifyPersistenceError(error);
+    return { ok: false };
+  }
+}
+
+export async function saveLongTermSnapshot(snapshot: unknown): Promise<boolean> {
+  try {
+    const client = db();
+    if (!client) return false;
+    await ensureSchema();
+    await client.query(
+      `INSERT INTO long_term_state (state_key, snapshot)
+       VALUES ($1, $2)
+       ON CONFLICT (state_key) DO UPDATE SET
+         updated_at = now(),
+         snapshot = EXCLUDED.snapshot`,
+      [PAPER_VALIDATION_STATE_KEY, JSON.stringify(snapshot)],
+    );
+    lastPersistenceIssue = null;
+    return true;
+  } catch (error) {
+    lastPersistenceIssue = classifyPersistenceError(error);
+    return false;
   }
 }

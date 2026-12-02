@@ -436,6 +436,36 @@ process.on("unhandledRejection", (reason) => {
 
 // Launch processes
 startNextServer();
+// 4d. Weekly long-term recommendations scan: IST Monday 08:30-08:39, once per week (the route enforces the week).
+// Separate from the 60-second PAPER_CYCLE loop; the route runs the scan in the background with a single-flight lock.
+let longTermTimer = null;
+
+function startLongTermWeeklyRunner() {
+  const schedulerToken = process.env.SCHEDULER_TOKEN;
+  if (!schedulerToken) return;
+
+  const inWindow = () => {
+    const ist = new Date(Date.now() + 330 * 60_000);
+    const minute = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+    return ist.getUTCDay() === 1 && minute >= 510 && minute < 520; // Monday 08:30-08:39 IST
+  };
+
+  longTermTimer = setInterval(async () => {
+    if (shuttingDown || !inWindow()) return;
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/long-term/scan`, {
+        method: "POST",
+        headers: { "x-scheduler-token": schedulerToken },
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = await res.json().catch(() => ({}));
+      console.log(`[LONG-TERM] status=${data.status ?? res.status}`);
+    } catch (e) {
+      if (!shuttingDown) console.warn(`[LONG-TERM:ERROR] ${e.message}`);
+    }
+  }, 60_000);
+}
+
 // 4c. Daily Telegram heartbeat: 09:10 IST Upstox token check, 15:35 IST paper summary.
 // Checked once a minute in-process; the route enforces the window, trading day and once-per-slot idempotency.
 let heartbeatTimer = null;
@@ -477,5 +507,6 @@ startPaperCycleRunner();
 startStockScanRunner();
 startSwingScanRunner();
 startDailyHeartbeatRunner();
+startLongTermWeeklyRunner();
 startKeepAlivePinger();
 startBotRunner();
