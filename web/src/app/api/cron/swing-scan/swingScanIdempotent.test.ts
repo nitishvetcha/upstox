@@ -73,6 +73,15 @@ describe("swing scan runs once per IST date", () => {
     assert.deepEqual(alerts, ["BEL"]);
   });
 
+  it("a market-regime no-trade is a completed verdict and is marked for the day", async () => {
+    const noTrade = { ...noSetupOutage, reason: "NO_TRADE — Weak Market Regime (NIFTY 50 -1.1% on the day)" } as SwingScanResult;
+    const alerts: string[] = [];
+    const markers = createDurableSwingMarkers(durable({}).io);
+    await run(markers, noTrade, "2026-11-30T10:10:00.000Z", alerts);
+    const again = await run(markers, pick, "2026-11-30T10:45:00.000Z", alerts);
+    assert.equal((await again.json()).status, "ALREADY_RAN_TODAY");
+  });
+
   it("an unreadable durable store never writes a marker blind and does not stop the scan", async () => {
     const d = durable("unreadable");
     const alerts: string[] = [];

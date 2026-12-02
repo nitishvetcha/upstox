@@ -8,6 +8,8 @@ import * as path from "node:path";
 import { ALL_LIQUID_CONSTITUENTS } from "../services/breadthConstituents.generated.ts";
 import { getAccessToken } from "../services/upstoxAuth.ts";
 import { istToday } from "../time.ts";
+import { atrPctOf, closeStrength, isAfterSessionClose, MAX_ATR_PCT, MIN_CLOSE_STRENGTH, niftyRegime, qualityLine, synthesizeTodayBar, type NiftyRegime } from "./swingQuality.ts";
+import { stockQuote } from "../services/stockService.ts";
 import {
   emaSeries,
   highestHigh,
@@ -33,6 +35,10 @@ export interface SwingLivePick {
   rsVsNiftyPct: number;
   volumeRatio: number;
   score: number;
+  closeTopPct?: number;   // how far below the day's high the close sat, percent of range
+  atrPct?: number;        // 14-day ATR as percent of close
+  regime?: string;        // NIFTY 50 regime at the scan
+  qualityLine?: string;   // one-line "why this pick" for the card
 }
 
 export interface SwingScanResult {
@@ -42,6 +48,7 @@ export interface SwingScanResult {
   universeCount: number;
   qualifiedCount: number;
   pick: SwingLivePick | null;
+  regime?: NiftyRegime;
   reason?: string;
 }
 
@@ -75,7 +82,8 @@ export function evaluateSwingModeB(
   stockData: Map<string, DailyBar[]>,
   niftyBars: DailyBar[],
   now = new Date(),
-  config: SwingConfig = SWING_CONFIG_DEFAULTS.MODE_B_10K
+  config: SwingConfig = SWING_CONFIG_DEFAULTS.MODE_B_10K,
+  marketChangePct: number | null = null
 ): SwingScanResult {
   const scannedAt = now.toISOString();
   if (niftyBars.length < 15) {
@@ -108,11 +116,15 @@ export function evaluateSwingModeB(
   }
 
   const candidates: SwingLivePick[] = [];
+  const regime = niftyRegime(niftyBars, marketChangePct);
+  let suppressedByRegime = 0;
 
   for (const [symbol, bars] of stockData) {
     if (bars.length < 50) continue;
     const i = bars.length - 1;
     const bar = bars[i];
+    // Every candidate is judged on the signal date. A stock whose series still ends earlier is not published.
+    if (bar.date !== signalDate) continue;
 
     // A. Price filter: ₹100 - ₹3,500
     if (bar.close < config.minPrice || bar.close > config.maxPrice) continue;
@@ -134,6 +146,14 @@ export function evaluateSwingModeB(
     const volumeRatio = bar.volume / volSma;
     if (volumeRatio < config.volumeMultiplier) continue;
 
+    // C2. Close strength: the close finishes in the top 35% of today's range (fading, wicked candles are out)
+    const strength = closeStrength(bar);
+    if (strength === null || strength < MIN_CLOSE_STRENGTH) continue;
+
+    // C3. ATR noise guard: 14-day ATR must be at most 3.2% of price
+    const atrPct = atrPctOf(bars);
+    if (atrPct === null || atrPct > MAX_ATR_PCT) continue;
+
     // D. Relative Strength vs NIFTY 50 (10-day)
     const stockRet10 = return10d(closes, i);
     if (stockRet10 === null || stockRet10 <= niftyRet10) continue;
@@ -144,6 +164,12 @@ export function evaluateSwingModeB(
     const isBreakout = h10 !== null && bar.close > h10;
     const isPullback = bar.low <= e20 && bar.close > e20;
     if (!isBreakout && !isPullback) continue;
+
+    // Market regime: in a risk-off session no new breakouts are published. Pullbacks stay, tagged with the regime.
+    if (regime.riskOff && !isPullback) {
+      suppressedByRegime++;
+      continue;
+    }
 
     // F. Structural Stop-Loss (trailing 10-day low, clamped 3.0% - 4.5%)
     const trailingStart = Math.max(0, i - config.trailingLowDays);
@@ -177,11 +203,16 @@ export function evaluateSwingModeB(
       rsVsNiftyPct: Math.round(rsVsNifty * 10000) / 100,
       volumeRatio: Math.round(volumeRatio * 100) / 100,
       score: Math.round(score * 100) / 100,
+      closeTopPct: Math.round((1 - strength) * 100),
+      atrPct,
+      regime: regime.status,
+      qualityLine: qualityLine({ volumeRatio, closeStrength: strength, atrPct, regime: regime.status }),
     });
   }
 
   candidates.sort((a, b) => b.score - a.score);
   const top = candidates[0] ?? null;
+  const regimeBlocked = !top && suppressedByRegime > 0;
 
   return {
     status: top ? "PICK" : "NO_SETUP",
@@ -190,7 +221,12 @@ export function evaluateSwingModeB(
     universeCount: stockData.size,
     qualifiedCount: candidates.length,
     pick: top,
-    reason: top ? undefined : "No stocks met Swing V1 Mode B criteria today",
+    regime,
+    reason: top
+      ? undefined
+      : regimeBlocked
+      ? `NO_TRADE — Weak Market Regime${regime.reason ? ` (${regime.reason})` : ""}`
+      : "No stocks met Swing V1 Mode B criteria today",
   };
 }
 
@@ -228,7 +264,7 @@ export async function runLiveSwingScan(now = new Date()): Promise<SwingScanResul
   const toDate = istToday(now);
   const fromDate = new Date(now.getTime() - 120 * 86_400_000).toISOString().slice(0, 10);
 
-  const niftyBars = await fetchUpstoxDailyBars(token, "NSE_INDEX|Nifty 50", toDate, fromDate);
+  let niftyBars = await fetchUpstoxDailyBars(token, "NSE_INDEX|Nifty 50", toDate, fromDate);
   const stockData = new Map<string, DailyBar[]>();
 
   const universe = [...ALL_LIQUID_CONSTITUENTS, ...SWING_ETFS];
@@ -250,7 +286,43 @@ export async function runLiveSwingScan(now = new Date()): Promise<SwingScanResul
     }
   }
 
-  const result = evaluateSwingModeB(stockData, niftyBars, now);
+  // After the 15:30 close the historical series can still end on yesterday. Append today's finalized bar from the live
+  // session quote (NIFTY first, then only the names that could still pass the uptrend pre-screen).
+  let marketChangePct: number | null = null;
+  if (isAfterSessionClose(now)) {
+    const niftyQuote = await stockQuote(NIFTY_QUOTE_INSTRUMENT, now).catch(() => null);
+    niftyBars = synthesizeTodayBar(niftyBars, niftyQuote, toDate).bars;
+    if (niftyQuote?.sessionDate === toDate) marketChangePct = niftyQuote.changePercent ?? null;
+    const keyOf = new Map(universe.map((c) => [c.symbol, c.instrumentKey]));
+    for (const [symbol, bars] of stockData) {
+      if (bars[bars.length - 1]!.date >= toDate || !uptrendPreScreen(bars)) continue;
+      const key = keyOf.get(symbol);
+      if (!key) continue;
+      const q = await stockQuote({ symbol, name: symbol, exchange: "NSE", instrumentKey: key, kind: "EQUITY" }, now).catch(() => null);
+      const synth = synthesizeTodayBar(bars, q, toDate);
+      if (synth.synthesized) stockData.set(symbol, synth.bars);
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    // Refuse to publish against yesterday's NIFTY: the regime and signal date would be a day stale.
+    if (niftyBars[niftyBars.length - 1]!.date < toDate) {
+      const stale: SwingScanResult = { status: "NO_SETUP", scannedAt: now.toISOString(), signalDate: toDate, universeCount: stockData.size, qualifiedCount: 0, pick: null, reason: "Today's NIFTY 50 session bar is not available yet" };
+      saveTodaySwingScan(stale);
+      return stale;
+    }
+  }
+
+  const result = evaluateSwingModeB(stockData, niftyBars, now, undefined, marketChangePct);
   saveTodaySwingScan(result);
   return result;
+}
+
+const NIFTY_QUOTE_INSTRUMENT = { symbol: "NIFTY", name: "Nifty 50", exchange: "NSE" as const, instrumentKey: "NSE_INDEX|Nifty 50", kind: "INDEX" as const };
+
+// Cheap test on the lagged series: only names that are already in an uptrend are worth a live quote call.
+function uptrendPreScreen(bars: DailyBar[]): boolean {
+  const closes = bars.map((b) => b.close);
+  const i = bars.length - 1;
+  const e20 = emaSeries(closes, 20)[i];
+  const e50 = emaSeries(closes, 50)[i];
+  return e20 != null && e50 != null && bars[i]!.close > e20 && e20 > e50;
 }

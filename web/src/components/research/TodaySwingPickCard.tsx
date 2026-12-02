@@ -21,6 +21,8 @@ interface SwingLivePick {
   rsVsNiftyPct: number;
   volumeRatio: number;
   score: number;
+  qualityLine?: string;
+  regime?: string;
 }
 
 interface SavedSwingMeta {
@@ -216,6 +218,12 @@ export function TodaySwingPickCard() {
                 <div className="font-medium text-zinc-200">{pick.maxExitDate}</div>
               </div>
             </div>
+
+            {pick.qualityLine && (
+              <p className="mt-3 rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-xs text-zinc-300">
+                <span className="font-semibold text-zinc-100">Why this pick:</span> {pick.qualityLine}
+              </p>
+            )}
 
             <div className="flex flex-wrap items-center gap-2">
               {!savedMeta ? (

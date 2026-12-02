@@ -79,7 +79,11 @@ export async function handleSwingScan(
     const scanner = deps.scanFn ?? runLiveSwingScan;
     const result = await scanner(now);
     // A token outage returns a reason and is not marked, so the 15:45 backup can still run the scan.
-    if (result.status === "PICK" || (result.status === "NO_SETUP" && !result.reason)) {
+    // A verdict counts as done: a pick, a completed scan with no setup, or a market-regime no-trade.
+    // Infrastructure gaps (token outage, NIFTY bar not yet available) are not marked, so the 15:45 backup retries them.
+    const infrastructureGap = Boolean(result.reason) && !/^(NO_TRADE|No stocks met)/.test(result.reason ?? "");
+    const verdictReached = result.status === "PICK" || !infrastructureGap;
+    if (verdictReached) {
       await markers.markRun(day);
     }
 
