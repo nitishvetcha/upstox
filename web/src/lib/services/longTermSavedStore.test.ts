@@ -8,7 +8,7 @@ const newHolding = (over: Partial<NewHolding> = {}): NewHolding => ({
   symbol: "TCS", isin: "INE000000001", entryPrice: 3500, quantity: 7,
   horizonCode: "CORE_LONG_TERM", horizonLabel: "12–36+ Months (Core Long-Term)", verdict: "CORE_ACCUMULATE", score: 82,
   buyZone: { low: 3300, high: 3450 }, reviewLevel: 3300, reviewLevelBasis: "200-day average (structural)",
-  reviewBufferFraction: 0.06, reviewDate: "2027-03-01", ...over,
+  reviewBufferFraction: 0.06, reviewDate: "2027-03-01", entryDate: "2026-12-01", ...over,
 });
 const stored = (h: LongTermHolding) => JSON.parse(JSON.stringify(h)) as unknown;
 
@@ -65,6 +65,40 @@ describe("long-term saved holdings: cold start and persistence", () => {
     assert.deepEqual(del, { ok: true });
     assert.deepEqual((row.holdings as LongTermHolding[]).map((h) => h.symbol), ["INFY"]);
     assert.deepEqual(await removeHolding(api, "missing"), { ok: false, error: "NOT_FOUND" });
+  });
+});
+
+describe("long-term entry date", () => {
+  beforeEach(() => resetLongTermSavedState());
+
+  it("stores a backdated entry date and derives savedAt from it", async () => {
+    const { api, row } = io([]);
+    const r = await addHolding(api, newHolding({ entryDate: "2026-11-20" }), NOW);
+    assert.equal(r.ok, true);
+    const h = (row.holdings as LongTermHolding[])[0]!;
+    assert.equal(h.entryDate, "2026-11-20");
+    assert.equal(h.savedAt.slice(0, 10), "2026-11-20", "savedAt falls on the entry date (IST 09:15 is the same UTC day)");
+  });
+
+  it("rejects a future entry date and a malformed one", async () => {
+    const { api, row } = io([]);
+    const future = await addHolding(api, newHolding({ entryDate: "2026-12-05" }), NOW);
+    assert.equal(future.ok, false);
+    assert.match(future.ok ? "" : future.detail ?? "", /future/);
+    const bad = await addHolding(api, newHolding({ entryDate: "30/11/2026" }), NOW);
+    assert.equal(bad.ok, false);
+    assert.equal(row.saves, 0, "nothing is written for an invalid entry date");
+  });
+
+  it("an edit to the entry date moves savedAt with it", async () => {
+    const { api, row } = io([]);
+    const added = await addHolding(api, newHolding(), NOW);
+    const id = added.ok ? added.holding.id : "";
+    const upd = await updateHolding(api, id, { entryDate: "2026-11-02" }, NOW);
+    assert.equal(upd.ok, true);
+    const h = (row.holdings as LongTermHolding[])[0]!;
+    assert.equal(h.entryDate, "2026-11-02");
+    assert.equal(h.savedAt.slice(0, 10), "2026-11-02");
   });
 });
 

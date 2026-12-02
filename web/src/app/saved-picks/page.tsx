@@ -30,6 +30,7 @@ import {
 import { SavedPickCalculator } from "@/components/SavedPickCalculator";
 import { analyzeSavedPick, type PickLiveAnalysis } from "@/lib/savedPickAnalytics";
 import { impliedStopPct, recalcSwingLevels, SWING_DEFAULT_STOP_PCT } from "@/lib/levelRecalc";
+import { istToday } from "@/lib/time";
 import { computePositionPnl, extractSwingPickMeta, isCautionWatch } from "@/lib/savedPickDisplay";
 import type { SavedPickQuote } from "@/app/api/saved-picks/quotes/route";
 import type { SavedPick } from "@/lib/savedPicks";
@@ -124,6 +125,7 @@ export default function SavedPicksPage() {
   const [editingFillId, setEditingFillId] = useState<string | null>(null);
   const [editEntryVal, setEditEntryVal] = useState("");
   const [editQtyVal, setEditQtyVal] = useState("");
+  const [editEntryDateVal, setEditEntryDateVal] = useState("");
   const [savingFill, setSavingFill] = useState(false);
 
   const [form, setForm] = useState({
@@ -135,6 +137,7 @@ export default function SavedPicksPage() {
     target: "",
     source: "RESEARCH",
     note: "",
+    entryDate: istToday(new Date()),
   });
   const [selectedPickId, setSelectedPickId] = useState<string | null>(null);
 
@@ -239,6 +242,7 @@ export default function SavedPicksPage() {
               instrumentType: "STOCK",
               direction: "LONG",
               entry: paramEntry,
+              entryDate: istToday(new Date()),
               stopLoss: paramStop,
               target: paramTarget,
               source: "RESEARCH",
@@ -347,6 +351,7 @@ export default function SavedPicksPage() {
       direction: form.direction,
       source: form.source,
       note: form.note,
+      entryDate: form.entryDate || null,
       entry: form.entry ? Number(form.entry) : null,
       stopLoss: form.stopLoss ? Number(form.stopLoss) : null,
       targets: form.target ? [Number(form.target)] : [],
@@ -392,6 +397,7 @@ export default function SavedPicksPage() {
     setEditingFillId(p.id);
     setEditEntryVal(p.entry != null ? String(p.entry) : "");
     setEditQtyVal(String(qty));
+    setEditEntryDateVal(p.entryDate ?? istToday(new Date(p.savedAt)));
     setError(null);
   };
 
@@ -407,6 +413,7 @@ export default function SavedPicksPage() {
           id,
           entry: editEntryVal.trim() ? Number(editEntryVal) : undefined,
           quantity: editQtyVal.trim() ? Number(editQtyVal) : undefined,
+          entryDate: editEntryDateVal || undefined,
         }),
       });
       if (r.status === 401) {
@@ -631,6 +638,17 @@ export default function SavedPicksPage() {
               value={form.note}
               onChange={(e) => setForm({ ...form, note: e.target.value })}
             />
+            <label className="flex items-center gap-2 text-xs text-zinc-400">
+              Entry date
+              <input
+                type="date"
+                aria-label="Entry date"
+                max={istToday(new Date())}
+                className={FIELD}
+                value={form.entryDate}
+                onChange={(e) => setForm({ ...form, entryDate: e.target.value })}
+              />
+            </label>
           </div>
           <div className="flex justify-end pt-1">
             <button
@@ -927,6 +945,14 @@ export default function SavedPicksPage() {
                     onChange={(e) => setEditQtyVal(e.target.value)}
                     placeholder="Qty"
                     className="w-20 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-zinc-100"
+                  />
+                  <input
+                    type="date"
+                    aria-label={`Edit entry date for ${p.instrument}`}
+                    max={istToday(new Date())}
+                    value={editEntryDateVal}
+                    onChange={(e) => setEditEntryDateVal(e.target.value)}
+                    className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-xs text-zinc-100"
                   />
                   <button
                     type="button"

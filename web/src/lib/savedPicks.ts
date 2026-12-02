@@ -1,3 +1,4 @@
+import { entryDateError, savedAtForEntryDate, addWeekdays, SWING_MAX_HOLD_WEEKDAYS } from "./entryDate.ts";
 import { recalcSwingLevels, impliedStopPct, SWING_DEFAULT_STOP_PCT } from "./levelRecalc.ts";
 // Saved picks: user-selected recommendations kept for review. Separate from the recommendation journal.
 // A pick is NEVER a validated signal unless its validation status says so. Mock data cannot be saved as LIVE.
@@ -24,7 +25,8 @@ export type ValidationStatus = "NOT_VALIDATED" | "RESEARCH_ONLY" | "VALIDATED";
 
 export interface SavedPick {
   id: string;
-  savedAt: string;            // ISO timestamp
+  savedAt: string;            // ISO timestamp (for an entry date, mid-morning IST on that day)
+  entryDate?: string | null;  // YYYY-MM-DD buy date, may be backdated; drives the day counter
   instrument: string;         // symbol or contract label
   instrumentType: "INDEX" | "STOCK" | "INDEX_OPTION" | "STOCK_OPTION" | "OTHER";
   direction: "LONG" | "SHORT";
@@ -125,8 +127,12 @@ export type SaveResult =
 
 export function savePick(file: string, input: PickInput, now = new Date()): SaveResult {
   const errors = validatePick(input);
+  if (input.entryDate != null) {
+    const dateErr = entryDateError(input.entryDate, now);
+    if (dateErr) errors.push(dateErr);
+  }
   if (errors.length) return { ok: false, errors };
-  const savedAt = now.toISOString();
+  const savedAt = input.entryDate ? savedAtForEntryDate(input.entryDate) : now.toISOString();
   const all = loadPicks(file);
   const key = duplicateKey(input, savedAt);
   const existing = all.find((p) => duplicateKey(p, p.savedAt) === key);
@@ -165,13 +171,17 @@ export const SWING_PICK_NOTE_PREFIX = "Swing-V1 Mode B";
 export function updatePickFill(
   file: string,
   id: string,
-  patch: { entry?: number | null; quantity?: number | null; stopLoss?: number | null; target?: number | null },
+  patch: { entry?: number | null; quantity?: number | null; stopLoss?: number | null; target?: number | null; entryDate?: string | null },
 ): UpdatePickFillResult {
   const all = loadPicks(file);
   const idx = all.findIndex((p) => p.id === id);
   if (idx === -1) return { ok: false, error: "not found", status: 404 };
 
   const current = all[idx];
+  if (patch.entryDate != null) {
+    const dateErr = entryDateError(patch.entryDate, new Date());
+    if (dateErr) return { ok: false, error: dateErr, status: 422 };
+  }
   const nextEntry = patch.entry !== undefined ? patch.entry : current.entry ?? null;
   const nextQuantity = patch.quantity !== undefined ? patch.quantity : current.quantity ?? null;
 
@@ -187,6 +197,13 @@ export function updatePickFill(
   // Swing picks: an entry change recalculates the stop (same % as before, default 4.5%), target 1 (+2.5R) and the
   // breakeven trigger (+1.5R). An explicit stop or target in the patch is a manual override and wins.
   let updated: SavedPick = { ...current, entry: nextEntry, quantity: nextQuantity };
+  if (patch.entryDate != null) {
+    // A new buy date moves savedAt with it, and a swing pick's 15-trading-day exit with it.
+    updated = { ...updated, entryDate: patch.entryDate, savedAt: savedAtForEntryDate(patch.entryDate) };
+    if (typeof updated.note === "string" && /Max Exit\s+\d{4}-\d{2}-\d{2}/i.test(updated.note)) {
+      updated.note = updated.note.replace(/Max Exit\s+\d{4}-\d{2}-\d{2}/i, `Max Exit ${addWeekdays(patch.entryDate, SWING_MAX_HOLD_WEEKDAYS)}`);
+    }
+  }
   const isSwing = typeof current.note === "string" && current.note.startsWith(SWING_PICK_NOTE_PREFIX);
   const entryChanged = nextEntry != null && nextEntry !== current.entry;
   if (isSwing && entryChanged && nextEntry != null && patch.stopLoss === undefined && patch.target === undefined) {

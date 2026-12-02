@@ -13,12 +13,13 @@ type Pick = {
 };
 type Snapshot = { weekKey: string; generatedAt: string; status: string; screened: number; stage1Passed: number; evaluated: number; picks: Pick[] } | null;
 type Holding = {
-  id: string; symbol: string; savedAt: string; entryPrice: number; quantity: number;
+  id: string; symbol: string; savedAt: string; entryDate: string; entryPrice: number; quantity: number;
   horizonLabel: string; buyZone: { low: number; high: number } | null;
   reviewLevel: number | null; reviewLevelBasis: string | null; reviewBufferFraction: number | null; reviewDate: string;
   ltp: number | null; grossPnl: number | null; deliveryChargesEst: number | null; netPnl: number | null;
 };
 
+const todayIst = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
 const pct = (n: number | null) => (n == null ? "—" : n.toFixed(2));
 const inr = (n: number | null) => (n == null ? "—" : `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
 const verdictTone = (v: string) =>
@@ -94,6 +95,7 @@ function SavedHolding({ h, onChanged, onDeleted }: { h: Holding; onChanged: () =
   const [editing, setEditing] = useState(false);
   const [entry, setEntry] = useState(String(h.entryPrice));
   const [qty, setQty] = useState(String(h.quantity));
+  const [entryDate, setEntryDate] = useState(h.entryDate);
   const [err, setErr] = useState<string | null>(null);
   const newEntry = Number(entry);
   const newQty = Number(qty);
@@ -105,7 +107,7 @@ function SavedHolding({ h, onChanged, onDeleted }: { h: Holding; onChanged: () =
     const res = await fetch("/api/long-term/saved", {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: h.id, entryPrice: newEntry, quantity: newQty }),
+      body: JSON.stringify({ id: h.id, entryPrice: newEntry, quantity: newQty, entryDate }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) { setErr(body.error ?? `HTTP ${res.status}`); return; }
@@ -127,6 +129,7 @@ function SavedHolding({ h, onChanged, onDeleted }: { h: Holding; onChanged: () =
         <span className="text-xs text-zinc-400">{h.horizonLabel}</span>
       </div>
       <dl className="mt-3 grid grid-cols-2 gap-2 text-xs text-zinc-400">
+        <div><dt>Entry date</dt><dd className="text-zinc-200">{h.entryDate}</dd></div>
         <div><dt>LTP</dt><dd className="text-zinc-200">{inr(h.ltp)}</dd></div>
         <div><dt>Entry × qty</dt><dd className="text-zinc-200">{inr(h.entryPrice)} × {h.quantity}</dd></div>
         <div><dt>P&amp;L before charges</dt><dd className="text-zinc-200">{inr(h.grossPnl)}</dd></div>
@@ -139,6 +142,7 @@ function SavedHolding({ h, onChanged, onDeleted }: { h: Holding; onChanged: () =
           <div className="flex flex-wrap items-center gap-2">
             <input type="number" step="0.05" aria-label={`Entry price for ${h.symbol}`} className="w-28 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono" value={entry} onChange={(e) => setEntry(e.target.value)} />
             <input type="number" step="1" min="1" aria-label={`Quantity for ${h.symbol}`} className="w-20 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono" value={qty} onChange={(e) => setQty(e.target.value)} />
+            <input type="date" aria-label={`Entry date for ${h.symbol}`} max={todayIst()} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono" value={entryDate} onChange={(e) => setEntryDate(e.target.value)} />
             <button className="rounded bg-sky-600 px-2.5 py-1 font-semibold text-white" onClick={() => void save()}>Save changes</button>
             <button className="rounded border border-zinc-700 px-2 py-1" onClick={() => setEditing(false)}>Cancel</button>
           </div>
@@ -150,7 +154,7 @@ function SavedHolding({ h, onChanged, onDeleted }: { h: Holding; onChanged: () =
       )}
       {err && <p className="mt-2 text-xs text-rose-300">{err}</p>}
       <div className="mt-3 flex justify-end gap-2">
-        {!editing && <button className="rounded border border-zinc-700 px-3 py-1.5 text-xs" onClick={() => { setEntry(String(h.entryPrice)); setQty(String(h.quantity)); setEditing(true); }}>Edit</button>}
+        {!editing && <button className="rounded border border-zinc-700 px-3 py-1.5 text-xs" onClick={() => { setEntry(String(h.entryPrice)); setQty(String(h.quantity)); setEntryDate(h.entryDate); setEditing(true); }}>Edit</button>}
         <button className="rounded border border-rose-800/70 px-3 py-1.5 text-xs text-rose-300" onClick={() => void remove()}>Delete</button>
       </div>
     </article>

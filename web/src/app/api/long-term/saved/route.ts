@@ -7,6 +7,7 @@ import { holdingsIo } from "@/lib/services/longTermProduction";
 import { resolveSymbol, stockQuote } from "@/lib/services/stockService";
 import { roundTripDeliveryCharges } from "@/lib/stockV2/risk";
 import { grossPnl } from "@/lib/levelRecalc";
+import { istToday } from "@/lib/time";
 import { ALL_LIQUID_CONSTITUENTS } from "@/lib/services/breadthConstituents.generated";
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -45,9 +46,13 @@ export async function POST(request: Request) {
     buyZone: b.buyZone && typeof b.buyZone === "object" ? (b.buyZone as { low: number; high: number }) : null,
     reviewLevel: num(b.reviewLevel), reviewLevelBasis: typeof b.reviewLevelBasis === "string" ? b.reviewLevelBasis : null,
     reviewBufferFraction: num(b.reviewBufferFraction), reviewDate: String(b.reviewDate ?? ""),
+    entryDate: typeof b.entryDate === "string" && b.entryDate ? b.entryDate : istToday(new Date()),
   };
   const res = await addHolding(holdingsIo, input, new Date());
-  if (!res.ok) return Response.json({ error: res.error }, { status: res.error === "UNAVAILABLE" ? 503 : 500 });
+  if (!res.ok) {
+    if (res.error === "INVALID_ENTRY_DATE") return Response.json({ error: res.detail }, { status: 422 });
+    return Response.json({ error: res.error }, { status: res.error === "UNAVAILABLE" ? 503 : 500 });
+  }
   return Response.json({ holding: res.holding }, { status: 201 });
 }
 
@@ -56,7 +61,7 @@ export async function PATCH(request: Request) {
   if (refused) return refused;
   const b = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   if (!b || typeof b.id !== "string") return Response.json({ error: "id required" }, { status: 400 });
-  const patch: { entryPrice?: number; quantity?: number; reviewLevel?: number } = {};
+  const patch: { entryPrice?: number; quantity?: number; reviewLevel?: number; entryDate?: string } = {};
   if (b.entryPrice !== undefined) {
     const v = num(b.entryPrice);
     if (v === null || v <= 0) return Response.json({ error: "entryPrice must be positive" }, { status: 400 });
@@ -72,6 +77,7 @@ export async function PATCH(request: Request) {
     if (v === null || v <= 0) return Response.json({ error: "reviewLevel must be positive" }, { status: 400 });
     patch.reviewLevel = v;
   }
+  if (typeof b.entryDate === "string") patch.entryDate = b.entryDate;
   const res = await updateHolding(holdingsIo, b.id, patch);
   if (!res.ok) return Response.json({ error: res.error }, { status: res.error === "NOT_FOUND" ? 404 : res.error === "UNAVAILABLE" ? 503 : 500 });
   return Response.json({ holding: res.holding });

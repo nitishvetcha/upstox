@@ -1,3 +1,4 @@
+import { addWeekdays, SWING_MAX_HOLD_WEEKDAYS } from "./entryDate.ts";
 // Pure display & position-level calculations for /saved-picks. No I/O.
 import type { SavedPick } from "./savedPicks.ts";
 import type { PickLiveAnalysis } from "./savedPickAnalytics.ts";
@@ -39,7 +40,7 @@ function countWeekdaysInclusive(startYmd: string, endYmd: string): number {
 }
 
 export function extractSwingPickMeta(
-  pick: Pick<SavedPick, "instrumentType" | "direction" | "entry" | "stopLoss" | "quantity" | "savedAt" | "note">,
+  pick: Pick<SavedPick, "instrumentType" | "direction" | "entry" | "stopLoss" | "quantity" | "savedAt" | "note" | "entryDate">,
   livePrice: number | null,
   now = new Date(),
 ): SwingPickDisplayMeta {
@@ -71,7 +72,10 @@ export function extractSwingPickMeta(
       : null;
 
   const maxExitMatch = note.match(/Max Exit\s+(\d{4}-\d{2}-\d{2})/i);
-  const maxExitDate = maxExitMatch ? maxExitMatch[1] : null;
+  // A recorded buy date is the true start: the 15-day exit follows it, whatever the signal date was.
+  const maxExitDate = pick.entryDate && isSwing
+    ? addWeekdays(pick.entryDate, SWING_MAX_HOLD_WEEKDAYS)
+    : maxExitMatch ? maxExitMatch[1] : null;
 
   const signalMatch = note.match(/Signal\s+(\d{4}-\d{2}-\d{2})/i);
   const signalDate = signalMatch ? signalMatch[1] : null;
@@ -80,7 +84,7 @@ export function extractSwingPickMeta(
   const setupLabel = setupMatch ? setupMatch[1].toUpperCase() : null;
 
   const savedDay = istDay(new Date(pick.savedAt));
-  const startDay = signalDate ?? (savedDay || istDay(now));
+  const startDay = pick.entryDate ?? signalDate ?? (savedDay || istDay(now));
   const daysHeld = countWeekdaysInclusive(startDay, istDay(now));
   const maxHoldDays = isSwing || maxExitDate ? 15 : null;
 

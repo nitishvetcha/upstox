@@ -67,3 +67,39 @@ describe("editing a custom pick keeps the levels the user typed", () => {
     assert.deepEqual(p.targets, [3700]);
   });
 });
+
+describe("entry date: backdating drives the day counter and the 15-day exit", () => {
+  beforeEach(() => seed([]));
+
+  it("a backdated custom pick is stored with that buy date as savedAt and entryDate", async () => {
+    const { savePick } = await import("./savedPicks.ts");
+    const r = savePick(file, { instrument: "TCS", instrumentType: "STOCK", direction: "LONG", entry: 3500, quantity: 5, stopLoss: 3400, targets: [3700], source: "RESEARCH", entryDate: "2026-11-30" } as never, new Date("2026-12-02T05:00:00Z"));
+    assert.equal(r.ok, true);
+    const p = loadPicks(file)[0]!;
+    assert.equal(p.entryDate, "2026-11-30");
+    assert.equal(p.savedAt.slice(0, 10), "2026-11-30");
+  });
+
+  it("a future entry date is refused", async () => {
+    const { savePick } = await import("./savedPicks.ts");
+    const r = savePick(file, { instrument: "TCS", instrumentType: "STOCK", direction: "LONG", entry: 3500, quantity: 5, source: "RESEARCH", entryDate: "2026-12-09" } as never, new Date("2026-12-02T05:00:00Z"));
+    assert.equal(r.ok, false);
+    assert.equal(loadPicks(file).length, 0);
+  });
+
+  it("the day counter starts from the entry date, and a swing exit is 15 weekdays after it", async () => {
+    const { extractSwingPickMeta } = await import("./savedPickDisplay.ts");
+    const pick = swing({ entryDate: "2026-11-30", savedAt: "2026-12-02T03:45:00.000Z" }); // saved Wed, bought Mon
+    const meta = extractSwingPickMeta(pick, null, new Date("2026-12-02T05:00:00Z"));
+    assert.equal(meta.daysHeld, 3, "Mon, Tue, Wed");
+    assert.equal(meta.maxExitDate, "2026-12-21", "15 weekdays after Mon 30 Nov");
+  });
+
+  it("an edit to the buy date recalculates the swing max-exit date in the note", () => {
+    seed([swing({ note: "Swing-V1 Mode B (₹10k) · BREAKOUT · Max Exit 2026-12-21. Not a validated signal." })]);
+    updatePickFill(file, "swing-1", { entryDate: "2026-11-02" });
+    const p = loadPicks(file)[0]!;
+    assert.equal(p.entryDate, "2026-11-02");
+    assert.match(p.note ?? "", /Max Exit 2026-11-23/);
+  });
+});

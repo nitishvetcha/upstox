@@ -2,12 +2,14 @@
 // Same guarantees as savedPicksPersistence.ts: hydrate before any read or write, refuse writes when the store cannot
 // be read, union on write, and remove a holding only when the user deletes it (removedIds).
 import { recalcLongTermReview } from "../levelRecalc.ts";
+import { entryDateError, savedAtForEntryDate } from "../entryDate.ts";
 
 export interface LongTermHolding {
   id: string;
   symbol: string;
   isin: string;
   savedAt: string;
+  entryDate: string;          // YYYY-MM-DD buy date (may be backdated); savedAt is mid-morning IST on this day
   entryPrice: number;
   quantity: number;
   horizonCode: string;
@@ -75,26 +77,34 @@ export interface NewHolding extends Omit<LongTermHolding, "id" | "savedAt" | "re
   reviewBufferFraction: number | null;
 }
 
-export async function addHolding(io: HoldingsIo, input: NewHolding, now: Date): Promise<{ ok: true; holding: LongTermHolding } | { ok: false; error: string }> {
+export async function addHolding(io: HoldingsIo, input: NewHolding, now: Date): Promise<{ ok: true; holding: LongTermHolding } | { ok: false; error: string; detail?: string }> {
   if (!(await hydrateHoldings(io))) return { ok: false, error: "UNAVAILABLE" };
-  const holding: LongTermHolding = { ...input, id: `lt-${now.getTime()}-${Math.random().toString(36).slice(2, 8)}`, savedAt: now.toISOString() };
+  const dateErr = entryDateError(input.entryDate, now);
+  if (dateErr) return { ok: false, error: "INVALID_ENTRY_DATE", detail: dateErr };
+  const holding: LongTermHolding = { ...input, id: `lt-${now.getTime()}-${Math.random().toString(36).slice(2, 8)}`, savedAt: savedAtForEntryDate(input.entryDate) };
   const stored = await persist(io, [...state.holdings, holding]);
   return stored ? { ok: true, holding } : { ok: false, error: "SAVE_FAILED" };
 }
 
-export interface HoldingPatch { entryPrice?: number; quantity?: number; reviewLevel?: number }
+export interface HoldingPatch { entryPrice?: number; quantity?: number; reviewLevel?: number; entryDate?: string }
 
 // Entry edits move the review floor with the saved buffer; an explicit reviewLevel overrides that.
-export async function updateHolding(io: HoldingsIo, id: string, patch: HoldingPatch): Promise<{ ok: true; holding: LongTermHolding } | { ok: false; error: string }> {
+export async function updateHolding(io: HoldingsIo, id: string, patch: HoldingPatch, now = new Date()): Promise<{ ok: true; holding: LongTermHolding } | { ok: false; error: string; detail?: string }> {
   if (!(await hydrateHoldings(io))) return { ok: false, error: "UNAVAILABLE" };
   const current = state.holdings.find((h) => h.id === id);
   if (!current) return { ok: false, error: "NOT_FOUND" };
+  if (patch.entryDate !== undefined) {
+    const dateErr = entryDateError(patch.entryDate, now);
+    if (dateErr) return { ok: false, error: "INVALID_ENTRY_DATE", detail: dateErr };
+  }
   const entryPrice = patch.entryPrice ?? current.entryPrice;
   const quantity = patch.quantity ?? current.quantity;
   let reviewLevel = current.reviewLevel;
   if (patch.reviewLevel !== undefined) reviewLevel = patch.reviewLevel;
   else if (patch.entryPrice !== undefined && current.reviewBufferFraction != null) reviewLevel = recalcLongTermReview(entryPrice, current.reviewBufferFraction);
-  const updated: LongTermHolding = { ...current, entryPrice, quantity, reviewLevel };
+  const entryDate = patch.entryDate ?? current.entryDate;
+  const savedAt = patch.entryDate !== undefined ? savedAtForEntryDate(patch.entryDate) : current.savedAt;
+  const updated: LongTermHolding = { ...current, entryPrice, quantity, reviewLevel, entryDate, savedAt };
   const stored = await persist(io, state.holdings.map((h) => (h.id === id ? updated : h)));
   return stored ? { ok: true, holding: updated } : { ok: false, error: "SAVE_FAILED" };
 }
