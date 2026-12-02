@@ -375,6 +375,11 @@ test("renders LIVE PRICE & P&L, MILESTONE & TIME, Caution summary separation, an
   assert.match(container.textContent ?? "", /Day \d+ \/ 15/, "day counter shows the day of the position");
   assert.match(container.textContent ?? "", /BE \(\+1\.5R\): ₹318/);
   assert.match(container.textContent ?? "", /Max Exit: 2026-12-18/);
+  // The mobile card and the desktop row render the same four zones, so each zone label appears in both.
+  const text = container.textContent ?? "";
+  assert.equal(text.split("Distances appear with a live quote").length - 1, 2, "mobile and desktop both render the SL → Entry → T1 zone");
+  assert.equal(text.split("Quote pending").length - 1, 2, "mobile and desktop both render the live zone");
+  assert.equal(container.querySelectorAll('button[aria-label="Edit fill for BEL"]').length, 2, "mobile and desktop both carry the Edit control");
 
   const editBtn = container.querySelector('button[aria-label="Edit fill for BEL"]') as HTMLButtonElement | null;
   assert.ok(editBtn, "inline Edit fill button is present");

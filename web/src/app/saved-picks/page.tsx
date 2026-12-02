@@ -31,7 +31,7 @@ import { SavedPickCalculator } from "@/components/SavedPickCalculator";
 import { analyzeSavedPick, type PickLiveAnalysis } from "@/lib/savedPickAnalytics";
 import { impliedStopPct, recalcSwingLevels, SWING_DEFAULT_STOP_PCT } from "@/lib/levelRecalc";
 import { istToday } from "@/lib/time";
-import { plainNextAction } from "@/lib/nextAction";
+import { PickControls, ZoneAction, ZoneBar, ZoneLivePnl, ZoneStockTime, type PickZoneProps } from "@/components/SavedPickZones";
 import { computePositionPnl, extractSwingPickMeta, isCautionWatch } from "@/lib/savedPickDisplay";
 import type { SavedPickQuote } from "@/app/api/saved-picks/quotes/route";
 import type { SavedPick } from "@/lib/savedPicks";
@@ -41,44 +41,6 @@ type Pick = SavedPick & {
   isIntraday?: boolean;
   isCompleted?: boolean;
 };
-
-function PickDetailsDisclosure({ pick, extra }: { pick: Pick; extra?: ReactNode }) {
-  const cleanTags = (pick.note ?? "")
-    .replace(/\. Not a validated signal\.?$/i, "")
-    .split("·")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return (
-    <details className="mt-1.5 text-[11px] text-zinc-400">
-      <summary className="cursor-pointer select-none text-zinc-500 hover:text-zinc-300">
-        Details
-      </summary>
-      <div className="mt-1.5 space-y-1 rounded-lg border border-zinc-800/80 bg-zinc-900/60 p-2 text-[10px]">
-        {extra}
-        <div className="flex flex-wrap gap-1.5">
-          <span className="rounded border border-zinc-700/60 bg-zinc-800/80 px-1.5 py-0.5 text-zinc-300">
-            Status: {pick.statusLabel}
-          </span>
-          <span className="rounded border border-zinc-700/60 bg-zinc-800/80 px-1.5 py-0.5 text-zinc-300">
-            Plan: Discretionary Paper Setup
-          </span>
-          <span className="rounded border border-zinc-700/60 bg-zinc-800/80 px-1.5 py-0.5 text-zinc-400">
-            Source: {pick.source}
-          </span>
-        </div>
-        {cleanTags.length > 0 && (
-          <div className="flex flex-wrap gap-1 pt-0.5">
-            {cleanTags.map((tag) => (
-              <span key={tag} className="rounded bg-zinc-950/80 px-1.5 py-0.5 font-mono text-zinc-400">
-                {tag}
-              </span>
-            ))}
-          </div>
-        )}
-      </div>
-    </details>
-  );
-}
 
 function fmtIstDateTime(iso: string | null | undefined): { date: string; time: string } {
   if (!iso) return { date: "—", time: "" };
@@ -878,118 +840,30 @@ export default function SavedPicksPage() {
             : analysis.verdict === "REMOVE" ? "border-red-800/70 bg-red-950/25 text-red-300"
             : "border-amber-800/70 bg-amber-950/25 text-amber-300";
           const isEditing = editingFillId === p.id;
+          const isCompleted = p.isCompleted || isPickCompleted(p);
+          const isIntraday = p.isIntraday ?? isIntradayPick(p);
+          const zp: PickZoneProps = {
+            p, analysis, meta, posPnl, ist, isLong, isCompleted, isIntraday, isEditing,
+            calculatorOpen: selectedPickId === p.id,
+            onToggleCalculator: () => setSelectedPickId(selectedPickId === p.id ? null : p.id),
+            onDelete: () => remove(p.id),
+            edit: {
+              entry: editEntryVal, qty: editQtyVal, entryDate: editEntryDateVal,
+              setEntry: setEditEntryVal, setQty: setEditQtyVal, setEntryDate: setEditEntryDateVal,
+              saving: savingFill,
+              onStart: () => startEditFill(p, meta.qty),
+              onSave: () => saveEditFill(p.id),
+              onCancel: () => setEditingFillId(null),
+            },
+          };
           return (
-            <article key={`mobile-${p.id}`} className="app-surface rounded-2xl p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-bold text-white">{p.instrument}</h2>
-                  <p className="mt-1 text-xs text-zinc-400">
-                    {meta.isSwing ? "Equity Swing" : p.instrumentType} · {p.direction}
-                    {meta.setupLabel ? ` · ${meta.setupLabel}` : ""}
-                  </p>
-                  <p className="mt-0.5 text-[11px] font-mono text-zinc-400">Saved: {ist.date}{ist.time ? ` · ${ist.time}` : ""}</p>
-                </div>
-                <span className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${verdictTone}`}>{analysis.verdictLabel}</span>
-              </div>
-              <PickDetailsDisclosure pick={p} />
-              <p className="mt-3 text-sm leading-5 text-zinc-300">{analysis.verdictReason}</p>
-              <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3 text-sm">
-                <div>
-                  <span className="block text-xs text-zinc-500">Live price</span>
-                  <strong className="font-mono text-base text-white">{analysis.hasLivePrice ? `₹${analysis.livePrice}` : "Pending"}</strong>
-                  {analysis.pnlPercent != null && (
-                    <span className={`ml-1.5 font-mono text-xs font-semibold ${analysis.pnlPercent >= 0 ? "text-emerald-400" : "text-red-400"}`}>
-                      {analysis.pnlPercent >= 0 ? "+" : ""}{analysis.pnlPercent}%
-                    </span>
-                  )}
-                </div>
-                <div>
-                  <span className="block text-xs text-zinc-500">Position P&amp;L ({meta.qty} sh)</span>
-                  <strong className={`font-mono text-base ${(posPnl.totalGrossPnl ?? 0) >= 0 ? "text-emerald-300" : "text-red-300"}`}>
-                    {posPnl.totalGrossPnl == null ? "—" : `${posPnl.totalGrossPnl >= 0 ? "+" : ""}₹${posPnl.totalGrossPnl.toLocaleString("en-IN")}`}
-                  </strong>
-                  {posPnl.estimatedNetPnl != null && (
-                    <span className="block text-[10px] font-mono text-zinc-400">
-                      Net est: {posPnl.estimatedNetPnl >= 0 ? "+" : ""}₹{posPnl.estimatedNetPnl}
-                    </span>
-                  )}
-                </div>
-                <div>
-                  <span className="block text-xs text-zinc-500">Entry ({meta.qty} sh) / stop</span>
-                  <strong className="font-mono text-zinc-200">₹{p.entry ?? "—"} / ₹{p.stopLoss ?? "—"}</strong>
-                </div>
-                <div>
-                  <span className="block text-xs text-zinc-500">Target / BE / Max Exit</span>
-                  <strong className="font-mono text-zinc-200">
-                    ₹{p.targets?.[0] ?? "—"}
-                    {meta.beTrigger != null ? ` · BE ₹${meta.beTrigger}` : ""}
-                  </strong>
-                  {meta.maxExitDate && <span className="block text-[10px] font-mono text-zinc-400">Max Exit {meta.maxExitDate}</span>}
-                </div>
-              </div>
-              {isEditing && (
-                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-sky-800/60 bg-zinc-900 p-2.5 text-xs">
-                  <input
-                    type="number"
-                    step="0.05"
-                    aria-label={`Edit entry price for ${p.instrument}`}
-                    value={editEntryVal}
-                    onChange={(e) => setEditEntryVal(e.target.value)}
-                    placeholder="Fill ₹"
-                    className="w-24 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-zinc-100"
-                  />
-                  <input
-                    type="number"
-                    step="1"
-                    min="1"
-                    aria-label={`Edit quantity for ${p.instrument}`}
-                    value={editQtyVal}
-                    onChange={(e) => setEditQtyVal(e.target.value)}
-                    placeholder="Qty"
-                    className="w-20 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-zinc-100"
-                  />
-                  <input
-                    type="date"
-                    aria-label={`Edit entry date for ${p.instrument}`}
-                    max={istToday(new Date())}
-                    value={editEntryDateVal}
-                    onChange={(e) => setEditEntryDateVal(e.target.value)}
-                    className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-xs text-zinc-100"
-                  />
-                  <button
-                    type="button"
-                    disabled={savingFill}
-                    onClick={() => saveEditFill(p.id)}
-                    className="rounded bg-sky-600 px-2.5 py-1 font-semibold text-white hover:bg-sky-500 disabled:opacity-60"
-                  >
-                    Save Fill
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditingFillId(null)}
-                    className="rounded border border-zinc-700 px-2 py-1 text-zinc-300 hover:bg-zinc-800"
-                  >
-                    Cancel
-                  </button>
-                  {meta.isSwing && Number(editEntryVal) > 0 && (() => {
-                    const pct = p.entry != null && p.stopLoss != null ? impliedStopPct(p.entry, p.stopLoss) : SWING_DEFAULT_STOP_PCT;
-                    const l = recalcSwingLevels(Number(editEntryVal), pct);
-                    return (
-                      <p className="w-full font-mono text-[11px] text-sky-300">
-                        Recalculated at ₹{editEntryVal}: stop ₹{l.stopLoss} (−{pct}%) · target ₹{l.target1} · BE ₹{l.breakevenTrigger}
-                      </p>
-                    );
-                  })()}
-                </div>
-              )}
-              <div className="mt-3 rounded-lg bg-zinc-900/80 px-3 py-2 text-sm text-sky-300"><span className="font-semibold">Next action:</span> {analysis.actionableStep}</div>
-              <div className="mt-4 flex flex-wrap gap-2">
-                <button type="button" onClick={() => setSelectedPickId(selectedPickId === p.id ? null : p.id)} className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-sky-500 px-3 py-2 text-sm font-semibold text-zinc-950"><Calculator size={15} />{selectedPickId === p.id ? "Close calculator" : "Position calculator"}</button>
-                <button type="button" onClick={() => startEditFill(p, meta.qty)} aria-label={`Edit fill for ${p.instrument}`} className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-200"><Pencil size={14} />Edit</button>
-                <button type="button" onClick={() => remove(p.id)} aria-label={`Delete ${p.instrument}`} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-red-900 px-3 py-2 text-sm text-red-300"><Trash2 size={15} />Delete</button>
-              </div>
-              {selectedPickId === p.id && <SavedPickCalculator pick={{ ...p, livePrice: analysis.livePrice ?? p.entry ?? null }} onClose={() => setSelectedPickId(null)} />}
-              <span className="sr-only">{isLong ? "Long setup" : "Short setup"}</span>
+            <article key={`mobile-${p.id}`} className="app-surface space-y-3 rounded-2xl p-4">
+              <ZoneStockTime {...zp} />
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3"><ZoneLivePnl {...zp} /></div>
+              <ZoneBar {...zp} />
+              <ZoneAction {...zp} />
+              <PickControls p={p} calculatorOpen={zp.calculatorOpen} edit={zp.edit} onToggleCalculator={zp.onToggleCalculator} onDelete={zp.onDelete} stacked />
+              {zp.calculatorOpen && <SavedPickCalculator pick={{ ...p, livePrice: analysis.livePrice ?? p.entry ?? null }} onClose={() => setSelectedPickId(null)} />}
             </article>
           );
         })}
@@ -1033,6 +907,20 @@ export default function SavedPicksPage() {
                 const posPnl = computePositionPnl(p, analysis, meta.qty);
                 const isCaution = isCautionWatch(analysis);
                 const isEditing = editingFillId === p.id;
+                const zp: PickZoneProps = {
+                  p, analysis, meta, posPnl, ist, isLong, isCompleted, isIntraday, isEditing,
+                  calculatorOpen: selectedPickId === p.id,
+                  onToggleCalculator: () => setSelectedPickId(selectedPickId === p.id ? null : p.id),
+                  onDelete: () => remove(p.id),
+                  edit: {
+                    entry: editEntryVal, qty: editQtyVal, entryDate: editEntryDateVal,
+                    setEntry: setEditEntryVal, setQty: setEditQtyVal, setEntryDate: setEditEntryDateVal,
+                    saving: savingFill,
+                    onStart: () => startEditFill(p, meta.qty),
+                    onSave: () => saveEditFill(p.id),
+                    onCancel: () => setEditingFillId(null),
+                  },
+                };
 
                 return (
                   <Fragment key={p.id}>
@@ -1049,250 +937,11 @@ export default function SavedPicksPage() {
                           : "hover:bg-zinc-900/50"
                       }`}
                     >
-                      {/* Zone 1: Stock & Time */}
-                      <td className="px-4 py-3.5 align-top">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-bold text-white text-sm">{p.instrument}</span>
-                          <span
-                            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                              isLong ? "bg-emerald-950 text-emerald-400 border border-emerald-800" : "bg-red-950 text-red-400 border border-red-800"
-                            }`}
-                          >
-                            {p.direction}
-                          </span>
-                          <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-200">
-                            {meta.maxHoldDays != null ? `Day ${meta.daysHeld} / ${meta.maxHoldDays}` : `Held ${meta.daysHeld}d`}
-                          </span>
-                        </div>
-                        {(isCompleted || isIntraday) && (
-                          <div className="mt-1 text-[10px] text-amber-300">{isCompleted ? "SESSION SQUARED OFF" : "⚡ Intraday (3:15 PM)"}</div>
-                        )}
-                        {isEditing ? (
-                          <div className="mt-2 space-y-1.5 rounded-lg border border-sky-800/60 bg-zinc-900 p-2 text-xs">
-                            <div className="flex items-center gap-1.5">
-                              <label className="text-[10px] text-zinc-400 w-10">Fill ₹</label>
-                              <input
-                                type="number"
-                                step="0.05"
-                                aria-label={`Edit fill entry for ${p.instrument}`}
-                                value={editEntryVal}
-                                onChange={(e) => setEditEntryVal(e.target.value)}
-                                className="w-24 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-xs text-zinc-100"
-                              />
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <label className="text-[10px] text-zinc-400 w-10">Qty</label>
-                              <input
-                                type="number"
-                                step="1"
-                                min="1"
-                                aria-label={`Edit quantity for ${p.instrument}`}
-                                value={editQtyVal}
-                                onChange={(e) => setEditQtyVal(e.target.value)}
-                                className="w-24 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-xs text-zinc-100"
-                              />
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <label className="text-[10px] text-zinc-400 w-10">Date</label>
-                              <input
-                                type="date"
-                                aria-label={`Edit entry date for ${p.instrument}`}
-                                max={istToday(new Date())}
-                                value={editEntryDateVal}
-                                onChange={(e) => setEditEntryDateVal(e.target.value)}
-                                className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-xs text-zinc-100"
-                              />
-                            </div>
-                            <div className="flex items-center gap-1.5 pt-0.5">
-                              <button
-                                type="button"
-                                disabled={savingFill}
-                                onClick={() => saveEditFill(p.id)}
-                                className="inline-flex items-center gap-1 rounded bg-sky-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-sky-500 disabled:opacity-60"
-                              >
-                                <Check size={11} /> Save Fill
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingFillId(null)}
-                                className="rounded border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-zinc-800"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="mt-1.5 font-mono text-xs text-zinc-200">
-                            {meta.qty} sh @ ₹{p.entry != null ? p.entry.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "–"}
-                          </div>
-                        )}
-                        <PickDetailsDisclosure
-                          pick={p}
-                          extra={
-                            <div className="grid grid-cols-1 gap-1 font-mono text-[10px] text-zinc-300">
-                              <div>Saved: {ist.date}{ist.time ? ` · ${ist.time}` : ""}</div>
-                              {meta.maxExitDate && <div>Max Exit: {meta.maxExitDate}</div>}
-                              {analysis.rr1 > 0 && <div>R:R 1:{analysis.rr1.toFixed(2)}x</div>}
-                              {meta.beTrigger != null && (
-                                <div>
-                                  BE (+1.5R): ₹{meta.beTrigger}
-                                  {p.entry != null && p.stopLoss != null && (
-                                    <span className="text-zinc-500"> = entry + 1.5 × (entry − SL)</span>
-                                  )}
-                                </div>
-                              )}
-                              <div className="text-zinc-400">Odds {analysis.probability}% · break-even win rate {analysis.breakevenWinRate}%</div>
-                            </div>
-                          }
-                        />
-                      </td>
-
-                      {/* Zone 2: Live price & net P&L */}
-                      <td className="px-4 py-3.5 align-top">
-                        {analysis.hasLivePrice ? (
-                          <div className="space-y-0.5">
-                            <div className="flex items-center gap-1.5 font-mono text-xs">
-                              <span className="text-[10px] text-zinc-500">LTP</span>
-                              <span className="font-bold text-white">₹{analysis.livePrice}</span>
-                              <span className={(analysis.pnlPercent ?? 0) >= 0 ? "text-emerald-400" : "text-red-400"}>
-                                {(analysis.pnlPercent ?? 0) >= 0 ? "+" : ""}
-                                {analysis.pnlPercent}%
-                              </span>
-                            </div>
-                            <div
-                              className={`text-sm font-bold ${
-                                (posPnl.estimatedNetPnl ?? 0) >= 0 ? "text-emerald-400" : "text-red-400"
-                              }`}
-                              title="Estimated net P&L after delivery costs"
-                            >
-                              {posPnl.estimatedNetPnl == null
-                                ? "—"
-                                : `${posPnl.estimatedNetPnl >= 0 ? "+" : ""}₹${posPnl.estimatedNetPnl.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`}
-                              <span className="ml-1 text-[10px] font-normal text-zinc-400">est. net after delivery costs</span>
-                            </div>
-                            <div className="font-mono text-[11px] text-zinc-500">
-                              Gross {posPnl.totalGrossPnl == null ? "—" : `${posPnl.totalGrossPnl >= 0 ? "+" : ""}₹${posPnl.totalGrossPnl.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`}
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400">
-                            <Clock size={10} /> Quote pending
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Zone 3: SL → Entry → T1 bar */}
-                      <td className="px-4 py-3.5 align-top">
-                        {(() => {
-                          const sl = p.stopLoss ?? null;
-                          const t1 = p.targets?.[0] ?? null;
-                          const entry = p.entry ?? null;
-                          if (sl == null || t1 == null || entry == null || t1 === sl) {
-                            return <span className="text-[11px] text-zinc-500">Levels incomplete</span>;
-                          }
-                          const lo = Math.min(sl, t1);
-                          const hi = Math.max(sl, t1);
-                          const at = (x: number) => Math.min(100, Math.max(0, ((x - lo) / (hi - lo)) * 100));
-                          const live = analysis.hasLivePrice ? analysis.livePrice : null;
-                          return (
-                            <div className="w-56">
-                              <div className="flex justify-between font-mono text-[10px]">
-                                <span className="text-red-400">SL ₹{sl}</span>
-                                <span className="text-emerald-400">T1 ₹{t1}</span>
-                              </div>
-                              <div className="relative mt-1 h-2 rounded-full bg-zinc-800">
-                                <div className="absolute top-0 h-full w-0.5 bg-white" style={{ left: `${at(entry)}%` }} title={`Entry ₹${entry}`} />
-                                {live != null && (
-                                  <div className="absolute -top-0.5 h-3 w-1.5 rounded bg-sky-400" style={{ left: `${at(live)}%` }} title={`LTP ₹${live}`} />
-                                )}
-                              </div>
-                              <div className="relative mt-0.5 h-3 font-mono text-[10px] text-zinc-400">
-                                <span className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${at(entry)}%` }}>Entry ₹{entry}</span>
-                              </div>
-                              <div className="mt-1 text-[11px] text-zinc-300">
-                                {analysis.hasLivePrice && analysis.distanceToStopPercent != null && analysis.distanceToTarget1Percent != null
-                                  ? `${analysis.distanceToStopPercent}% above SL · ${analysis.distanceToTarget1Percent}% to Target`
-                                  : "Distances appear with a live quote"}
-                              </div>
-                            </div>
-                          );
-                        })()}
-                      </td>
-
-                      {/* Zone 4: Next action */}
-                      <td className="px-4 py-3.5 align-top max-w-xs">
-                        {isCompleted ? (
-                          <div className="space-y-1">
-                            <span className="inline-flex items-center gap-1 rounded-lg border border-amber-800/80 bg-amber-950/70 px-2.5 py-1 text-xs font-bold text-amber-300">
-                              <Clock size={12} />
-                              <span>SESSION COMPLETED</span>
-                            </span>
-                            <div className="text-[10px] text-sky-400">
-                              👉 Click &ldquo;Clean Completed Picks&rdquo; above to purge from storage.
-                            </div>
-                          </div>
-                        ) : (
-                          (() => {
-                            const action = plainNextAction(p, analysis.hasLivePrice ? analysis.livePrice : null, meta.beTrigger, analysis.distanceToStopPercent ?? null);
-                            const tone =
-                              action.tone === "amber"
-                                ? "border-amber-600 bg-amber-950 text-amber-300"
-                                : action.tone === "red"
-                                ? "border-red-600 bg-red-950 text-red-300"
-                                : "border-sky-700 bg-sky-950/60 text-sky-200";
-                            return <span className={`inline-block rounded-lg border px-2.5 py-1 text-xs font-semibold leading-snug ${tone}`}>{action.text}</span>;
-                          })()
-                        )}
-                      </td>
-
-                      {/* Zone 5: Actions */}
-                      <td className="px-4 py-3.5 align-top text-right">
-                        <div className="flex flex-col items-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => startEditFill(p, meta.qty)}
-                            aria-label={`Edit fill for ${p.instrument}`}
-                            title="Edit entry price, quantity and buy date"
-                            className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 transition-colors hover:border-sky-600 hover:text-sky-300"
-                          >
-                            <Pencil size={12} aria-hidden />
-                            <span>Edit</span>
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Calculate investment for ${p.instrument}`}
-                            className={`inline-flex min-h-[30px] items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                              selectedPickId === p.id
-                                ? "border-sky-500 bg-sky-950 text-sky-200"
-                                : "border-zinc-700 text-zinc-300 hover:border-sky-600 hover:bg-sky-950/40 hover:text-sky-300"
-                            }`}
-                            onClick={() => setSelectedPickId(selectedPickId === p.id ? null : p.id)}
-                          >
-                            <Calculator size={12} aria-hidden />
-                            <span>{selectedPickId === p.id ? "Hide" : "Calculate"}</span>
-                          </button>
-
-                          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- plain link keeps this standalone client monitor compatible with its jsdom harness */}
-                          <a
-                            href="/opportunity-journal"
-                            title="Forward-track this setup in the Opportunity Journal to build statistical validation"
-                            className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-400 transition-colors hover:border-zinc-500 hover:text-zinc-200"
-                          >
-                            <Shield size={12} />
-                            <span>Track</span>
-                          </a>
-
-                          <button
-                            type="button"
-                            aria-label={`Delete ${p.instrument}`}
-                            className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-400 transition-colors hover:border-red-800 hover:bg-red-950/40 hover:text-red-300"
-                            onClick={() => remove(p.id)}
-                          >
-                            <Trash2 size={12} aria-hidden />
-                            <span>Delete</span>
-                          </button>
-                        </div>
-                      </td>
+                      <td className="px-4 py-3.5 align-top"><ZoneStockTime {...zp} /></td>
+                      <td className="px-4 py-3.5 align-top"><ZoneLivePnl {...zp} /></td>
+                      <td className="px-4 py-3.5 align-top"><ZoneBar {...zp} /></td>
+                      <td className="px-4 py-3.5 align-top max-w-xs"><ZoneAction {...zp} /></td>
+                      <td className="px-4 py-3.5 align-top text-right"><PickControls p={p} calculatorOpen={zp.calculatorOpen} edit={zp.edit} onToggleCalculator={zp.onToggleCalculator} onDelete={zp.onDelete} /></td>
                     </tr>
 
                     {/* Integrated Calculator Drawer (Full Width, Zero Clipping) */}

@@ -12,9 +12,17 @@ describe("plain-English next action", () => {
   });
 
   it("within 5% of the stop: let the GTT handle it, do not average down", () => {
-    const a = plainNextAction(pick, 1790, 1850, 2.6);
+    const a = plainNextAction(pick, 1790, 1850, 2.0);
     assert.equal(a.tone, "red");
     assert.equal(a.text, "Near Stop-Loss (₹1,744.50) — let GTT handle exit, do not average down");
+  });
+
+  it("a stop 3% away is not a warning: swing-v1 starts at -4.5%", () => {
+    assert.equal(plainNextAction(pick, 1790, 1850, 3).tone, "sky");
+  });
+
+  it("the warning starts at 2.5% from the stop, inclusive", () => {
+    assert.equal(plainNextAction(pick, 1790, 1850, 2.5).tone, "red");
   });
 
   it("otherwise: on track, holding for the target and keeping the stop", () => {

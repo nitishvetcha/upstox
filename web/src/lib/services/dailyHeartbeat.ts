@@ -2,6 +2,47 @@
 // Pure logic with injected dependencies, so the window and idempotency rules are testable offline.
 import { istMinutes, istToday, isTradingDay } from "../time.ts";
 import { isUsableTokenStatus, RECONNECT_PATH } from "./upstoxTokenWarning.ts";
+import { durableIo, type DurableIo } from "./durableState.ts";
+
+// Slot markers are also kept durably, so a redeploy inside a window does not send the same heartbeat twice.
+export const HEARTBEAT_DURABLE = "heartbeat_markers";
+const MARKER_KEEP_DAYS = 7;
+
+async function durableHasMarker(marker: string, io: DurableIo = durableIo): Promise<boolean> {
+  if (!io.enabled()) return false;
+  const remote = await io.load(HEARTBEAT_DURABLE);
+  // Fail open: an unreadable store does not block a heartbeat; the in-memory marker still applies.
+  if (!remote.ok) return false;
+  return Boolean((remote.value as Record<string, string> | null)?.[marker]);
+}
+
+export async function persistHeartbeatMarker(marker: string, now = new Date(), io: DurableIo = durableIo): Promise<boolean> {
+  if (!io.enabled()) return false;
+  const remote = await io.load(HEARTBEAT_DURABLE);
+  if (!remote.ok) return false;
+  const cutoff = now.getTime() - MARKER_KEEP_DAYS * 86_400_000;
+  const kept: Record<string, string> = {};
+  for (const [k, ts] of Object.entries((remote.value ?? {}) as Record<string, string>)) {
+    if (Date.parse(ts) >= cutoff) kept[k] = ts;
+  }
+  kept[marker] = now.toISOString();
+  return io.save(HEARTBEAT_DURABLE, kept);
+}
+
+// Boot-time restore: adds stored markers so this process does not resend a slot it already sent.
+export async function hydrateHeartbeatMarkers(io: DurableIo = durableIo): Promise<number> {
+  if (!io.enabled()) return 0;
+  const remote = await io.load(HEARTBEAT_DURABLE);
+  if (!remote.ok) return 0;
+  let added = 0;
+  for (const k of Object.keys((remote.value ?? {}) as Record<string, string>)) {
+    if (!sentMarkers.has(k)) {
+      sentMarkers.add(k);
+      added++;
+    }
+  }
+  return added;
+}
 
 export type HeartbeatSlot = "TOKEN_CHECK" | "DAILY_SUMMARY";
 
@@ -92,8 +133,9 @@ export async function runDailyHeartbeat(
   if (!slot) return { slot: null, sent: false, reason: "OUTSIDE_WINDOW" };
 
   const marker = `${slot}|${istToday(now)}`;
-  if (sentMarkers.has(marker)) return { slot, sent: false, reason: "ALREADY_SENT_TODAY" };
+  if (sentMarkers.has(marker) || (await durableHasMarker(marker))) return { slot, sent: false, reason: "ALREADY_SENT_TODAY" };
   sentMarkers.add(marker);
+  void persistHeartbeatMarker(marker, now).catch(() => false);
 
   if (slot === "TOKEN_CHECK") {
     const status = await deps.tokenStatus();

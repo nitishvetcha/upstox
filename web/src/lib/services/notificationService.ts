@@ -9,6 +9,7 @@ import { getTradingViewChartUrl } from "../tradingView.ts";
 import { evaluateAlertGuard } from "./alertGuard.ts";
 import { logEvent } from "../ops/structuredLog.ts";
 import { istToday } from "../time.ts";
+import { durableIo, type DurableIo } from "./durableState.ts";
 
 export interface NotificationConfig {
   enabled: boolean;
@@ -38,6 +39,55 @@ export function rememberAlert(key: string, at: number): void {
   alertCache.delete(key);
   alertCache.set(key, at);
   while (alertCache.size > ALERT_CACHE_MAX) alertCache.delete(alertCache.keys().next().value as string);
+  schedulePersist();
+}
+
+export function wasAlertRemembered(key: string): boolean {
+  return alertCache.has(key);
+}
+
+// ── Durable copy of the dedup keys (survives a redeploy inside a window). The in-memory cache always decides;
+// durable reads and writes only add to it, so an unreachable database never blocks an alert.
+export const ALERT_KEYS_DURABLE = "telegram_alert_keys";
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function schedulePersist(): void {
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    void persistAlertKeys().catch(() => false);
+  }, 2_000);
+  persistTimer.unref?.();
+}
+
+// Union with the stored keys (newest timestamp wins), pruned to 24 hours and to the cache bound.
+export async function persistAlertKeys(io: DurableIo = durableIo, now = Date.now()): Promise<boolean> {
+  if (!io.enabled()) return false;
+  const remote = await io.load(ALERT_KEYS_DURABLE);
+  if (!remote.ok) return false;
+  const merged = new Map<string, number>();
+  for (const [k, t] of Object.entries((remote.value ?? {}) as Record<string, number>)) {
+    if (typeof t === "number" && now - t <= ALERT_RETENTION_MS) merged.set(k, t);
+  }
+  for (const [k, t] of alertCache) if (now - t <= ALERT_RETENTION_MS) merged.set(k, Math.max(merged.get(k) ?? 0, t));
+  const kept = [...merged.entries()].sort((a, b) => b[1] - a[1]).slice(0, ALERT_CACHE_MAX);
+  return io.save(ALERT_KEYS_DURABLE, Object.fromEntries(kept));
+}
+
+// Boot-time restore: add stored keys the process does not know yet. Returns how many were added.
+export async function hydrateAlertKeys(io: DurableIo = durableIo, now = Date.now()): Promise<number> {
+  if (!io.enabled()) return 0;
+  const remote = await io.load(ALERT_KEYS_DURABLE);
+  if (!remote.ok) return 0;
+  let added = 0;
+  for (const [k, t] of Object.entries((remote.value ?? {}) as Record<string, number>)) {
+    if (typeof t !== "number" || now - t > ALERT_RETENTION_MS) continue;
+    if ((alertCache.get(k) ?? 0) < t) {
+      alertCache.set(k, t);
+      added++;
+    }
+  }
+  return added;
 }
 
 export function alertCacheSize(): number {

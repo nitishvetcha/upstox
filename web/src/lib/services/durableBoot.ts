@@ -3,16 +3,23 @@
 import { hydrateTrackedPicks } from "./trackedPicksStore.ts";
 import { restoreSettlementEvidence } from "./paperValidationPersistence.ts";
 import { tokenStatus } from "./upstoxAuth.ts";
+import { hydrateAlertKeys } from "./notificationService.ts";
+import { hydrateHeartbeatMarkers } from "./dailyHeartbeat.ts";
 
-export async function hydrateDurableStateAtBoot(): Promise<{ trackedPicksAdded: number; settlementFilesRestored: number; tokenStatus: string | null }> {
-  const [tracked, settlement, token] = await Promise.allSettled([
+export async function hydrateDurableStateAtBoot(): Promise<{ trackedPicksAdded: number; settlementFilesRestored: number; tokenStatus: string | null; alertKeysAdded: number; heartbeatMarkersAdded: number }> {
+  const [tracked, settlement, token, alerts, heartbeats] = await Promise.allSettled([
     hydrateTrackedPicks(),
     restoreSettlementEvidence(),
     tokenStatus(),
+    hydrateAlertKeys(),
+    hydrateHeartbeatMarkers(),
   ]);
+  const count = (r: PromiseSettledResult<number>) => (r.status === "fulfilled" ? r.value : 0);
   return {
-    trackedPicksAdded: tracked.status === "fulfilled" ? tracked.value : 0,
-    settlementFilesRestored: settlement.status === "fulfilled" ? settlement.value : 0,
+    trackedPicksAdded: count(tracked),
+    settlementFilesRestored: count(settlement),
     tokenStatus: token.status === "fulfilled" ? token.value.status : null,
+    alertKeysAdded: count(alerts),
+    heartbeatMarkersAdded: count(heartbeats),
   };
 }
