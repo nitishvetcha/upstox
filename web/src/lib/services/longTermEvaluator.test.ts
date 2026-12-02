@@ -25,8 +25,9 @@ const strong = (over: Partial<FundamentalsBundle> = {}): FundamentalsBundle => (
     ROE: { company: 18, sector: 16 },
     ROCE: { company: 20, sector: 17 },
   },
-  revenue: [{ period: "Mar 2026", value: 1000, change: 12 }, { period: "Mar 2025", value: 900, change: 5 }],
-  netProfit: [{ period: "Mar 2026", value: 200, change: 15 }, { period: "Mar 2025", value: 170, change: 4 }],
+  // Four fiscal years of steady growth: 8-10% revenue and 12-15% profit a year.
+  revenue: [{ period: "Mar 2026", value: 1300, change: 12 }, { period: "Mar 2025", value: 1200, change: 9 }, { period: "Mar 2024", value: 1100, change: 10 }, { period: "Mar 2023", value: 1000, change: null }],
+  netProfit: [{ period: "Mar 2026", value: 200, change: 11 }, { period: "Mar 2025", value: 180, change: 12.5 }, { period: "Mar 2024", value: 160, change: 14.3 }, { period: "Mar 2023", value: 140, change: null }],
   liabilityToAsset: [{ period: "Mar 2026", ratio: 0.5 }],
   operatingCashFlow: [{ period: "Mar 2026", value: 300, change: 10 }],
   holdings: {
@@ -44,8 +45,8 @@ const weak = (): FundamentalsBundle =>
     keyRatios: { "P/E": { company: 20, sector: 25 }, "P/B": { company: 3, sector: 4 }, ROE: { company: 5, sector: 16 }, ROCE: { company: 5, sector: 17 } },
     revenue: [{ period: "Mar 2026", value: 1000, change: -2 }],
     netProfit: [{ period: "Mar 2026", value: 200, change: -1 }],
-    operatingCashFlow: [{ period: "Mar 2026", value: -50, change: null }],
-    liabilityToAsset: [{ period: "Mar 2026", ratio: 0.9 }],
+    operatingCashFlow: [{ period: "Mar 2026", value: 50, change: null }],
+    liabilityToAsset: [{ period: "Mar 2026", ratio: 0.5 }],
     holdings: {
       promoters: [{ period: "Mar 2026", value: 48 }, { period: "Dec 2025", value: 50 }],
       fii: [{ period: "Mar 2026", value: 8 }, { period: "Dec 2025", value: 10 }],
@@ -87,7 +88,8 @@ describe("long-term horizons", () => {
     const r = input(DOWN(), strong());
     assert.equal(r.horizon.code, "AVOID");
     assert.equal(r.horizon.label, "0 Months (Avoid)");
-    assert.equal(r.verdict, "AVOID");
+    // Strong fundamentals below the 200 DMA are a watch, not an avoid: the 200 DMA reclaim is the trigger.
+    assert.equal(r.verdict, "WATCHLIST_DOWNTREND");
     assert.ok(r.horizon.reasons.some((x) => /downtrend/.test(x)));
   });
 });
@@ -164,5 +166,61 @@ describe("corporate actions", () => {
     }));
     assert.deepEqual(r.corporateActions.upcoming.map((a) => a.name), ["Dividend"]);
     assert.deepEqual(r.corporateActions.recent.map((a) => a.name), ["Bonus"]);
+  });
+});
+
+describe("multi-year consistency", () => {
+  it("rejects a cyclical one-year spike: growth in the latest year only is not a compounder", () => {
+    const spike = strong({
+      revenue: [{ period: "Mar 2026", value: 1300, change: 30 }, { period: "Mar 2025", value: 1000, change: -5 }, { period: "Mar 2024", value: 1050, change: -4 }, { period: "Mar 2023", value: 1100, change: null }],
+      netProfit: [{ period: "Mar 2026", value: 200, change: 40 }, { period: "Mar 2025", value: 143, change: -9 }, { period: "Mar 2024", value: 157, change: -6 }, { period: "Mar 2023", value: 167, change: null }],
+    });
+    const r = input(UP(), spike);
+    assert.notEqual(r.verdict, "CORE_ACCUMULATE");
+    assert.equal(r.verdict, "ACCUMULATE_ON_DIPS");
+    assert.ok(r.horizon.reasons.some((x) => /Fewer than 2 of the last 3/.test(x)));
+    assert.equal(r.proof.multiYear, "1 of 3 checkable fiscal years with revenue and profit growth");
+  });
+
+  it("approves a multi-year compounder and states its 3-year profit CAGR", () => {
+    const r = input(UP(), strong());
+    assert.equal(r.verdict, "CORE_ACCUMULATE");
+    assert.equal(r.proof.multiYear, "3 of 3 checkable fiscal years with revenue and profit growth");
+    assert.ok(Math.abs((r.proof.profitCagr3y ?? 0) - 12.6) < 0.2, `CAGR ${r.proof.profitCagr3y}`);
+    assert.equal(r.proof.goldenCross, true);
+    assert.equal(r.proof.ltpVs200, "ABOVE");
+  });
+});
+
+describe("leverage guard", () => {
+  it("downgrades a core name with liabilities above equity to POSITIONAL_ONLY when operating cash flow is positive", () => {
+    const levered = strong({ liabilityToAsset: [{ period: "Mar 2026", ratio: 0.7 }], operatingCashFlow: [{ period: "Mar 2026", value: 300, change: null }] });
+    const r = input(UP(), levered);
+    assert.equal(r.verdict, "POSITIONAL_ONLY");
+    assert.ok(r.proof.liabToEquity != null && r.proof.liabToEquity > 1);
+  });
+
+  it("avoids a levered name whose operating cash flow is not clearly positive", () => {
+    const weakCash = strong({ liabilityToAsset: [{ period: "Mar 2026", ratio: 0.7 }], operatingCashFlow: [{ period: "Mar 2026", value: -40, change: null }] });
+    assert.equal(input(UP(), weakCash).verdict, "AVOID");
+  });
+
+  it("treats unknown operating cash flow as not clearly positive", () => {
+    const unknown = strong({ liabilityToAsset: [{ period: "Mar 2026", ratio: 0.7 }], operatingCashFlow: null });
+    assert.equal(input(UP(), unknown).verdict, "AVOID");
+  });
+});
+
+describe("falling-knife guard", () => {
+  it("strong fundamentals with price below the 200 DMA are WATCHLIST_DOWNTREND with a reclaim note", () => {
+    const r = input(DOWN(), strong());
+    assert.equal(r.verdict, "WATCHLIST_DOWNTREND");
+    assert.ok(r.horizon.reasons.some((x) => /reclaim the 200 DMA/.test(x)));
+    assert.equal(r.proof.ltpVs200, "BELOW");
+  });
+
+  it("a golden cross is required for CORE: 50 DMA below 200 DMA is not core even with a rising price", () => {
+    const r = input(bars(200, 100, 260).map((b, i, a) => ({ ...b, close: i < 200 ? 200 : 120 + i * 0.1 })), strong());
+    assert.notEqual(r.verdict, "CORE_ACCUMULATE");
   });
 });

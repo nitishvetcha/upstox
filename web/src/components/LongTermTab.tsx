@@ -13,6 +13,7 @@ type Pick = {
   plan: { capital: number; qty: number; price: number | null; deliveryChargesRoundTripEst: number | null; accumulationZone: { low: number; high: number } | null; reviewLevel: number | null; reviewLevelBasis: string | null; reviewDate: string };
   corporateActions: { upcoming: { name: string; expiryDate: string }[] };
   dataQuality: { partial: boolean; missing: string[] };
+  proof?: { profitCagr3y: number | null; roe: number | null; roce: number | null; liabToEquity: number | null; multiYear: string; ltpVs200: "ABOVE" | "BELOW" | null; goldenCross: boolean | null };
 };
 type Snapshot = { weekKey: string; generatedAt: string; status: string; screened: number; stage1Passed: number; evaluated: number; picks: Pick[] } | null;
 type Holding = {
@@ -26,7 +27,22 @@ const todayIst = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0
 const pct = (n: number | null) => (n == null ? "—" : n.toFixed(2));
 const inr = (n: number | null) => (n == null ? "—" : `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
 const verdictTone = (v: string) =>
-  v === "CORE_ACCUMULATE" ? "border-emerald-500/50 text-emerald-300" : v === "ACCUMULATE_ON_DIPS" ? "border-sky-500/50 text-sky-300" : v === "POSITIONAL_ONLY" ? "border-amber-500/50 text-amber-300" : "border-rose-500/50 text-rose-300";
+  v === "CORE_ACCUMULATE" ? "border-emerald-500/50 text-emerald-300" : v === "ACCUMULATE_ON_DIPS" ? "border-sky-500/50 text-sky-300" : v === "POSITIONAL_ONLY" ? "border-amber-500/50 text-amber-300" : v === "WATCHLIST_DOWNTREND" ? "border-zinc-500/60 text-zinc-300" : "border-rose-500/50 text-rose-300";
+const pctText = (n: number | null) => (n == null ? "—" : `${n.toFixed(1)}%`);
+
+// Plain-English proof: the multi-year, return, leverage and trend evidence behind the verdict.
+function ProofBullets({ proof }: { proof: NonNullable<Pick["proof"]> }) {
+  const lev = proof.liabToEquity == null ? "—" : `${proof.liabToEquity.toFixed(2)}× (liabilities / equity, not a true D/E)`;
+  const trend = proof.ltpVs200 == null ? "—" : `${proof.ltpVs200 === "ABOVE" ? "above" : "below"} the 200 DMA${proof.goldenCross == null ? "" : proof.goldenCross ? ", 50 DMA ≥ 200 DMA" : ", no golden cross"}`;
+  return (
+    <ul className="mt-3 list-disc space-y-0.5 pl-5 text-xs text-zinc-300">
+      <li>3Y profit CAGR: <span className="font-mono text-zinc-100">{pctText(proof.profitCagr3y)}</span> · {proof.multiYear}</li>
+      <li>ROE {pctText(proof.roe)} · ROCE {pctText(proof.roce)}</li>
+      <li>Leverage: {lev}</li>
+      <li>200 DMA status: {trend}</li>
+    </ul>
+  );
+}
 
 function PickCard({ p, onSave, saving }: { p: Pick; onSave?: (p: Pick) => void; saving?: boolean }) {
   const ltp = p.technicals.ltp ?? p.plan.price;
@@ -82,6 +98,13 @@ function PickCard({ p, onSave, saving }: { p: Pick; onSave?: (p: Pick) => void; 
           )}
         </div>
       </div>
+
+      {p.proof && (
+        <div className="mt-3">
+          <div className="text-[11px] text-zinc-500">Fundamental and trend proof</div>
+          <ProofBullets proof={p.proof} />
+        </div>
+      )}
 
       {/* Why this rating */}
       {reasons.length > 0 && (

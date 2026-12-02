@@ -14,7 +14,7 @@ const STRONG_TECHNICALS = 20; // of 32
 const REVIEW_DAYS = 90;
 
 export type Horizon = "CORE_LONG_TERM" | "MEDIUM_POSITIONAL" | "SHORT_POSITIONAL" | "AVOID";
-export type Verdict = "CORE_ACCUMULATE" | "ACCUMULATE_ON_DIPS" | "POSITIONAL_ONLY" | "AVOID";
+export type Verdict = "CORE_ACCUMULATE" | "ACCUMULATE_ON_DIPS" | "POSITIONAL_ONLY" | "AVOID" | "WATCHLIST_DOWNTREND";
 
 export interface LongTermInput {
   symbol: string;
@@ -25,10 +25,21 @@ export interface LongTermInput {
   candles: DailyBar[];              // oldest first
 }
 
+export interface LongTermProof {
+  profitCagr3y: number | null;     // percent, latest fiscal year against three years earlier
+  roe: number | null;
+  roce: number | null;
+  liabToEquity: number | null;     // total liabilities / equity: an upper bound for D/E (borrowings are not served)
+  multiYear: string;               // e.g. "2 of 3 fiscal years with revenue and profit growth"
+  ltpVs200: "ABOVE" | "BELOW" | null;
+  goldenCross: boolean | null;     // 50 DMA at or above 200 DMA
+}
+
 export interface LongTermResult {
   symbol: string;
   score: number;
   verdict: Verdict;
+  proof: LongTermProof;
   horizon: { code: Horizon; label: string; reasons: string[] };
   subscores: { fundamentals: number | null; valuation: number | null; technicals: number };
   technicals: { ltp: number | null; sma50: number | null; sma200: number | null; high52w: number | null; low52w: number | null; atr14: number | null };
@@ -151,6 +162,104 @@ const VERDICT_FOR: Record<Horizon, Verdict> = {
   AVOID: "AVOID",
 };
 
+// ── Multi-year consistency, leverage and trend guards ───────────────────────────
+
+export function fiscalYearOf(period: string): number | null {
+  const m = period.match(/(\d{4})/);
+  return m ? Number(m[1]) : null;
+}
+
+// Value per fiscal year. The served history can skip years, so years are keyed, never taken by list position.
+export function valueByYear(hist: Hist[] | null | undefined): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const h of hist ?? []) {
+    const y = fiscalYearOf(h.period);
+    if (y != null && Number.isFinite(h.value)) out.set(y, h.value);
+  }
+  return out;
+}
+
+// Growth in percent for each fiscal year whose previous year is also served.
+export function yearlyGrowth(hist: Hist[] | null | undefined): Map<number, number> {
+  const byYear = valueByYear(hist);
+  const out = new Map<number, number>();
+  for (const [y, v] of byYear) {
+    const prev = byYear.get(y - 1);
+    if (prev != null && prev > 0) out.set(y, (v / prev - 1) * 100);
+  }
+  return out;
+}
+
+// Core compounders must show revenue and profit growth in at least 2 of the last 3 fiscal years.
+// One strong year after flat or falling years is a cyclical spike, not a compounder.
+export function multiYearConsistency(f: FundamentalsBundle | null): { ok: boolean; positiveYears: number; checkedYears: number; profitCagr3y: number | null } {
+  const profitByYear = valueByYear(f?.netProfit);
+  const latest = Math.max(...valueByYear(f?.revenue).keys(), -Infinity);
+  if (!f || !Number.isFinite(latest)) return { ok: false, positiveYears: 0, checkedYears: 0, profitCagr3y: null };
+  const rg = yearlyGrowth(f.revenue);
+  const pg = yearlyGrowth(f.netProfit);
+  let positive = 0;
+  let checked = 0;
+  for (const y of [latest, latest - 1, latest - 2]) {
+    if (!rg.has(y) || !pg.has(y)) continue;
+    checked++;
+    if ((rg.get(y) as number) > 0 && (pg.get(y) as number) > 0) positive++;
+  }
+  const p0 = profitByYear.get(latest - 3);
+  const p1 = profitByYear.get(latest);
+  const profitCagr3y = p0 != null && p1 != null && p0 > 0 && p1 > 0 ? round2((Math.pow(p1 / p0, 1 / 3) - 1) * 100) : null;
+  return { ok: positive >= 2, positiveYears: positive, checkedYears: checked, profitCagr3y };
+}
+
+// Liabilities over equity from the latest balance sheet. Equity = assets - liabilities. Not a true D/E.
+export function liabilitiesToEquity(f: FundamentalsBundle | null): number | null {
+  const r = f?.liabilityToAsset?.[0]?.ratio;
+  if (r == null || !Number.isFinite(r)) return null;
+  if (r >= 1) return Infinity; // equity is zero or negative
+  return round2(r / (1 - r));
+}
+
+export function applyVerdictGuards(args: {
+  verdict: Verdict;
+  fundamentalsStrong: boolean;
+  ltp: number | null;
+  sma50: number | null;
+  sma200: number | null;
+  multiYearOk: boolean;
+  liabToEquity: number | null;
+  ocfPositive: boolean | null;
+}): { verdict: Verdict; notes: string[] } {
+  const notes: string[] = [];
+  let v = args.verdict;
+  const knife = args.ltp != null && args.sma200 != null && args.ltp < args.sma200;
+  // Falling-knife guard: strong fundamentals below the 200 DMA are watch-only until price reclaims it.
+  if (args.fundamentalsStrong && knife) {
+    notes.push("Price is below the 200-day average: wait for it to reclaim the 200 DMA before deploying capital.");
+    return { verdict: "WATCHLIST_DOWNTREND", notes };
+  }
+  if (v === "CORE_ACCUMULATE") {
+    if (!args.multiYearOk) {
+      v = "ACCUMULATE_ON_DIPS";
+      notes.push("Fewer than 2 of the last 3 fiscal years show revenue and profit growth: not a multi-year compounder.");
+    }
+    if (args.sma50 == null || args.sma200 == null || args.sma50 < args.sma200) {
+      v = v === "CORE_ACCUMULATE" ? "ACCUMULATE_ON_DIPS" : v;
+      notes.push("50-day average is below the 200-day average: no golden cross yet.");
+    }
+  }
+  if (args.liabToEquity != null && args.liabToEquity > 1.0) {
+    const weakCash = args.ocfPositive !== true;
+    notes.push(`Liabilities are ${args.liabToEquity === Infinity ? "above equity" : `${args.liabToEquity}× equity`} (a D/E upper bound above 1.0).`);
+    if (weakCash) {
+      v = "AVOID";
+      notes.push("Operating cash flow is not clearly positive: avoid.");
+    } else if (v === "CORE_ACCUMULATE" || v === "ACCUMULATE_ON_DIPS") {
+      v = "POSITIONAL_ONLY";
+    }
+  }
+  return { verdict: v, notes };
+}
+
 export function evaluateLongTerm(input: LongTermInput): LongTermResult {
   const bars = input.candles;
   const lastClose = bars.length ? bars[bars.length - 1]!.close : null;
@@ -189,11 +298,39 @@ export function evaluateLongTerm(input: LongTermInput): LongTermResult {
   const upcoming = dated.filter((x) => x.t >= today).map((x) => x.a);
   const recent = dated.filter((x) => x.t < today && today - x.t <= 90 * 86_400_000).map((x) => x.a);
 
+  const multi = multiYearConsistency(f);
+  if (f && multi.checkedYears < 3) missing.push(`multi-year income history (${multi.checkedYears} of 3 fiscal years checkable)`);
+  const liabToEquity = liabilitiesToEquity(f);
+  const ocfLatest = f?.operatingCashFlow?.[0]?.value ?? null;
+  const guard = applyVerdictGuards({
+    verdict: VERDICT_FOR[h.code],
+    fundamentalsStrong: fundPts != null && fundPts >= STRONG_FUNDAMENTALS,
+    ltp,
+    sma50: tech.sma50,
+    sma200: tech.sma200,
+    multiYearOk: multi.ok,
+    liabToEquity,
+    ocfPositive: ocfLatest == null ? null : ocfLatest > 0,
+  });
+  const roe = f?.keyRatios?.ROE?.company ?? null;
+  const roce = f?.keyRatios?.ROCE?.company ?? null;
+  const ltpVs200 = ltp != null && tech.sma200 != null ? (ltp >= tech.sma200 ? "ABOVE" : "BELOW") : null;
+  const goldenCross = tech.sma50 != null && tech.sma200 != null ? tech.sma50 >= tech.sma200 : null;
+  const proof: LongTermProof = {
+    profitCagr3y: multi.profitCagr3y,
+    roe,
+    roce,
+    liabToEquity: liabToEquity === Infinity ? null : liabToEquity,
+    multiYear: multi.checkedYears === 0 ? "not enough fiscal years served" : `${multi.positiveYears} of ${multi.checkedYears} checkable fiscal years with revenue and profit growth`,
+    ltpVs200,
+    goldenCross,
+  };
   return {
     symbol: input.symbol,
     score: Math.min(100, Math.max(0, score)),
-    verdict: VERDICT_FOR[h.code],
-    horizon: { code: h.code, label: HORIZON_LABEL[h.code], reasons: h.reasons },
+    verdict: guard.verdict,
+    proof,
+    horizon: { code: h.code, label: HORIZON_LABEL[h.code], reasons: [...h.reasons, ...guard.notes] },
     subscores: { fundamentals: fundPts, valuation: f ? val.points : null, technicals: tech.points },
     technicals: { ltp, sma50: tech.sma50, sma200: tech.sma200, high52w: tech.high52w, low52w: tech.low52w, atr14: tech.atr14 },
     valuation: { pe: val.pe, sectorPe: val.sectorPe, pb: val.pb, sectorPb: val.sectorPb, verdict: val.verdict },

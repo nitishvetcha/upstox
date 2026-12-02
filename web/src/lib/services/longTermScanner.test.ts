@@ -50,8 +50,8 @@ describe("stage 1 pre-filter", () => {
 describe("ranking", () => {
   const r = (symbol: string, verdict: LongTermResult["verdict"], score: number) => ({ symbol, verdict, score }) as LongTermResult;
   it("keeps only CORE and ACCUMULATE_ON_DIPS, core first, then by score", () => {
-    const picks = rankPicks([r("A", "POSITIONAL_ONLY", 90), r("B", "ACCUMULATE_ON_DIPS", 70), r("C", "CORE_ACCUMULATE", 60), r("D", "CORE_ACCUMULATE", 80), r("E", "AVOID", 99)]);
-    assert.deepEqual(picks.map((p) => p.symbol), ["D", "C", "B"]);
+    const picks = rankPicks([r("A", "POSITIONAL_ONLY", 90), r("B", "ACCUMULATE_ON_DIPS", 70), r("C", "CORE_ACCUMULATE", 60), r("D", "CORE_ACCUMULATE", 80), r("E", "AVOID", 99), r("F", "WATCHLIST_DOWNTREND", 95)]);
+    assert.deepEqual(picks.map((p) => p.symbol), ["D", "C", "B"], "a downtrend watchlist name is never a weekly pick");
   });
 
   it("returns at most five picks", () => {
