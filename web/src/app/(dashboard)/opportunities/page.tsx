@@ -415,6 +415,11 @@ function StockCard({ stock, rank, horizon = "INTRADAY" }: { stock: StockOpportun
         </div>
       </div>
       <p className="mt-0.5 text-xs text-zinc-500">{setup} · LTP {fmt(stock.ltp)}{stock.changePercent != null ? ` (${fmtPct(stock.changePercent)})` : ""}</p>
+      {stock.whyThisPick && (
+        <p className="mt-1 rounded-md border border-zinc-800 bg-zinc-900/60 px-2 py-1 text-[11px] text-zinc-300">
+          <span className="font-semibold text-zinc-100">Why this pick:</span> {stock.whyThisPick}
+        </p>
+      )}
 
       <div className="mt-3 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
         <Cell label="Entry" value={fmt(stock.entry)} sub="Buy Price" />

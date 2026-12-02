@@ -19,6 +19,7 @@ import { cached } from "../services/cache.ts";
 import { istToday, latestTradingSessionDate, isTradingDay } from "../time.ts";
 import type { Candle } from "../types.ts";
 import { UpstoxError } from "../services/errors.ts";
+import { intradayEntryWindowOpen, intradayQualityLine, longCandidateGate, niftyIntradayTrend, timeOfDayRvol, type NiftyIntradayTrend } from "./intradayGuards.ts";
 
 export const STOCK_OPPORTUNITY_VERSION = "20.2";
 
@@ -87,6 +88,7 @@ export interface StockOpportunity {
   vwapDistancePct?: number | null;
   atr?: number | null;
   rvol?: number | null;
+  whyThisPick?: string | null;   // one-line setup quality for intraday long picks
   avgDailyVolume?: number | null;
   orbHigh?: number | null;
   orbLow?: number | null;
@@ -115,6 +117,7 @@ export interface StockOpportunityResult {
   stocksAvailable: number;
   stocksRejected: number;
   niftyChange: number | null;    // context for relative strength
+  intradayGuards?: { windowOpen: boolean; niftyTrend: NiftyIntradayTrend } | null;
   topOpportunities: StockOpportunity[];
   noOpportunityReason: string | null;
   diagnostics?: StockCollectionDiagnostics;
@@ -1154,6 +1157,8 @@ export async function scanStocks(kind: "intraday" | "swing", now = new Date(), d
     .filter((q) => q.changePercent !== undefined)
     .map((q) => q.changePercent!);
   const niftyChgPct = niftyIndexQuote?.changePercent ?? niftyProxyChange(niftyChanges);
+  const windowOpen = intradayEntryWindowOpen(now);
+  const niftyTrend = niftyIntradayTrend(niftyChgPct, niftyIndexQuote?.ltp ?? null, niftyIndexQuote?.vwap ?? null);
 
   const opportunities: StockOpportunity[] = [];
   let rejected = 0;
@@ -1280,12 +1285,23 @@ export async function scanStocks(kind: "intraday" | "swing", now = new Date(), d
 
     const inst = instruments.find((i) => i.symbol === q.symbol);
     if (!inst) { rejected++; continue; }
+    // Fresh intraday entries only inside 09:30–14:15 IST.
+    if (!windowOpen) { rejected++; continue; }
 
     const sectorName = STOCK_SECTOR_MAP[q.symbol.toUpperCase()] ?? null;
     const sectorSummary = sectorName ? sectorMatrixMap.get(sectorName) : null;
     const res = scoreIntradayQuote(q, niftyChgPct, undefined, sectorSummary);
     if (!res) { rejected++; continue; }
     const { scored, rs, plan } = res;
+
+    // Long intraday picks: NIFTY must not be in a selloff, and the stock must clear the VWAP, opening-range and RVOL gates.
+    const rvolTimeOfDay = timeOfDayRvol(q.volume, res.avgVolume, now);
+    const isLong = scored.direction === "BULLISH";
+    if (isLong) {
+      if (niftyTrend.blocksLongs) { rejected++; continue; }
+      const gate = longCandidateGate({ ltp: q.ltp, vwap: res.vwap, orbHigh: res.orbHigh, rvol: rvolTimeOfDay });
+      if (!gate.pass) { rejected++; continue; }
+    }
 
     const invalidation = scored.direction === "BULLISH"
       ? `Price breaks below ${r2(q.low ?? (q.ltp! * 0.995))}`
@@ -1354,6 +1370,7 @@ export async function scanStocks(kind: "intraday" | "swing", now = new Date(), d
       sector: res.sector,
       sectorTrend: res.sectorTrend,
       sectorAlignment: res.sectorAlignment,
+      whyThisPick: isLong && rvolTimeOfDay != null ? intradayQualityLine({ rvol: rvolTimeOfDay, nifty: niftyTrend.trend }) : null,
     });
   }
 
@@ -1371,10 +1388,15 @@ export async function scanStocks(kind: "intraday" | "swing", now = new Date(), d
     stocksAvailable: available.length,
     stocksRejected: rejected,
     niftyChange: niftyChgPct !== null ? r2(niftyChgPct) : null,
+    intradayGuards: kind === "intraday" ? { windowOpen, niftyTrend } : null,
     topOpportunities: top3,
     noOpportunityReason: top3.length === 0
       ? source === "UNAVAILABLE"
         ? "Upstox not connected — no live stock data available"
+        : kind === "intraday" && !windowOpen
+        ? "Outside the intraday entry window (09:30–14:15 IST)"
+        : kind === "intraday" && niftyTrend.blocksLongs
+        ? `NIFTY 50 weak (${niftyTrend.reason}): long intraday picks suppressed`
         : `No stock passed quality filters (${rejected} rejected from ${available.length} scanned)`
       : null,
     diagnostics,
