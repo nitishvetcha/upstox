@@ -2,12 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { grossPnl, longTermBufferPct, recalcLongTermReview } from "@/lib/levelRecalc";
+import { entryAction, horizonDisplay, stopLevels, whyBullets, zonePosition } from "@/lib/longTermExplain";
 
 type Horizon = { code: string; label: string; reasons: string[] };
 type Pick = {
   symbol: string; score: number; verdict: string; horizon: Horizon;
+  technicals: { ltp: number | null; sma50: number | null; sma200: number | null; high52w: number | null; low52w: number | null; atr14: number | null };
+  subscores: { fundamentals: number | null; valuation: number | null; technicals: number };
   valuation: { pe: number | null; sectorPe: number | null; pb: number | null; sectorPb: number | null; verdict: string };
-  plan: { qty: number; price: number | null; deliveryChargesRoundTripEst: number | null; accumulationZone: { low: number; high: number } | null; reviewLevel: number | null; reviewLevelBasis: string | null; reviewDate: string };
+  plan: { capital: number; qty: number; price: number | null; deliveryChargesRoundTripEst: number | null; accumulationZone: { low: number; high: number } | null; reviewLevel: number | null; reviewLevelBasis: string | null; reviewDate: string };
   corporateActions: { upcoming: { name: string; expiryDate: string }[] };
   dataQuality: { partial: boolean; missing: string[] };
 };
@@ -26,23 +29,71 @@ const verdictTone = (v: string) =>
   v === "CORE_ACCUMULATE" ? "border-emerald-500/50 text-emerald-300" : v === "ACCUMULATE_ON_DIPS" ? "border-sky-500/50 text-sky-300" : v === "POSITIONAL_ONLY" ? "border-amber-500/50 text-amber-300" : "border-rose-500/50 text-rose-300";
 
 function PickCard({ p, onSave, saving }: { p: Pick; onSave?: (p: Pick) => void; saving?: boolean }) {
+  const ltp = p.technicals.ltp ?? p.plan.price;
+  const zone = p.plan.accumulationZone;
+  const position = zonePosition(ltp, zone);
+  const stops = stopLevels(ltp, p.technicals.atr14, p.technicals.sma200);
+  const invest = ltp != null && p.plan.qty > 0 ? p.plan.qty * ltp : null;
+  const inr = (n: number | null) => (n == null ? "—" : `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
+  const reasons = whyBullets(p);
   return (
     <article className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
-      <div className="flex items-start justify-between gap-2">
-        <h3 className="font-semibold text-zinc-100">{p.symbol}</h3>
-        <span className={`rounded border px-2 py-1 text-xs ${verdictTone(p.verdict)}`}>{p.verdict.replace(/_/g, " ")} · {p.score}/100</span>
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-base font-semibold text-zinc-100">{p.symbol}</h3>
+          <p className="mt-0.5 font-mono text-xs text-zinc-300">
+            LTP {inr(ltp)}{position ? <span className="text-zinc-500"> · {position}</span> : null}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={`rounded border px-2 py-1 text-xs ${verdictTone(p.verdict)}`}>{p.verdict.replace(/_/g, " ")}</span>
+          <span className="rounded border border-zinc-700 px-2 py-1 font-mono text-xs text-zinc-200">{p.score}/100</span>
+        </div>
       </div>
-      <p className="mt-2 text-sm text-zinc-300">{p.horizon.label}</p>
-      <dl className="mt-3 grid grid-cols-2 gap-2 text-xs text-zinc-400">
-        <div><dt>P/E vs sector</dt><dd className="text-zinc-200">{pct(p.valuation.pe)} vs {pct(p.valuation.sectorPe)}</dd></div>
-        <div><dt>Buy zone (200/50 DMA)</dt><dd className="text-zinc-200">{p.plan.accumulationZone ? `${inr(p.plan.accumulationZone.low)} – ${inr(p.plan.accumulationZone.high)}` : "—"}</dd></div>
-        <div><dt>Review / SL</dt><dd className="text-zinc-200">{inr(p.plan.reviewLevel)} {p.plan.reviewLevelBasis ? `(${p.plan.reviewLevelBasis})` : ""}</dd></div>
-        <div><dt>Next review</dt><dd className="text-zinc-200">{p.plan.reviewDate}</dd></div>
-      </dl>
-      {p.corporateActions.upcoming.length > 0 && (
-        <p className="mt-2 text-xs text-zinc-400">Upcoming: {p.corporateActions.upcoming.map((a) => `${a.name} (${a.expiryDate})`).join(", ")}</p>
+      <p className="mt-2 text-sm text-zinc-300">Holding horizon: <span className="font-semibold text-zinc-100">{horizonDisplay(p.horizon.label)}</span></p>
+
+      {/* Entry & position plan */}
+      <div className="mt-3 grid gap-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+        <div>
+          <div className="text-[11px] text-zinc-500">Entry plan</div>
+          <p className="mt-1 font-semibold text-sky-300">{entryAction(ltp, zone)}</p>
+          <p className="mt-1 text-zinc-400">Buy Zone {zone ? `${inr(zone.low)} – ${inr(zone.high)}` : "—"}</p>
+        </div>
+        <div>
+          <div className="text-[11px] text-zinc-500">Position for {inr(p.plan.capital)}</div>
+          <p className="mt-1 text-zinc-200">Qty: <span className="font-mono font-semibold">{p.plan.qty} shares</span></p>
+          <p className="text-zinc-200">Est. investment: <span className="font-mono">{inr(invest)}</span></p>
+          <p className="text-zinc-400">Est. Upstox delivery charges (round trip): <span className="font-mono">{inr(p.plan.deliveryChargesRoundTripEst)}</span></p>
+        </div>
+        <div>
+          <div className="text-[11px] text-zinc-500">Stop-loss / review level</div>
+          <p className="mt-1 text-zinc-200">{stops.volatilityLabel}: <span className="font-mono">{stops.format(stops.volatilityStop)}</span></p>
+          <p className="text-zinc-200">{stops.structuralLabel}: <span className="font-mono">{stops.format(stops.structuralFloor)}</span></p>
+          <p className="mt-1 text-[11px] text-zinc-500">Structural floor is the long-term exit line; the 2×ATR stop is the closer, volatility-based one.</p>
+        </div>
+        <div>
+          <div className="text-[11px] text-zinc-500">Next review</div>
+          <p className="mt-1 font-mono text-zinc-200">{p.plan.reviewDate} (90 days)</p>
+          {p.corporateActions.upcoming.length > 0 ? (
+            <p className="mt-1 text-zinc-300">Upcoming: {p.corporateActions.upcoming.map((a) => `${a.name} (${a.expiryDate})`).join(", ")}</p>
+          ) : (
+            <p className="mt-1 text-zinc-500">No upcoming corporate actions.</p>
+          )}
+        </div>
+      </div>
+
+      {/* Why this rating */}
+      {reasons.length > 0 && (
+        <div className="mt-3">
+          <div className="text-[11px] text-zinc-500">Why this rating?</div>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-zinc-300">
+            {reasons.map((r) => <li key={r}>{r}</li>)}
+          </ul>
+        </div>
       )}
       {p.dataQuality.partial && <p className="mt-2 text-xs text-amber-300">Partial data: {p.dataQuality.missing.join("; ")}</p>}
+
       <div className="mt-3 flex items-center justify-between gap-2">
         <p className="text-[11px] text-zinc-500">Research only. Not a trading instruction.</p>
         {onSave && (
@@ -81,8 +132,14 @@ function Calculator({ onSave }: { onSave: (p: Pick) => Promise<void> }) {
     <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
       <h2 className="font-semibold text-zinc-100">Long-Term Stock Calculator</h2>
       <form className="mt-3 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); void run(); }}>
-        <input className="rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm" placeholder="NSE symbol, e.g. TCS" value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} />
-        <input className="rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm" inputMode="numeric" value={capital} onChange={(e) => setCapital(e.target.value)} />
+        <label className="flex flex-col gap-1 text-xs text-zinc-400">
+          Stock Symbol
+          <input className="rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100" placeholder="e.g. PRESTIGE" aria-label="Stock Symbol" value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} />
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-zinc-400">
+          Capital (₹)
+          <input className="rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100" placeholder="25000" aria-label="Capital (₹)" inputMode="numeric" value={capital} onChange={(e) => setCapital(e.target.value)} />
+        </label>
         <button className="rounded bg-zinc-100 px-3 py-2 text-sm font-medium text-zinc-900 disabled:opacity-50" disabled={busy || !symbol}>{busy ? "Evaluating…" : "Evaluate"}</button>
       </form>
       {error && <p className="mt-2 text-sm text-rose-300">{error}</p>}
