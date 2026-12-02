@@ -66,8 +66,9 @@ describe("Swing-V1 ₹10k Saved Picks Integration", () => {
     assert.equal(json1.alertSent, true);
     assert.equal("savedPick" in json1, false, "the scan response carries no saved-pick record");
 
-    await handleSwingScan(req, deps(new Date("2026-11-30T10:15:00.000Z")));
-    assert.deepEqual(alerts, ["BEL", "BEL"], "each run alerts; the alert is not a save");
+    const again = await handleSwingScan(req, deps(new Date("2026-11-30T10:15:00.000Z")));
+    assert.equal((await again.json()).status, "ALREADY_RAN_TODAY", "a second run on the same IST date does not scan or alert");
+    assert.deepEqual(alerts, ["BEL"], "one alert per IST date");
     assert.equal(loadPicks(picksFile).length, 0, "nothing is written to saved_picks");
 
     // GET /api/swing/today reports no saved pick for today's signal.

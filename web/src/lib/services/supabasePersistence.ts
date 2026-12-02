@@ -198,6 +198,11 @@ async function ensureSchema(): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       holdings JSONB NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS durable_state (
+      name TEXT PRIMARY KEY,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      payload JSONB
+    );
   `).then(() => undefined);
   await schemaReady;
 }
@@ -397,6 +402,41 @@ export async function saveLongTermSavedHoldings(holdings: unknown[]): Promise<bo
          updated_at = now(),
          holdings = EXCLUDED.holdings`,
       [PAPER_VALIDATION_STATE_KEY, JSON.stringify(holdings)],
+    );
+    lastPersistenceIssue = null;
+    return true;
+  } catch (error) {
+    lastPersistenceIssue = classifyPersistenceError(error);
+    return false;
+  }
+}
+
+// Generic durable JSON state (Upstox token, tracked picks, settlement evidence, run markers).
+// Load: { ok: true, value: null } when no row exists; { ok: false } when the database cannot be read.
+export async function loadDurableState(name: string): Promise<{ ok: true; value: unknown | null } | { ok: false }> {
+  try {
+    const client = db();
+    if (!client) return { ok: false };
+    await ensureSchema();
+    const result = await client.query<{ payload: unknown }>(`SELECT payload FROM durable_state WHERE name = $1`, [name]);
+    lastPersistenceIssue = null;
+    return { ok: true, value: result.rows[0]?.payload ?? null };
+  } catch (error) {
+    lastPersistenceIssue = classifyPersistenceError(error);
+    return { ok: false };
+  }
+}
+
+export async function saveDurableState(name: string, value: unknown): Promise<boolean> {
+  try {
+    const client = db();
+    if (!client) return false;
+    await ensureSchema();
+    await client.query(
+      `INSERT INTO durable_state (name, payload)
+       VALUES ($1, $2)
+       ON CONFLICT (name) DO UPDATE SET updated_at = now(), payload = EXCLUDED.payload`,
+      [name, value === null ? null : JSON.stringify(value)],
     );
     lastPersistenceIssue = null;
     return true;

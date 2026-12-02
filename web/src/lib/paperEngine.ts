@@ -910,8 +910,10 @@ export class PaperTradingEngine {
     const riskConfig = getRiskConfig(this.overrideConfig);
     let changed = false;
 
-    const snapshotTrades = structuredClone(this.trades);
-    const snapshotEvents = structuredClone(this.events);
+    // Rollback needs only the trades this call can touch (copied lazily, below) and the events it appends.
+    // Copying the whole ledger on every 60-second cycle was the RAM spike under the Render heap cap.
+    const touchedBefore = new Map<string, PaperTrade>();
+    const eventsBefore = this.events.length;
 
     const sourcesTrusted =
       this.sourceAcceptable(snapshot.sources.market.source) && this.sourceAcceptable(snapshot.sources.optionChain.source);
@@ -920,6 +922,7 @@ export class PaperTradingEngine {
       if (trade.status !== "OPEN") continue;
       if (trade.instrumentType === "STOCK" || trade.strategy === "Swing-V1 Mode B") continue;
       if (trade.index !== snapshot.index) continue;
+      if (!touchedBefore.has(trade.id)) touchedBefore.set(trade.id, structuredClone(trade));
 
       const expiryDate = expiryInstant(trade.expiry);
       const isExpiredNow = now.getTime() >= expiryDate.getTime();
@@ -1067,7 +1070,10 @@ export class PaperTradingEngine {
     if (changed) {
       const err = this.persist();
       if (err) {
-        this.rollbackToSnapshot(snapshotTrades, snapshotEvents);
+        // Put back the pre-call copies of the touched trades and drop the events this call appended.
+        // Trades for other indices are never copied and keep their object identity.
+        this.trades = this.trades.map((t) => touchedBefore.get(t.id) ?? t);
+        this.events.splice(eventsBefore);
         return this.trades.filter((t) => t.status === "OPEN" && t.index === snapshot.index);
       }
     }

@@ -1,6 +1,45 @@
 import { timingSafeEqual, createHash } from "node:crypto";
 import { runLiveSwingScan, type SwingScanResult } from "../../../../lib/stockV2/swingLiveScanner.ts";
 import { sendSwingPickAlert, sendDailyWrapHeartbeat } from "../../../../lib/services/notificationService.ts";
+import { istToday } from "../../../../lib/time.ts";
+import { durableIo, type DurableIo } from "../../../../lib/services/durableState.ts";
+
+// One EOD scan per IST date. The 15:40 in-process scan and the 15:45 GitHub backup both call this route.
+export interface SwingRunMarkers {
+  isRun: (day: string) => Promise<boolean>;
+  markRun: (day: string) => Promise<void>;
+}
+
+export const SWING_SCAN_DURABLE = "swing_scan_days";
+
+const processDays = new Set<string>();
+
+export function createDurableSwingMarkers(io: DurableIo = durableIo): SwingRunMarkers {
+  return {
+    isRun: async (day) => {
+      if (processDays.has(day)) return true;
+      if (!io.enabled()) return false;
+      const remote = await io.load(SWING_SCAN_DURABLE);
+      // An unreadable store cannot prove the day ran, so this process relies on its own marker and the per-symbol alert dedupe.
+      if (!remote.ok) return false;
+      const days = (remote.value as { days?: string[] } | null)?.days ?? [];
+      if (days.includes(day)) processDays.add(day);
+      return days.includes(day);
+    },
+    markRun: async (day) => {
+      processDays.add(day);
+      if (!io.enabled()) return;
+      const remote = await io.load(SWING_SCAN_DURABLE);
+      if (!remote.ok) return; // never write a day list blind
+      const days = new Set([...((remote.value as { days?: string[] } | null)?.days ?? []), day]);
+      await io.save(SWING_SCAN_DURABLE, { days: [...days].sort().slice(-30) });
+    },
+  };
+}
+
+export function resetProcessSwingRuns(): void {
+  processDays.clear();
+}
 
 function equal(a: string, b: string): boolean {
   return timingSafeEqual(
@@ -13,6 +52,7 @@ export interface SwingScanCronDeps {
   scanFn?: (now?: Date) => Promise<SwingScanResult>;
   notifyFn?: typeof sendSwingPickAlert;
   wrapFn?: typeof sendDailyWrapHeartbeat;
+  markers?: SwingRunMarkers;
   now?: Date;
   token?: string;
 }
@@ -29,10 +69,19 @@ export async function handleSwingScan(
 
   const now = deps.now ?? new Date();
   const start = Date.now();
+  const day = istToday(now);
+  const markers = deps.markers ?? createDurableSwingMarkers();
+  if (await markers.isRun(day)) {
+    return Response.json({ ok: true, status: "ALREADY_RAN_TODAY", istDate: day, alertSent: false });
+  }
 
   try {
     const scanner = deps.scanFn ?? runLiveSwingScan;
     const result = await scanner(now);
+    // A token outage returns a reason and is not marked, so the 15:45 backup can still run the scan.
+    if (result.status === "PICK" || (result.status === "NO_SETUP" && !result.reason)) {
+      await markers.markRun(day);
+    }
 
     let alertSent = false;
     // The scan never writes to Saved Picks: a pick is saved only when the user clicks Save.

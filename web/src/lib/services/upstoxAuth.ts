@@ -1,6 +1,7 @@
 // Upstox OAuth (authorization-code flow). Server-only: the access token, client secret and auth code never leave
 // the server and are never logged. The only Upstox POST in the codebase is the token exchange here.
 import { UPSTOX_API_BASE } from "./upstoxEndpoints.ts";
+import { durableIo } from "./durableState.ts";
 import { assertUpstoxNetworkAllowed, UpstoxNetworkBlockedError } from "./upstoxNetworkGate.ts";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -119,9 +120,25 @@ export async function exchangeCode(code: string, now = new Date(), fetchImpl: ty
 
 // ── Token storage + status ────────────────────────────────────────────────────
 
+// The token is mirrored to durable state so a redeploy during market hours does not blind the paper cycle.
 export async function saveToken(t: StoredToken, file = tokenFile()) {
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify(t), { mode: 0o600 });
+  await durableIo.save(UPSTOX_TOKEN_DURABLE, t);
+}
+
+export const UPSTOX_TOKEN_DURABLE = "upstox_token";
+
+// Cold start: the local file is missing, so restore it from durable state. A failed remote read stays "missing".
+async function hydrateTokenFromDurable(file: string): Promise<Read> {
+  if (!durableIo.enabled()) return { kind: "missing" };
+  const remote = await durableIo.load(UPSTOX_TOKEN_DURABLE);
+  if (!remote.ok || !remote.value) return { kind: "missing" };
+  const t = remote.value as StoredToken;
+  if (typeof t?.accessToken !== "string" || !t.accessToken || Number.isNaN(Date.parse(t.expiresAt))) return { kind: "unreadable" };
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify(t), { mode: 0o600 });
+  return { kind: "ok", token: t };
 }
 
 type Read = { kind: "missing" } | { kind: "unreadable" } | { kind: "ok"; token: StoredToken };
@@ -131,7 +148,7 @@ async function readStored(file: string): Promise<Read> {
   try {
     raw = await readFile(file, "utf8");
   } catch {
-    return { kind: "missing" };
+    return hydrateTokenFromDurable(file);
   }
   try {
     const t = JSON.parse(raw) as StoredToken;
@@ -170,6 +187,7 @@ export async function markTokenInvalid(now = new Date(), file = tokenFile()) {
 
 export async function clearToken(file = tokenFile()) {
   await rm(file, { force: true });
+  await durableIo.save(UPSTOX_TOKEN_DURABLE, null);
 }
 
 // Used by the market-data layer: null means "no usable token".

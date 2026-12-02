@@ -9,6 +9,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { fetchById, mirrorById } from "./durableState.ts";
 
 export type RiskAdvice = "HOLD" | "TRAIL_STOP" | "WARNING" | "CUT" | "SQUARE_OFF";
 
@@ -64,11 +65,30 @@ function loadTrackedPicks(): TrackedPick[] {
   }
 }
 
+// Local file first (the store is synchronous); the durable mirror follows in the background. An id that disappears
+// from the local list is an explicit removal, so the mirror drops it instead of unioning it back.
 function saveTrackedPicks(picks: TrackedPick[]): void {
   const dir = trackedPicksDir();
   fs.mkdirSync(dir, { recursive: true });
   const file = trackedPicksFile();
+  const before = loadTrackedPicks();
   fs.writeFileSync(file, JSON.stringify(picks, null, 2), "utf8");
+  const now = new Set(picks.map((p) => p.id));
+  const removed = before.map((p) => p.id).filter((id) => !now.has(id));
+  void mirrorById(TRACKED_PICKS_DURABLE, picks, removed).catch(() => false);
+}
+
+export const TRACKED_PICKS_DURABLE = "tracked_picks";
+
+// Boot-time restore: merge durable picks into the local file (local wins on a conflict). Silent when the database is off.
+export async function hydrateTrackedPicks(): Promise<number> {
+  const local = loadTrackedPicks();
+  const merged = await fetchById(TRACKED_PICKS_DURABLE, local);
+  if (!merged || merged.length === local.length) return 0;
+  const dir = trackedPicksDir();
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(trackedPicksFile(), JSON.stringify(merged, null, 2), "utf8");
+  return merged.length - local.length;
 }
 
 /** Generates clean deterministic pick key. */
