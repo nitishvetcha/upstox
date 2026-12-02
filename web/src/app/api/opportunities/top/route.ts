@@ -6,7 +6,6 @@ export const dynamic = "force-dynamic";
 import { getSnapshot } from "@/lib/services/market";
 import { evaluateOptionsOpportunity } from "@/lib/engine/opportunityEngine";
 import { scanStocks } from "@/lib/engine/stockOpportunityEngine";
-import { scanLongTerm } from "@/lib/engine/longTermEngine";
 import { selectBestRecommendation } from "@/lib/bestRecommendation";
 import { commodityMarketStatus } from "@/lib/time";
 
@@ -15,7 +14,7 @@ export async function GET() {
     const now = new Date();
     const commActive = commodityMarketStatus(now) === "OPEN";
 
-    const [niftySnap, bnSnap, crudeSnap, ngSnap, intradayResult, swingResult, ltResult] = await Promise.all([
+    const [niftySnap, bnSnap, crudeSnap, ngSnap, intradayResult, swingResult] = await Promise.all([
       getSnapshot("nifty"),
       getSnapshot("banknifty"),
       // Closed MCX quotes are end-of-day context, not candidates for a "top now"
@@ -24,7 +23,6 @@ export async function GET() {
       commActive ? getSnapshot("naturalgas").catch(() => null) : Promise.resolve(null),
       scanStocks("intraday", now),
       scanStocks("swing", now),
-      scanLongTerm(),
     ]);
 
     const niftyOptions = evaluateOptionsOpportunity(niftySnap, "NIFTY", now);
@@ -111,10 +109,6 @@ export async function GET() {
           top: swingBest,
           freshness: swingResult.freshness,
           retired: true,
-        },
-        longTerm: {
-          dataAvailable: ltResult.fundamentalDataAvailable,
-          message: ltResult.dataAvailabilityMessage,
         },
       },
     });

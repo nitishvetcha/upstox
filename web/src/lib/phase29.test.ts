@@ -33,7 +33,6 @@ describe("PG29 — Opportunities page no HTTP self-fetch", () => {
     const src = fs.readFileSync(pageFile, "utf8");
     assert.ok(src.includes("evaluateOptionsOpportunity"), "must import evaluateOptionsOpportunity");
     assert.ok(src.includes("scanStocks"), "must import scanStocks");
-    assert.ok(src.includes("scanLongTerm"), "must import scanLongTerm");
   });
 
   it("PG29-04 page does not contain NEXT_PUBLIC_BASE_URL fetch", () => {

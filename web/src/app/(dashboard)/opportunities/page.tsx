@@ -5,7 +5,6 @@ export const dynamic = "force-dynamic";
 import { evaluateOptionsOpportunity, validateSpreadIntegrity } from "@/lib/engine/opportunityEngine";
 import { scanStocks } from "@/lib/engine/stockOpportunityEngine";
 import { POSITIONAL_RETIRED_NOTE } from "@/lib/engine/positionalTrend";
-import { scanLongTerm } from "@/lib/engine/longTermEngine";
 import { getOpportunitiesSWR, computeAlternativeScenario } from "@/lib/services/opportunitiesCache";
 import Link from "next/link";
 import { listOpportunityRecords } from "@/lib/services/opportunityTrackingStore";
@@ -92,7 +91,7 @@ function DecisionFunnel({ options, stockScans }: {
 
 async function loadData() {
   try {
-    return await getOpportunitiesSWR({ scanStocks, scanLongTerm });
+    return await getOpportunitiesSWR({ scanStocks });
   } catch (e) {
     return { error: (e as Error).message };
   }

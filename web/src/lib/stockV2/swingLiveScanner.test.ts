@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addTradingDays, evaluateSwingModeB } from "./swingLiveScanner.ts";
+import { evaluateSwingModeB } from "./swingLiveScanner.ts";
+import { addWeekdays } from "../entryDate.ts";
 import type { DailyBar } from "./swingV1.ts";
 
 function makeBars(
@@ -28,11 +29,11 @@ function makeBars(
   return out;
 }
 
-test("addTradingDays skips weekends", () => {
+test("addWeekdays skips weekends", () => {
   // 2026-11-27 is Friday; +1 trading day = Monday 2026-11-30
-  assert.equal(addTradingDays("2026-11-27", 1), "2026-11-30");
+  assert.equal(addWeekdays("2026-11-27", 1), "2026-11-30");
   // +15 trading days = 3 weeks = 21 calendar days
-  assert.equal(addTradingDays("2026-11-27", 15), "2026-12-18");
+  assert.equal(addWeekdays("2026-11-27", 15), "2026-12-18");
 });
 
 test("evaluateSwingModeB selects highest-conviction ₹10k Mode B pick", () => {

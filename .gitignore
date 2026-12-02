@@ -27,3 +27,12 @@ web/.research-data/
 .next/
 .test-data/
 .data/
+
+# Generated artifacts: browser screenshots, PDF renders, test output. Not evidence, not committed.
+output/
+web/output/
+web/tmp/
+web/test-results/
+web/playwright-report/
+web/tests/browser/screenshots/
+web/*.png

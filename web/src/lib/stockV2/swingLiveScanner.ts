@@ -1,3 +1,5 @@
+import { addWeekdays } from "../entryDate.ts";
+import { fetchUpstoxDailyBars } from "../services/upstoxCandles.ts";
 // Live EOD Swing V1 Mode B (₹10,000 / 1 Position / 15-Day Cap) Scanner & Persistence
 // Isolated from Strategy 11.4 options math and stock-v2 intraday baselines.
 
@@ -5,8 +7,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { ALL_LIQUID_CONSTITUENTS } from "../services/breadthConstituents.generated.ts";
 import { getAccessToken } from "../services/upstoxAuth.ts";
-import { UPSTOX_API_BASE } from "../services/upstoxEndpoints.ts";
-import { assertUpstoxNetworkAllowed } from "../services/upstoxNetworkGate.ts";
 import { istToday } from "../time.ts";
 import {
   emaSeries,
@@ -69,17 +69,6 @@ export function loadTodaySwingScan(): SwingScanResult | null {
   }
 }
 
-/** Add N trading days (Mon-Fri) to a YYYY-MM-DD date string. */
-export function addTradingDays(dateStr: string, tradingDays: number): string {
-  const d = new Date(`${dateStr}T00:00:00Z`);
-  let added = 0;
-  while (added < tradingDays) {
-    d.setUTCDate(d.getUTCDate() + 1);
-    const day = d.getUTCDay();
-    if (day !== 0 && day !== 6) added++;
-  }
-  return d.toISOString().slice(0, 10);
-}
 
 /** Pure evaluation of Swing V1 Mode B on pre-loaded daily bars. */
 export function evaluateSwingModeB(
@@ -184,7 +173,7 @@ export function evaluateSwingModeB(
       stopPct: Math.round((stopDist / bar.close) * 10000) / 100,
       target,
       breakevenTrigger,
-      maxExitDate: addTradingDays(bar.date, config.maxHoldingDays),
+      maxExitDate: addWeekdays(bar.date, config.maxHoldingDays),
       rsVsNiftyPct: Math.round(rsVsNifty * 10000) / 100,
       volumeRatio: Math.round(volumeRatio * 100) / 100,
       score: Math.round(score * 100) / 100,
@@ -205,35 +194,6 @@ export function evaluateSwingModeB(
   };
 }
 
-async function fetchDailyBarsFromUpstox(
-  token: string,
-  instrumentKey: string,
-  toDate: string,
-  fromDate: string
-): Promise<DailyBar[]> {
-  const endpoint = `/v3/historical-candle/${encodeURIComponent(instrumentKey)}/days/1/${toDate}/${fromDate}`;
-  assertUpstoxNetworkAllowed(endpoint);
-  const res = await fetch(`${UPSTOX_API_BASE}${endpoint}`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-    signal: AbortSignal.timeout(8_000),
-    cache: "no-store",
-  });
-  if (!res.ok) return [];
-  const body = (await res.json().catch(() => null)) as { status?: string; data?: { candles?: unknown[][] } } | null;
-  const rows = body?.data?.candles;
-  if (!Array.isArray(rows)) return [];
-  return rows
-    .map((r) => ({
-      date: String(r[0]).slice(0, 10),
-      open: Number(r[1]),
-      high: Number(r[2]),
-      low: Number(r[3]),
-      close: Number(r[4]),
-      volume: Number(r[5]),
-    }))
-    .filter((b) => Number.isFinite(b.close) && b.close > 0)
-    .sort((a, b) => a.date.localeCompare(b.date));
-}
 
 const SWING_ETFS = [
   { symbol: "GOLDBEES", instrumentKey: "NSE_EQ|INF204KB17I5" },
@@ -268,7 +228,7 @@ export async function runLiveSwingScan(now = new Date()): Promise<SwingScanResul
   const toDate = istToday(now);
   const fromDate = new Date(now.getTime() - 120 * 86_400_000).toISOString().slice(0, 10);
 
-  const niftyBars = await fetchDailyBarsFromUpstox(token, "NSE_INDEX|Nifty 50", toDate, fromDate);
+  const niftyBars = await fetchUpstoxDailyBars(token, "NSE_INDEX|Nifty 50", toDate, fromDate);
   const stockData = new Map<string, DailyBar[]>();
 
   const universe = [...ALL_LIQUID_CONSTITUENTS, ...SWING_ETFS];
@@ -278,7 +238,7 @@ export async function runLiveSwingScan(now = new Date()): Promise<SwingScanResul
     const batch = universe.slice(i, i + 10);
     const results = await Promise.all(
       batch.map(async (c) => {
-        const bars = await fetchDailyBarsFromUpstox(token, c.instrumentKey, toDate, fromDate).catch(() => []);
+        const bars = await fetchUpstoxDailyBars(token, c.instrumentKey, toDate, fromDate).catch(() => []);
         return { symbol: c.symbol, bars };
       })
     );

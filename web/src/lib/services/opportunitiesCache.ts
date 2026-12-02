@@ -4,7 +4,6 @@ import { getCachedSnapshot, getSnapshot } from "./market.ts";
 import { ALL_UNDERLYINGS, INDICES, INSTRUMENTS, COMMODITY_IDS, COMMODITIES } from "./instrumentRegistry.ts";
 import { evaluateOptionsOpportunity, type OptionsOpportunityResult } from "../engine/opportunityEngine.ts";
 import { scanStocks, STOCK_OPPORTUNITY_VERSION, type StockOpportunityResult } from "../engine/stockOpportunityEngine.ts";
-import { scanLongTerm, type LongTermResult } from "../engine/longTermEngine.ts";
 import { commodityMarketStatus } from "../time.ts";
 
 export interface OpportunitiesDataPayload {
@@ -12,7 +11,6 @@ export interface OpportunitiesDataPayload {
   failedIndices: string[];
   intradayResult: StockOpportunityResult;
   swingResult: StockOpportunityResult;
-  ltResult: LongTermResult;
   now: Date;
   warming?: boolean;
 }
@@ -46,12 +44,11 @@ function warmingStockResult(kind: "intraday" | "swing", now: Date): StockOpportu
 async function computeOpportunitiesFresh(): Promise<OpportunitiesDataPayload> {
   const now = new Date();
   const activeCommodities = commodityMarketStatus(now) === "OPEN" ? COMMODITY_IDS : [];
-  const [snaps, commSnaps, intradayResult, swingResult, ltResult] = await Promise.all([
+  const [snaps, commSnaps, intradayResult, swingResult] = await Promise.all([
     Promise.allSettled(INDICES.map((i) => getSnapshot(i))),
     Promise.allSettled(activeCommodities.map((c) => getSnapshot(c))),
     scanStocks("intraday", now),
     scanStocks("swing", now),
-    scanLongTerm(),
   ]);
   const allSnaps = [
     ...snaps.map((r, k) => ({ r, sym: INSTRUMENTS[INDICES[k]].symbol })),
@@ -68,7 +65,6 @@ async function computeOpportunitiesFresh(): Promise<OpportunitiesDataPayload> {
     failedIndices,
     intradayResult,
     swingResult,
-    ltResult,
     now,
     warming: false,
   };
@@ -100,7 +96,6 @@ export async function computeAlternativeScenario(symbol: string): Promise<Option
 
 export async function getOpportunitiesSWR(deps?: {
   scanStocks?: typeof scanStocks;
-  scanLongTerm?: typeof scanLongTerm;
 }): Promise<OpportunitiesDataPayload> {
   void deps;
   const nowMs = Date.now();
@@ -137,13 +132,11 @@ export async function getOpportunitiesSWR(deps?: {
 
   const indexOptions = partialSnaps.map(({ snap, sym }) => evaluateOptionsOpportunity(snap, sym, now));
 
-  const ltResult = await scanLongTerm();
   return {
     indexOptions,
     failedIndices: [],
     intradayResult: warmingStockResult("intraday", now),
     swingResult: warmingStockResult("swing", now),
-    ltResult,
     now,
     warming: true,
   };

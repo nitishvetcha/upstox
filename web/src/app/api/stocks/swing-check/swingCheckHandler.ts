@@ -1,9 +1,8 @@
+import { fetchUpstoxDailyBars } from "../../../../lib/services/upstoxCandles.ts";
 // POST /api/stocks/swing-check handler with dependency injection for offline unit tests.
 import { requireOperator } from "../../../../lib/operatorSession.ts";
 import { resolveSymbol, stockQuote, type StockInstrument } from "../../../../lib/services/stockService.ts";
 import { getAccessToken } from "../../../../lib/services/upstoxAuth.ts";
-import { UPSTOX_API_BASE } from "../../../../lib/services/upstoxEndpoints.ts";
-import { assertUpstoxNetworkAllowed } from "../../../../lib/services/upstoxNetworkGate.ts";
 import { cached } from "../../../../lib/services/cache.ts";
 import { istToday } from "../../../../lib/time.ts";
 import {
@@ -39,35 +38,6 @@ export function normalizeEquitySymbolInput(raw: unknown): string {
     .replace(/[^A-Z0-9&-]/g, "");
 }
 
-async function fetchDailyCandlesFromUpstox(
-  token: string,
-  instrumentKey: string,
-  toDate: string,
-  fromDate: string,
-): Promise<DailyBar[]> {
-  const endpoint = `/v3/historical-candle/${encodeURIComponent(instrumentKey)}/days/1/${toDate}/${fromDate}`;
-  assertUpstoxNetworkAllowed(endpoint);
-  const res = await fetch(`${UPSTOX_API_BASE}${endpoint}`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-    signal: AbortSignal.timeout(8_000),
-    cache: "no-store",
-  });
-  if (!res.ok) return [];
-  const body = (await res.json().catch(() => null)) as { status?: string; data?: { candles?: unknown[][] } } | null;
-  const rows = body?.data?.candles;
-  if (!Array.isArray(rows)) return [];
-  return rows
-    .map((r) => ({
-      date: String(r[0]).slice(0, 10),
-      open: Number(r[1]),
-      high: Number(r[2]),
-      low: Number(r[3]),
-      close: Number(r[4]),
-      volume: Number(r[5]),
-    }))
-    .filter((b) => Number.isFinite(b.close) && b.close > 0)
-    .sort((a, b) => a.date.localeCompare(b.date));
-}
 
 export interface SwingCheckDeps {
   resolveSymbolFn?: (symbol: string) => Promise<StockInstrument | null>;
@@ -149,9 +119,9 @@ export async function handleSwingCheck(
 
       const [fetchedNiftyBars, fetchedStockBars, quote] = await Promise.all([
         cached(`swing-check:nifty-daily:${toDate}`, 15 * 60_000, () =>
-          fetchDailyCandlesFromUpstox(token, "NSE_INDEX|Nifty 50", toDate, fromDate),
+          fetchUpstoxDailyBars(token, "NSE_INDEX|Nifty 50", toDate, fromDate),
         ),
-        fetchDailyCandlesFromUpstox(token, inst.instrumentKey, toDate, fromDate),
+        fetchUpstoxDailyBars(token, inst.instrumentKey, toDate, fromDate),
         stockQuote(inst).catch(() => null),
       ]);
 

@@ -2,8 +2,7 @@
 // Only the routes and the weekly trigger import this file. Nothing here runs in the 60-second loop.
 import { ALL_LIQUID_CONSTITUENTS } from "./breadthConstituents.generated.ts";
 import { getAccessToken } from "./upstoxAuth.ts";
-import { UPSTOX_API_BASE } from "./upstoxEndpoints.ts";
-import { assertUpstoxNetworkAllowed } from "./upstoxNetworkGate.ts";
+import { fetchUpstoxDailyBars } from "./upstoxCandles.ts";
 import { getFundamentals } from "./longTermFundamentals.ts";
 import { loadLongTermSavedHoldings, loadLongTermSnapshot, saveLongTermSavedHoldings, saveLongTermSnapshot, supabaseEnabled } from "./supabasePersistence.ts";
 import { sendTelegramMessage } from "./notificationService.ts";
@@ -17,22 +16,8 @@ export const CANDLE_DAYS = 420;
 
 const isoDaysAgo = (now: Date, days: number) => new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10);
 
-export async function fetchDailyBars(token: string, instrumentKey: string, now: Date): Promise<DailyBar[]> {
-  const endpoint = `/v3/historical-candle/${encodeURIComponent(instrumentKey)}/days/1/${istToday(now)}/${isoDaysAgo(now, CANDLE_DAYS)}`;
-  assertUpstoxNetworkAllowed(endpoint);
-  const res = await fetch(`${UPSTOX_API_BASE}${endpoint}`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-    signal: AbortSignal.timeout(8_000),
-    cache: "no-store",
-  });
-  if (!res.ok) return [];
-  const body = (await res.json().catch(() => null)) as { data?: { candles?: unknown[][] } } | null;
-  const rows = body?.data?.candles;
-  if (!Array.isArray(rows)) return [];
-  return rows
-    .map((r) => ({ date: String(r[0]).slice(0, 10), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) }))
-    .filter((b) => Number.isFinite(b.close) && b.close > 0)
-    .sort((a, b) => a.date.localeCompare(b.date));
+export function fetchDailyBars(token: string, instrumentKey: string, now: Date): Promise<DailyBar[]> {
+  return fetchUpstoxDailyBars(token, instrumentKey, istToday(now), isoDaysAgo(now, CANDLE_DAYS));
 }
 
 export function sleep(ms: number): Promise<void> {

@@ -447,12 +447,15 @@ describe("SI20 — Strategy integrity Phase 20", () => {
     }
   });
 
-  it("SI20-05: all 5 opportunity routes exist on disk", async () => {
+  it("SI20-05: the live opportunity routes exist; removed stock routes are not restored", async () => {
     const fs = await import("node:fs");
     const base = decodeURIComponent(new URL(".", import.meta.url).pathname);
     const apiDir = base.replace(/\/src\/lib\/?$/, "/src/app/api/opportunities");
-    for (const route of ["options/route.ts", "stocks/intraday/route.ts", "stocks/swing/route.ts", "stocks/long-term/route.ts", "top/route.ts"]) {
+    for (const route of ["options/route.ts", "top/route.ts"]) {
       assert.ok(fs.existsSync(`${apiDir}/${route}`), `Missing route: ${route}`);
+    }
+    for (const gone of ["stocks/intraday/route.ts", "stocks/swing/route.ts", "stocks/long-term/route.ts"]) {
+      assert.ok(!fs.existsSync(`${apiDir}/${gone}`), `Unreferenced route came back: ${gone}`);
     }
   });
 });

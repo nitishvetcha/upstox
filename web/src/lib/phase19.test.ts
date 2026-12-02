@@ -367,20 +367,17 @@ describe("SI19 — Strategy integrity Phase 19", () => {
     }
   });
 
-  it("SI19-05: opportunity routes exist on disk", async () => {
+  it("SI19-05: live opportunity routes exist, and the unreferenced stock routes stay removed", async () => {
     const fs = await import("node:fs");
     const base = decodeURIComponent(new URL(".", import.meta.url).pathname);
     const apiDir = base.replace(/\/src\/lib\/?$/, "/src/app/api/opportunities");
-    const routes = [
-      "options/route.ts",
-      "stocks/intraday/route.ts",
-      "stocks/swing/route.ts",
-      "stocks/long-term/route.ts",
-      "top/route.ts",
-    ];
-    for (const route of routes) {
+    for (const route of ["options/route.ts", "top/route.ts"]) {
       const p = `${apiDir}/${route}`;
       assert.ok(fs.existsSync(p), `Missing route: ${p}`);
+    }
+    // Removed in Phase 3: no caller in src, scripts, tests, e2e or workflows. Their return would be dead code again.
+    for (const gone of ["stocks/intraday/route.ts", "stocks/swing/route.ts", "stocks/long-term/route.ts"]) {
+      assert.ok(!fs.existsSync(`${apiDir}/${gone}`), `Unreferenced route came back: ${gone}`);
     }
   });
 });

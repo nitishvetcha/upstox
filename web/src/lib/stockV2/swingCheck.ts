@@ -9,7 +9,7 @@ import {
   SWING_CONFIG_DEFAULTS,
   type DailyBar,
 } from "./swingV1.ts";
-import { addTradingDays } from "./swingLiveScanner.ts";
+import { addWeekdays } from "../entryDate.ts";
 import { roundTripDeliveryCharges, type DeliveryOrderCharges } from "./risk.ts";
 import { istMinutes, istToday, isTradingDay } from "../time.ts";
 
@@ -498,7 +498,7 @@ export function evaluateSingleStockSwingModeB(input: {
     breakevenTrigger,
     riskReward,
     maxHoldDays: cfg.maxHoldingDays,
-    maxExitDate: addTradingDays(signalDate, cfg.maxHoldingDays),
+    maxExitDate: addWeekdays(signalDate, cfg.maxHoldingDays),
     qty,
     capitalAllocated,
     estimatedTargetGrossPnl,
