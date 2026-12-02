@@ -3,7 +3,7 @@ import { runLiveSwingScan, type SwingScanResult } from "../../../../lib/stockV2/
 import { sendSwingPickAlert, sendDailyWrapHeartbeat } from "../../../../lib/services/notificationService.ts";
 import { defaultSavedPicksFile, loadPicks, savePick, type SaveResult } from "../../../../lib/savedPicks.ts";
 import { pickFromSwingPick } from "../../../../lib/savedPickMapping.ts";
-import { checkpointSavedPicks } from "../../../../lib/services/savedPicksPersistence.ts";
+import { checkpointSavedPicks, restoreSavedPicksIfMissing } from "../../../../lib/services/savedPicksPersistence.ts";
 
 function equal(a: string, b: string): boolean {
   return timingSafeEqual(
@@ -41,6 +41,7 @@ export async function handleSwingScan(
     let alertSent = false;
     let savedPick: { id: string; savedAt: string; alreadySaved: boolean } | null = null;
     if (result.status === "PICK" && result.pick) {
+      if (!deps.savePickFn) await restoreSavedPicksIfMissing(defaultSavedPicksFile());
       const saveFn =
         deps.savePickFn ??
         ((input, at) => savePick(defaultSavedPicksFile(), input, at));

@@ -110,7 +110,7 @@ export async function DELETE(request: Request) {
   if (!id) return Response.json({ error: "id required" }, { status: 400 });
   const ok = removePick(file, id);
   if (ok) {
-    await checkpointSavedPicks(loadPicks(file));
+    await checkpointSavedPicks(loadPicks(file), [id]);
   }
   return ok ? Response.json({ deleted: id }) : Response.json({ error: "not found" }, { status: 404 });
 }

@@ -290,7 +290,8 @@ export async function loadSavedPicksSnapshot(): Promise<unknown[] | null> {
       [PAPER_VALIDATION_STATE_KEY],
     );
     const row = result.rows[0];
-    if (!row || !Array.isArray(row.picks)) return null;
+    if (!row) return []; // no row yet: empty, not unavailable
+    if (!Array.isArray(row.picks)) return null;
     lastPersistenceIssue = null;
     return row.picks;
   } catch (error) {
