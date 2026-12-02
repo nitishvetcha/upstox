@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
-  Activity, BarChart3, BookOpen, BookmarkCheck, Bug, CandlestickChart, FlaskConical, Gauge, History, LayoutDashboard, Layers, Menu, Microscope, Newspaper, Settings, ShieldCheck, Table2, Target, X,
+  Activity, BarChart3, BookOpen, BookmarkCheck, Bug, CandlestickChart, FlaskConical, Gauge, History, LayoutDashboard, Layers, Menu, Microscope, Newspaper, Settings, ShieldCheck, Table2, Target, TrendingUp, X,
 } from "lucide-react";
 
 // Primary research workflow first; everything else under "More". Each route appears once.
@@ -12,6 +12,7 @@ const PRIMARY = [
   { href: "/", title: "Overview", Icon: LayoutDashboard },
   { href: "/opportunities", title: "Opportunities", Icon: Target },
   { href: "/saved-picks", title: "Saved Picks", Icon: BookmarkCheck },
+  { href: "/long-term", title: "Long-Term Stocks", Icon: TrendingUp },
   { href: "/options-audit", title: "Options Data Audit", Icon: ShieldCheck },
   { href: "/options-research", title: "Options Research Lab", Icon: Microscope },
   { href: "/strategy-performance", title: "Strategy Performance", Icon: BarChart3 },

@@ -18,6 +18,7 @@ import { SwingCheckCard } from "@/components/research/SwingCheckCard";
 import { MarketPulseTable } from "@/components/MarketPulseTable";
 import { AccordionSection } from "@/components/ui/AccordionSection";
 import { TradingViewQuickBar } from "@/components/ui/TradingViewQuickBar";
+import { LongTermOverviewCard } from "@/components/LongTermOverviewCard";
 import { UpstoxTokenBanner } from "@/components/UpstoxTokenBanner";
 
 export default async function Dashboard() {
@@ -63,6 +64,9 @@ export default async function Dashboard() {
         <AuthoritativeRecommendationHero best={authoritativeBest} />
         <TodaySwingPickCard />
       </div>
+
+      {/* 2a. Long-Term Investing summary (separate from intraday and swing picks) */}
+      <LongTermOverviewCard />
 
       {/* 2b. On-Demand Swing v1 (Mode B) Quick Checker */}
       <SwingCheckCard />
