@@ -18,7 +18,7 @@ export type PaperTradeStatus =
 
 export type FillPriceSource = "ASK" | "BID" | "LTP_FALLBACK" | "EXCHANGE_SETTLEMENT";
 
-export type ExitReason = "TARGET" | "STOP_LOSS" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT";
+export type ExitReason = "TARGET" | "STOP_LOSS" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT" | "TIME_EXIT_45M" | "EOD_SQUARE_OFF";
 
 export interface PaperTradeLeg {
   side: "BUY" | "SELL";

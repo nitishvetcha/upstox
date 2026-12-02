@@ -63,7 +63,7 @@ const EXPIRY = "2026-10-27"; // NIFTY weekly and BANKNIFTY monthly expiry in the
 // Three NSE sessions. Monday opens positions, Tuesday is expiry day, Wednesday evening the Bhavcopy is published.
 const T = {
   s1Open: new Date("2026-10-26T04:30:00Z"), // Mon 10:00 IST
-  s1Mid: new Date("2026-10-26T06:00:00Z"), // Mon 11:30 IST
+  s1Mid: new Date("2026-10-26T05:00:00Z"), // Mon 10:30 IST: 30 minutes after open, inside the 45-minute window
   s1Last: new Date("2026-10-26T09:59:59Z"), // Mon 15:29:59 IST
   s1Eod: new Date("2026-10-26T10:15:00Z"), // Mon 15:45 IST, market closed
   s2Open: new Date("2026-10-27T03:50:00Z"), // Tue 09:20 IST
@@ -298,16 +298,25 @@ const settleOpts = (now: Date) => ({ storageDir: h.settlementDir, now });
 
 // NIFTY Bull Call Spread opened Monday 10:00 IST, carried through an overnight restart, and seen first after
 // Tuesday's 15:30 IST close (END_OF_DAY data): it must move to SETTLEMENT_PENDING with nothing fabricated.
+// A feed outage: market and option-chain data are untrusted, so no 45-minute exit or 15:15 square-off can price the
+// position. This is the only route by which an intraday option trade reaches expiry settlement.
+function unpricedSnapshot(index: IndexId, now: Date, exchangeTime?: Date): Snapshot {
+  const s = snapshotAt(index, now, exchangeTime);
+  s.sources.market = { ...s.sources.market, source: "STALE" };
+  s.sources.optionChain = { ...s.sources.optionChain, source: "STALE" };
+  return s;
+}
+
 function expiredSpread(): { engine: PaperTradingEngine; id: string } {
   let engine = startSession();
   const t = open(engine, syntheticApproval(strategyApproval("nifty", T.s1Open), "Bull Call Spread"), T.s1Open);
   assert.equal(t.legs.length, 2);
   assert.equal(t.expiry, EXPIRY);
   engine = startSession();
-  engine.evaluateOpenTrades(snapshotAt("nifty", T.s2Open), T.s2Open);
-  engine.evaluateOpenTrades(snapshotAt("nifty", T.s2Expiry, T.s2Last), T.s2Expiry);
+  engine.evaluateOpenTrades(unpricedSnapshot("nifty", T.s2Open), T.s2Open);
+  engine.evaluateOpenTrades(unpricedSnapshot("nifty", T.s2Expiry, T.s2Last), T.s2Expiry);
   assert.equal(engine.getTrade(t.id)?.status, "SETTLEMENT_PENDING");
-  assert.deepEqual(seq(engine, t.id), ["PAPER_TRADE_OPENED", "PAPER_TRADE_SETTLEMENT_PENDING"]);
+  assert.deepEqual(seq(engine, t.id), ["PAPER_TRADE_OPENED", "PAPER_QUOTE_UNAVAILABLE", "PAPER_TRADE_SETTLEMENT_PENDING"]);
   return { engine, id: t.id };
 }
 
@@ -480,7 +489,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       const a = strategyApproval("nifty", T.s1Open);
       const lc = open(engine, a, T.s1Open);
       const bcs = open(engine, syntheticApproval(a, "Bull Call Spread"), T.s1Open);
-      engine.evaluateOpenTrades(snapshotAt("nifty", T.s1Mid), T.s1Mid); // mark-to-market at 11:30 IST
+      engine.evaluateOpenTrades(snapshotAt("nifty", T.s1Mid), T.s1Mid); // mark-to-market at 10:30 IST
       const trades = json(engine.getTrades());
       const events = json(engine.getEvents());
       const summary = engine.getPortfolioSummary();
@@ -512,15 +521,16 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       assert.equal(guard.writes.length, writes);
       assert.deepEqual(ledgerBytes(), bytes);
 
-      // Overnight restart; the next session revalues the carried positions.
+      // Overnight restart. Intraday options never carry overnight: the next session squares both positions off first.
       engine = startSession();
       engine.evaluateOpenTrades(snapshotAt("nifty", T.s2Open), T.s2Open);
-      for (const t of engine.getTrades()) {
-        assert.equal(t.status, "OPEN");
-        assert.deepEqual(t.monitoring, { status: "OK", lastValidQuoteAt: T.s2Open.toISOString(), reason: null });
-        assert.deepEqual(seq(engine, t.id), ["PAPER_TRADE_OPENED"]);
+      for (const id of [lc.id, bcs.id]) {
+        const t = engine.getTrade(id)!;
+        assert.equal(t.status, "CLOSED");
+        assert.equal(t.exitReason, "EOD_SQUARE_OFF");
+        assert.deepEqual(seq(engine, t.id), ["PAPER_TRADE_OPENED", "PAPER_TRADE_EXITED"]);
       }
-      assert.equal(engine.getPortfolioSummary().openRisk, lc.riskAmount + bcs.riskAmount);
+      assert.equal(engine.getPortfolioSummary().openRisk, 0, "squared-off positions release their reserved risk");
       assertPersisted(engine);
     });
 
@@ -545,7 +555,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
         assert.equal(after.riskAmount, before.riskAmount);
         assert.deepEqual(after.legs.map((l) => l.entryFillPrice), before.legs.map((l) => l.entryFillPrice));
       }
-      // Known limit: the 11:30 mark is lost (the backup holds entry-time marks); identity and reservation are not.
+      // Known limit: the 10:30 mark is lost (the backup holds entry-time marks); identity and reservation are not.
       assert.equal(engine.getPortfolioSummary().openRisk, lc.riskAmount + bcs.riskAmount);
       assert.equal(readIf("trades.json"), "{ torn write", "startup does not overwrite the unreadable file");
       assert.match(engine.processRecommendation(a, T.s1Mid).reason, /^DUPLICATE_TRADE_PREVENTED/);
@@ -747,10 +757,10 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       const defects: [Date, (s: Snapshot) => void, string][] = [
         // Stale short leg while both prices are set far through the stop: no stop decision on untrusted data.
         [c1030, (s) => { quoteOf(s, sell).lastTradeTime = ago(c1030, 600); Object.assign(quoteOf(s, buy), { ltp: 0.05, bid: 0.05, ask: 0.05 }); Object.assign(quoteOf(s, sell), { ltp: 0.05, bid: 0.05, ask: 0.05 }); }, "untrusted STALE quote on one or more legs"],
-        [at(c1030, 300), (s) => { Object.assign(quoteOf(s, sell), { ltp: 0, bid: null, ask: null }); }, "missing or zero quote on one or more legs"],
-        [at(c1030, 600), (s) => { quoteOf(s, buy).bid = null; }, "missing executable bid on long option leg"],
-        [at(c1030, 900), (s) => { quoteOf(s, sell).ask = null; }, "missing executable ask on short option leg"],
-        [at(c1030, 1200), (s) => { quoteOf(s, buy).lastTradeTime = null; }, "missing exchange trade timestamp on one or more legs"],
+        [at(c1030, 60), (s) => { Object.assign(quoteOf(s, sell), { ltp: 0, bid: null, ask: null }); }, "missing or zero quote on one or more legs"],
+        [at(c1030, 120), (s) => { quoteOf(s, buy).bid = null; }, "missing executable bid on long option leg"],
+        [at(c1030, 180), (s) => { quoteOf(s, sell).ask = null; }, "missing executable ask on short option leg"],
+        [at(c1030, 240), (s) => { quoteOf(s, buy).lastTradeTime = null; }, "missing exchange trade timestamp on one or more legs"],
       ];
       for (const [now, edit, reason] of defects) {
         const { t: x } = cycle(now, edit);
@@ -762,8 +772,9 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       }
 
       // Recovery: both legs fresh and executable -> revalued on the conservative side (long at bid, short at ask).
-      const { s, t: ok } = cycle(at(c1030, 1500), () => {});
-      assert.deepEqual(ok.monitoring, { status: "OK", lastValidQuoteAt: at(c1030, 1500).toISOString(), reason: null });
+      // Cycles stay inside the 45-minute window (10:30-10:45 IST); a trusted cycle at 10:45 would be the time exit.
+      const { s, t: ok } = cycle(at(c1030, 300), () => {});
+      assert.deepEqual(ok.monitoring, { status: "OK", lastValidQuoteAt: at(c1030, 300).toISOString(), reason: null });
       assert.equal(ok.currentPrice, r2(quoteOf(s, buy).bid! - quoteOf(s, sell).ask!));
       assert.equal(ok.realizedPnL, null);
       assert.deepEqual(seq(engine, t.id), ["PAPER_TRADE_OPENED", "PAPER_QUOTE_UNAVAILABLE"]);
@@ -775,13 +786,13 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
 
   // ─────────────────────────────────────────────────────────────────────────────
   describe("S06 — Market close and end-of-day transition", () => {
-    it("after the close nothing opens or revalues; the position carries overnight and expires into SETTLEMENT_PENDING at 15:30 IST", () => {
+    it("after the close nothing opens; an unpriced position is not exited by the close, and is squared off at the next trusted quote", () => {
       let engine = startSession();
       const approval = strategyApproval("nifty", T.s1Open);
       const t = open(engine, approval, T.s1Open);
 
-      // 15:29:59 IST Monday: still in session, revalued normally.
-      engine.evaluateOpenTrades(snapshotAt("nifty", T.s1Last), T.s1Last);
+      // 10:30 IST Monday: a trusted mark, inside the 45-minute window.
+      engine.evaluateOpenTrades(snapshotAt("nifty", T.s1Mid), T.s1Mid);
       const lastMark = engine.getTrade(t.id)!;
       assert.equal(lastMark.monitoring?.status, "OK");
 
@@ -796,28 +807,17 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       assert.equal(closedDay.status, "OPEN", "the session close is not an exit");
       assert.equal(closedDay.currentPrice, lastMark.currentPrice);
       assert.equal(closedDay.unrealizedPnL, lastMark.unrealizedPnL);
-      assert.deepEqual(closedDay.monitoring, { status: "STALE_QUOTES", lastValidQuoteAt: T.s1Last.toISOString(), reason: "source not trusted (market END_OF_DAY, option chain END_OF_DAY)" });
+      assert.deepEqual(closedDay.monitoring, { status: "STALE_QUOTES", lastValidQuoteAt: T.s1Mid.toISOString(), reason: "source not trusted (market END_OF_DAY, option chain END_OF_DAY)" });
 
-      // Overnight restart, then Tuesday's session.
+      // Overnight restart, then Tuesday's first trusted quote: the position is squared off, never carried.
       engine = startSession();
       assert.equal(engine.getPortfolioSummary().openRisk, t.riskAmount);
       engine.evaluateOpenTrades(snapshotAt("nifty", T.s2Open), T.s2Open);
-      assert.equal(engine.getTrade(t.id)!.monitoring?.status, "OK");
-      engine.evaluateOpenTrades(snapshotAt("nifty", T.s2Last), T.s2Last);
-      assert.equal(engine.getTrade(t.id)!.status, "OPEN", "not expired at 15:29:59 IST");
-
-      // 15:30:00 IST on expiry day, first look after the close: pending settlement, nothing fabricated.
-      assert.equal(expiryInstant(EXPIRY).getTime(), T.s2Expiry.getTime());
-      engine.evaluateOpenTrades(snapshotAt("nifty", T.s2Expiry, T.s2Last), T.s2Expiry);
-      const pending = engine.getTrade(t.id)!;
-      assert.equal(pending.status, "SETTLEMENT_PENDING");
-      assert.deepEqual([pending.exitPrice, pending.exitTimestamp, pending.realizedPnL], [null, null, null]);
-      assert.ok(pending.legs.every((l) => l.exitPrice === null && l.exitFillSource === null));
-      const pendingEvent = engine.getEvents(t.id).at(-1)!;
-      assert.equal(pendingEvent.details?.riskAmountReserved, t.riskAmount);
-      const s = engine.getPortfolioSummary();
-      assert.deepEqual([s.openPositions, s.openRisk, s.closedTrades, s.realizedPnL], [1, t.riskAmount, 0, 0]);
-      assert.deepEqual(seq(engine, t.id), ["PAPER_TRADE_OPENED", "PAPER_QUOTE_UNAVAILABLE", "PAPER_TRADE_SETTLEMENT_PENDING"]);
+      const squared = engine.getTrade(t.id)!;
+      assert.equal(squared.status, "CLOSED");
+      assert.equal(squared.exitReason, "EOD_SQUARE_OFF");
+      assert.deepEqual(seq(engine, t.id), ["PAPER_TRADE_OPENED", "PAPER_QUOTE_UNAVAILABLE", "PAPER_TRADE_EXITED"]);
+      assert.equal(engine.getPortfolioSummary().openRisk, 0);
       assertPersisted(engine);
     });
 
@@ -884,7 +884,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
 
       engine = startSession();
       assert.equal(engine.getTrade(id)!.status, "SETTLEMENT_UNVERIFIED");
-      assert.deepEqual(seq(engine, id), ["PAPER_TRADE_OPENED", "PAPER_TRADE_SETTLEMENT_PENDING", "PAPER_TRADE_SETTLEMENT_UNVERIFIED"]);
+      assert.deepEqual(seq(engine, id), ["PAPER_TRADE_OPENED", "PAPER_QUOTE_UNAVAILABLE", "PAPER_TRADE_SETTLEMENT_PENDING", "PAPER_TRADE_SETTLEMENT_UNVERIFIED"]);
       assertPersisted(engine);
     });
   });
@@ -959,7 +959,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
 
       engine = startSession();
       assert.deepEqual(json(engine.getTrades()), settled);
-      assert.deepEqual(seq(engine, id), ["PAPER_TRADE_OPENED", "PAPER_TRADE_SETTLEMENT_PENDING", "PAPER_TRADE_SETTLEMENT_UNVERIFIED", "PAPER_TRADE_SETTLED_VERIFIED"]);
+      assert.deepEqual(seq(engine, id), ["PAPER_TRADE_OPENED", "PAPER_QUOTE_UNAVAILABLE", "PAPER_TRADE_SETTLEMENT_PENDING", "PAPER_TRADE_SETTLEMENT_UNVERIFIED", "PAPER_TRADE_SETTLED_VERIFIED"]);
       assertPersisted(engine);
     });
   });
@@ -996,7 +996,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       engine.settlePendingTrades(EXPIRY, settleOpts(at(T.s3Bhav, 600)));
       assert.equal(engine.getTrade(id)!.status, "SETTLEMENT_UNVERIFIED");
       assert.deepEqual(json(engine.getEvents()), events);
-      assert.deepEqual(seq(engine, id), ["PAPER_TRADE_OPENED", "PAPER_TRADE_SETTLEMENT_PENDING", "PAPER_TRADE_SETTLEMENT_UNVERIFIED"]);
+      assert.deepEqual(seq(engine, id), ["PAPER_TRADE_OPENED", "PAPER_QUOTE_UNAVAILABLE", "PAPER_TRADE_SETTLEMENT_PENDING", "PAPER_TRADE_SETTLEMENT_UNVERIFIED"]);
       assertPersisted(engine);
     });
 
@@ -1167,11 +1167,12 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       engine.closeTrade(engine.getTrade(t1.id)!, "CLOSED", snapshotAt("nifty", T.s1Mid), T.s1Mid);
       for (const idx of ["nifty", "banknifty"] as const) engine.evaluateOpenTrades(snapshotAt(idx, T.s1Eod, T.s1Last), T.s1Eod);
 
-      // Tuesday (restart): expiry; the first post-close look moves both spreads to SETTLEMENT_PENDING.
+      // Tuesday (restart): quotes are unpriceable through the expiry (a feed outage), so no square-off can price the spreads;
+      // at 15:30 both move to SETTLEMENT_PENDING.
       engine = startSession();
-      for (const idx of ["nifty", "banknifty"] as const) engine.evaluateOpenTrades(snapshotAt(idx, T.s2Open), T.s2Open);
-      assert.deepEqual([t2, t3].map((t) => engine.getTrade(t.id)!.monitoring?.status), ["OK", "OK"]);
-      for (const idx of ["nifty", "banknifty"] as const) engine.evaluateOpenTrades(snapshotAt(idx, T.s2Expiry, T.s2Last), T.s2Expiry);
+      for (const idx of ["nifty", "banknifty"] as const) engine.evaluateOpenTrades(unpricedSnapshot(idx, T.s2Open), T.s2Open);
+      assert.deepEqual([t2, t3].map((t) => engine.getTrade(t.id)!.monitoring?.status), ["STALE_QUOTES", "STALE_QUOTES"]);
+      for (const idx of ["nifty", "banknifty"] as const) engine.evaluateOpenTrades(unpricedSnapshot(idx, T.s2Expiry, T.s2Last), T.s2Expiry);
       assert.deepEqual([t2, t3].map((t) => engine.getTrade(t.id)!.status), ["SETTLEMENT_PENDING", "SETTLEMENT_PENDING"]);
 
       // Wednesday (restart). Negative case: a recommendation with gross reward-to-risk below the 1.2 minimum

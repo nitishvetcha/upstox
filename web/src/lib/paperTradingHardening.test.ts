@@ -193,12 +193,28 @@ describe("SIMULATION: options paper engine, data trust", () => {
     assert.ok(ev, "PAPER_TRADE_SETTLEMENT_PENDING event must be emitted");
   });
 
-  it("expiry: a trade is not expired before 15:30 IST on expiry day", () => {
+  it("expiry day: a trade whose 45-minute exit could not be priced is squared off at 15:15 IST once quotes are trusted", () => {
+    // Opened at 10:00 IST on the expiry day. Trusted quotes exit it at 10:45; stale quotes block that until the square-off.
+    const entry = new Date("2026-10-06T04:30:00Z");
+    const snap = mockSnapshot("nifty", entry);
+    const engine = new PaperTradingEngine({ accountCapital: CAP }, undefined);
+    const t = open(engine, analyze(snap, entry, { accountCapital: CAP }), entry);
+    const stale = structuredClone(mockSnapshot("nifty", new Date("2026-10-06T05:20:00Z")));
+    stale.sources.market = { ...stale.sources.market, source: "STALE" };
+    engine.evaluateOpenTrades(stale, new Date("2026-10-06T05:20:00Z")); // 10:50 IST: 45-minute exit blocked
+    assert.equal(t.status, "OPEN");
+    const at1520 = new Date("2026-10-06T09:50:00Z"); // 15:20 IST, trusted quotes
+    engine.evaluateOpenTrades(mockSnapshot("nifty", at1520), at1520);
+    assert.equal(t.status, "CLOSED");
+    assert.equal(t.exitReason, "EOD_SQUARE_OFF");
+  });
+
+  it("expiry day: with untrusted quotes at 15:30 the trade cannot be priced, so it moves to SETTLEMENT_PENDING", () => {
     const { snap, analysis, engine } = freshSetup();
     const t = open(engine, analysis);
-    engine.evaluateOpenTrades(snap, new Date(`${t.expiry}T15:00:00+05:30`));
-    assert.equal(t.status, "OPEN");
-    engine.evaluateOpenTrades(snap, new Date(`${t.expiry}T15:30:00+05:30`));
+    const untrusted = structuredClone(snap);
+    untrusted.sources.market = { ...untrusted.sources.market, source: "STALE" };
+    engine.evaluateOpenTrades(untrusted, new Date(`${t.expiry}T15:30:00+05:30`));
     assert.equal(t.status, "SETTLEMENT_PENDING");
   });
 

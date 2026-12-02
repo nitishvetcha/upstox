@@ -1,5 +1,6 @@
 import type { Analysis, DataSource, UnderlyingId, OptionRow, Quote, Snapshot } from "./types.ts";
 import type {
+  ExitReason,
   FillPriceSource,
   PaperPortfolioSummary,
   PaperTrade,
@@ -14,7 +15,7 @@ import { configForAsset, costsFor, DEFAULT_TRANSACTION_COSTS, type TransactionCo
 import { isCommodityId } from "./services/instrumentRegistry.ts";
 import { calculateNetValue, calculateTradePnL, deliveryCostsAsTradeCosts, expiryInstant, istDay, r2, tradeCostsFor } from "./paperMath.ts";
 import { buildPaperLedgerReport, CLOSED_STATUSES } from "./paperReport.ts";
-import { isTradingDay, tradeFreshnessOf } from "./time.ts";
+import { istMinutes, istToday, isTradingDay, tradeFreshnessOf } from "./time.ts";
 import {
   DEFAULT_SETTLEMENT_DIR,
   buildContractKey,
@@ -88,6 +89,21 @@ export function matchLegQuote(
  * Genuine Upstox live data requires genuine UPSTOX provider and LIVE source.
  * A null, missing, mock, synthetic, or manual provider is never stamped UPSTOX_LIVE.
  */
+export const THETA_TIME_EXIT_MS = 45 * 60_000;
+
+/**
+ * Intraday option exits decided on time alone: the 45-minute theta stop, and the hard session square-off.
+ * NSE/BSE index options square off at 15:15 IST; MCX options at 23:15 IST. Any later IST date also squares off.
+ */
+export function intradayTimeExit(trade: { index: string; entryTimestamp: string | null }, now: Date): ExitReason | null {
+  if (!trade.entryTimestamp) return null;
+  const entry = new Date(trade.entryTimestamp);
+  const squareOffMinute = isCommodityId(String(trade.index).toLowerCase()) ? 23 * 60 + 15 : 15 * 60 + 15;
+  if (istToday(entry) !== istToday(now) || istMinutes(now).minutes >= squareOffMinute) return "EOD_SQUARE_OFF";
+  if (now.getTime() - entry.getTime() >= THETA_TIME_EXIT_MS) return "TIME_EXIT_45M";
+  return null;
+}
+
 export function determineMarketDataSource(snapshot: Snapshot): string {
   const m = snapshot.sources?.market;
   const oc = snapshot.sources?.optionChain;
@@ -1037,6 +1053,14 @@ export class PaperTradingEngine {
         continue;
       }
 
+      // Intraday option time exits (only reached here: stop and target are decided first at the same mark).
+      const timeExit = intradayTimeExit(trade, now);
+      if (timeExit) {
+        this.closeTrade(trade, "CLOSED", snapshot, now, riskConfig, false, timeExit);
+        updated.push(trade);
+        continue;
+      }
+
       updated.push(trade);
     }
 
@@ -1061,6 +1085,7 @@ export class PaperTradingEngine {
     now: Date = new Date(),
     config: RiskConfig = getRiskConfig(this.overrideConfig),
     shouldPersist = true,
+    exitOverride?: ExitReason,
   ): PaperTrade {
     const snapshotTrades = structuredClone(this.trades);
     const snapshotEvents = structuredClone(this.events);
@@ -1068,8 +1093,8 @@ export class PaperTradingEngine {
     validateTransition(trade.status, reason);
 
     trade.status = reason;
-    trade.exitReason =
-      reason === "TARGET_HIT" ? "TARGET" : reason === "STOPPED_OUT" ? "STOP_LOSS" : reason === "EXPIRED" ? "EXPIRY" : "MANUAL_CLOSE";
+    trade.exitReason = exitOverride ??
+      (reason === "TARGET_HIT" ? "TARGET" : reason === "STOPPED_OUT" ? "STOP_LOSS" : reason === "EXPIRED" ? "EXPIRY" : "MANUAL_CLOSE");
     trade.exitTimestamp = now.toISOString();
     trade.updatedAt = now.toISOString();
 
