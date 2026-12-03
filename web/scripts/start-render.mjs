@@ -217,10 +217,14 @@ function startPaperCycleRunner() {
       const res = await fetch(`http://127.0.0.1:${port}/api/automation/paper-cycle`, {
         method: "POST",
         headers: { "x-scheduler-token": schedulerToken },
-        signal: AbortSignal.timeout(120000),
+        // Longer than the cycle's bounded stages (restore and the checkpoint deadline), so a slow healthy cycle is not aborted.
+        signal: AbortSignal.timeout(150000),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) {
+      if (res.status === 409) {
+        // The previous cycle is still running in this process: skipping is correct, not a failure.
+        console.log("[PAPER-CYCLE:SKIP] previous cycle still running");
+      } else if (res.ok) {
         const c = data.collect ?? {};
         const m = data.monitor ?? {};
         console.log(`[PAPER-CYCLE:OK] market=${c.market ?? "OPEN"} created=${c.created ?? 0} dup=${c.duplicates ?? 0} eval=${m.evaluated ?? 0} updated=${m.updated ?? 0} checkpointed=${data.checkpointed ?? false}`);
@@ -401,23 +405,40 @@ function startKeepAlivePinger() {
 }
 
 // Graceful termination
-const shutdown = (sig, exitCode = 0) => {
+// Stop starting work, let an in-flight paper cycle finish (its checkpoint is the cycle's last durable write), then stop
+// the children and wait for them to exit. Both waits are bounded: the drain covers the checkpoint's own 25 s deadline.
+const CYCLE_DRAIN_MS = 25_000;
+const CHILD_EXIT_MS = 5_000;
+const childExited = (child) => child.exitCode !== null || child.signalCode !== null;
+const waitUntil = (ready, ms) =>
+  new Promise((resolve) => {
+    const deadline = Date.now() + ms;
+    const check = () => (ready() || Date.now() >= deadline ? resolve() : setTimeout(check, 250));
+    check();
+  });
+
+const shutdown = async (sig, exitCode = 0) => {
   if (shuttingDown) return;
   shuttingDown = true;
   if (paperCycleTimer) clearInterval(paperCycleTimer);
   if (stockScanTimer) clearInterval(stockScanTimer);
   if (swingScanTimer) clearInterval(swingScanTimer);
   if (keepAliveTimer) clearInterval(keepAliveTimer);
+  if (longTermTimer) clearInterval(longTermTimer);
+  if (heartbeatTimer) clearInterval(heartbeatTimer);
   if (botRestartTimer) clearTimeout(botRestartTimer);
-  cleanupLocks();
-  console.log(`\n[RENDER] Received ${sig}, terminating child processes cleanly (exitCode ${exitCode})...`);
+  console.log(`\n[RENDER] Received ${sig}, draining in-flight paper cycle (exitCode ${exitCode})...`);
+  await waitUntil(() => !paperCycleInFlight, CYCLE_DRAIN_MS);
+  console.log("[RENDER] Terminating child processes cleanly...");
   for (const [label, child] of children.entries()) {
     try {
       console.log(`[RENDER] Terminating ${label} (PID ${child.pid})...`);
       child.kill(sig);
     } catch {}
   }
-  setTimeout(() => process.exit(exitCode), 4000);
+  await waitUntil(() => [...children.values()].every(childExited), CHILD_EXIT_MS);
+  cleanupLocks();
+  process.exit(exitCode);
 };
 
 process.on("SIGINT", () => shutdown("SIGINT", 0));

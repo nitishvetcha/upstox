@@ -200,6 +200,10 @@ export interface PaperEngineOptions {
   blocked?: string | null;
 }
 
+export type EvaluateOpenTradesResult =
+  | { ok: true; trades: PaperTrade[] }
+  | { ok: false; error: string; trades: PaperTrade[] };
+
 export class PaperTradingEngine {
   private trades: PaperTrade[] = [];
   private events: PaperTradeEvent[] = [];
@@ -282,6 +286,7 @@ export class PaperTradingEngine {
     analysis: Analysis,
     now: Date = new Date(),
     overrideInputs?: { existingOpenRisk?: number; realizedDailyLoss?: number },
+    link: { opportunityId?: string | null } = {},
   ): { created: boolean; trade: PaperTrade | null; reason: string } {
     const snapshot = analysis.snapshot;
     const plan = analysis.plan;
@@ -542,6 +547,7 @@ export class PaperTradingEngine {
       marketDataTimestamp: snapshot.sources.market.lastTradeTime ?? snapshot.sources.market.fetchedAt ?? now.toISOString(),
       // Truthful provenance: genuine UPSTOX provider and LIVE source required for UPSTOX_LIVE
       marketDataSource: determineMarketDataSource(snapshot),
+      opportunityId: link.opportunityId ?? null,
       executionMode: "PAPER",
       monitoring: { status: "OK", lastValidQuoteAt: now.toISOString(), reason: null },
       riskConfigSnapshot: riskConfig,
@@ -630,6 +636,7 @@ export class PaperTradingEngine {
       score: number;
       slippagePct?: number;
       marketDataSource?: string;
+      opportunityId?: string | null;
     },
     now: Date = new Date(),
   ): { created: boolean; trade: PaperTrade | null; reason: string } {
@@ -761,6 +768,7 @@ export class PaperTradingEngine {
       riskReward: rr,
       marketDataTimestamp: now.toISOString(),
       marketDataSource: input.marketDataSource ?? "UPSTOX_LIVE",
+      opportunityId: input.opportunityId ?? null,
       executionMode: "PAPER",
       monitoring: { status: "OK", lastValidQuoteAt: now.toISOString(), reason: null },
       riskConfigSnapshot: riskConfig,
@@ -878,7 +886,8 @@ export class PaperTradingEngine {
         trade.exitReason = exitReason;
         trade.exitTimestamp = now.toISOString();
         leg.exitPrice = exitFill;
-        leg.exitFillSource = "LTP_FALLBACK";
+        // The exit is a verified quote (the loop above accepts only LIVE or END_OF_DAY), not a fallback mark.
+        leg.exitFillSource = "MARKET_QUOTE";
         trade.exitPrice = exitFill;
 
         const gross = calculateTradePnL(trade.legs, trade.quantity, true).pnl;
@@ -926,7 +935,8 @@ export class PaperTradingEngine {
    * leg has a positive quote. Otherwise the trade keeps its last verified value, is flagged STALE_QUOTES and no
    * stop/target decision is taken on guessed prices. Expiry is time-based and still applies.
    */
-  public evaluateOpenTrades(snapshot: Snapshot, now: Date = new Date()): PaperTrade[] {
+  // ok false means the ledger write failed: the change was rolled back and nothing was committed.
+  public evaluateOpenTrades(snapshot: Snapshot, now: Date = new Date()): EvaluateOpenTradesResult {
     const updated: PaperTrade[] = [];
     const riskConfig = getRiskConfig(this.overrideConfig);
     let changed = false;
@@ -1112,10 +1122,11 @@ export class PaperTradingEngine {
         // Trades for other indices are never copied and keep their object identity.
         this.trades = this.trades.map((t) => touchedBefore.get(t.id) ?? t);
         this.events.splice(eventsBefore);
-        return this.trades.filter((t) => t.status === "OPEN" && t.index === snapshot.index);
+        const error = `LEDGER_PERSIST_FAILED: ${err}`;
+        return { ok: false, error, trades: this.trades.filter((t) => t.status === "OPEN" && t.index === snapshot.index) };
       }
     }
-    return updated;
+    return { ok: true, trades: updated };
   }
 
   /**
@@ -1222,18 +1233,40 @@ export class PaperTradingEngine {
    * Closes OPEN intraday option trades past their deadline when no snapshot for their underlying arrived this cycle.
    * Each one closes at its last known mark with the standard cost accounting. Returns how many closed.
    */
-  public closeDeadlineTrades(now: Date = new Date()): number {
+  // One failing trade does not stop the sweep: its error is returned and the others still close.
+  public closeDeadlineTrades(now: Date = new Date()): { closed: number; errors: string[] } {
     const riskConfig = getRiskConfig(this.overrideConfig);
     let closed = 0;
-    for (const trade of [...this.trades]) {
-      if (trade.status !== "OPEN") continue;
+    const errors: string[] = [];
+    for (const id of this.trades.filter((t) => t.status === "OPEN").map((t) => t.id)) {
+      // Re-read by id every time: a rolled-back persist replaces the trade objects, so a held reference goes stale.
+      const trade = this.getTrade(id);
+      if (!trade || trade.status !== "OPEN") continue;
       if (trade.instrumentType === "STOCK" || trade.strategy === "Swing-V1 Mode B") continue;
       const deadline = intradayTimeExit(trade, now);
       if (!deadline) continue;
-      this.closeTrade(trade, "CLOSED", undefined, now, riskConfig, true, deadline);
-      closed++;
+      try {
+        this.closeTrade(trade, "CLOSED", undefined, now, riskConfig, true, deadline);
+        closed++;
+      } catch (e) {
+        errors.push(`${id}: ${(e as Error).message}`);
+      }
     }
-    return closed;
+    return { closed, errors };
+  }
+
+  // Records the opportunity link on a trade opened before its opportunity existed (the swing path creates the record after the fill).
+  public linkTradeToOpportunity(tradeId: string, opportunityId: string): boolean {
+    const trade = this.getTrade(tradeId);
+    if (!trade) return false;
+    if (trade.opportunityId === opportunityId) return true;
+    const previous = trade.opportunityId ?? null;
+    trade.opportunityId = opportunityId;
+    if (this.persist()) {
+      trade.opportunityId = previous;
+      return false;
+    }
+    return true;
   }
 
   /**

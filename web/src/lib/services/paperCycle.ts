@@ -1,0 +1,245 @@
+// The automatic paper cycle. The Render loop and the GitHub Actions backup both reach it through the cycle route, and it
+// is the only place that runs collect, open, evaluate, sweep, swing EOD, monitor, sync, reconcile and checkpoint together.
+//
+// Rules:
+//   1. Restore first. When the cloud restore failed, nothing mutates: no collect, open, evaluation, sweep, sync or checkpoint.
+//   2. Each stage is isolated. A failing stage is recorded and the next stage still runs.
+//   3. Sync and reconcile run in `finally`, so opportunity status follows the ledger even when an earlier stage threw.
+//   4. The checkpoint runs last. Its result decides the outcome: a cycle whose cloud copy was not written is a failure.
+//   5. One cycle at a time in this process. A second request gets CONFLICT instead of queueing behind the first.
+// It places no orders. Dependencies are injected so these rules can be tested without a database or market data.
+import { logEvent } from "../ops/structuredLog.ts";
+import { marketStatus } from "../time.ts";
+import type { UnderlyingId } from "../types.ts";
+import { getSnapshot } from "./market.ts";
+import { isUnderlyingId } from "./instrumentRegistry.ts";
+import { runOpenFlow } from "./paperOpportunityOpenFlow.ts";
+import { reconcileOptionOpportunities, syncLinkedOpportunities } from "./paperOpportunitySync.ts";
+import { getPaperTradingEngine } from "./paperStore.ts";
+import { evaluateOpenSwingPositions, runDailySwingPaperHook } from "./swingPaperEodRunner.ts";
+import { recordAutomationRun, supabasePersistenceIssue } from "./supabasePersistence.ts";
+import {
+  checkpointPaperValidationStateSerialized,
+  restorePaperValidationState,
+  type PaperValidationPersistenceResult,
+} from "./paperValidationPersistence.ts";
+
+export type CycleStatus = "SUCCESS" | "PARTIAL" | "ERROR";
+
+export type PaperCycleOutcome =
+  | { kind: "CONFLICT" }
+  | { kind: "BLOCKED"; id: string; reason: string }
+  | { kind: "CHECKPOINT_FAILED"; id: string; persistenceIssue: unknown }
+  | { kind: "DONE"; id: string; status: "SUCCESS" | "PARTIAL"; body: Record<string, unknown> }
+  | { kind: "ERROR"; id: string; stage: string };
+
+export interface PaperCycleDeps {
+  restore(): Promise<PaperValidationPersistenceResult>;
+  collect(): Promise<Response>;
+  monitor(): Promise<Response>;
+  open(opportunityId: string): Promise<unknown>;
+  evaluateOptions(now: Date): Promise<{ evaluated: number; errors: string[] }>;
+  sweepDeadlines(now: Date): { closed: number; errors: string[] };
+  evaluateSwing(now: Date): Promise<unknown>;
+  swingEod(now: Date): Promise<unknown>;
+  syncLinked(): number;
+  reconcileOptions(now: Date): number;
+  checkpoint(): Promise<boolean>;
+  persistenceIssue(): unknown;
+  record(id: string, status: CycleStatus, payload: Record<string, unknown>): Promise<void>;
+}
+
+interface StageResult<T = unknown> {
+  ok: boolean;
+  error?: string;
+  detail?: T;
+}
+
+// A stage that throws is recorded as a failure and never stops the cycle. The reason is logged, not returned.
+async function runStage<T>(
+  stages: Record<string, StageResult>,
+  name: string,
+  work: () => StageResult<T> | Promise<StageResult<T>>,
+): Promise<StageResult<T>> {
+  let result: StageResult<T>;
+  try {
+    result = await work();
+  } catch (err) {
+    logEvent("error", "paper_cycle_stage_failed", { stage: name, error: err instanceof Error ? err.message : String(err) });
+    result = { ok: false, error: "STAGE_THREW" };
+  }
+  stages[name] = result;
+  return result;
+}
+
+async function checkpointNow(deps: PaperCycleDeps): Promise<boolean> {
+  try {
+    return await deps.checkpoint();
+  } catch {
+    return false;
+  }
+}
+
+async function executeCycle(now: Date, deps: PaperCycleDeps): Promise<PaperCycleOutcome> {
+  const id = `scheduled_${now.getTime()}`;
+  let phase = "restore";
+  try {
+    const restore = await deps.restore();
+    if (restore.status === "FAILED") {
+      // A cycle that cannot restore would open or overwrite trades from an incomplete local copy. It stops here.
+      const reason = restore.reason ?? "unknown";
+      logEvent("error", "paper_cycle_blocked", { id, reason });
+      phase = "record";
+      await deps.record(id, "ERROR", { error: "paper_state_restore_failed", reason, recovery: restore });
+      return { kind: "BLOCKED", id, reason };
+    }
+
+    const stages: Record<string, StageResult> = {};
+    let createdIds: string[] = [];
+    try {
+      phase = "stages";
+      await runStage(stages, "collect", async () => {
+        const response = await deps.collect();
+        const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+        createdIds = Array.isArray(body.createdOpenableOpportunityIds)
+          ? body.createdOpenableOpportunityIds.filter((x): x is string => typeof x === "string")
+          : [];
+        return { ok: response.ok, error: response.ok ? undefined : `HTTP ${response.status}`, detail: body };
+      });
+
+      await runStage(stages, "open", async () => {
+        const failed: string[] = [];
+        for (const oppId of createdIds) {
+          try {
+            await deps.open(oppId);
+          } catch {
+            failed.push(oppId);
+          }
+        }
+        return { ok: failed.length === 0, error: failed.length > 0 ? "OPEN_THREW" : undefined, detail: { attempted: createdIds.length, failed } };
+      });
+
+      await runStage(stages, "evaluate", async () => {
+        const result = await deps.evaluateOptions(now);
+        return { ok: result.errors.length === 0, error: result.errors.length > 0 ? "EVALUATE_FAILED" : undefined, detail: result };
+      });
+
+      const sweep = await runStage(stages, "sweep", () => {
+        const result = deps.sweepDeadlines(now);
+        return { ok: result.errors.length === 0, error: result.errors.length > 0 ? "SWEEP_FAILED" : undefined, detail: result };
+      });
+      // The sweep changed the ledger: checkpoint it now rather than at the end of the cycle.
+      if ((sweep.detail?.closed ?? 0) > 0) await checkpointNow(deps);
+
+      if (marketStatus(now) === "OPEN") {
+        await runStage(stages, "swingEvaluate", async () => {
+          await deps.evaluateSwing(now);
+          return { ok: true };
+        });
+      }
+
+      await runStage(stages, "monitor", async () => {
+        const response = await deps.monitor();
+        const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+        return { ok: response.ok, error: response.ok ? undefined : `HTTP ${response.status}`, detail: body };
+      });
+
+      await runStage(stages, "swingEod", async () => ({ ok: true, detail: await deps.swingEod(now) }));
+    } finally {
+      await runStage(stages, "sync", () => ({ ok: true, detail: { linked: deps.syncLinked() } }));
+      await runStage(stages, "reconcile", () => ({ ok: true, detail: { closed: deps.reconcileOptions(now) } }));
+    }
+
+    const checkpointed = await checkpointNow(deps);
+    stages.checkpoint = { ok: checkpointed, error: checkpointed ? undefined : "CHECKPOINT_UNAVAILABLE" };
+    const failedStages = Object.keys(stages).filter((name) => !stages[name]!.ok);
+    const body = {
+      collect: stages.collect?.detail,
+      monitor: stages.monitor?.detail,
+      swingEod: stages.swingEod?.detail,
+      recovery: restore,
+      checkpointed,
+      stages,
+      failedStages,
+    };
+
+    phase = "record";
+    if (!checkpointed) {
+      const persistenceIssue = deps.persistenceIssue();
+      logEvent("error", "paper_cycle_checkpoint_unavailable", { id, failedStages });
+      await deps.record(id, "ERROR", { error: "supabase_checkpoint_unavailable", persistenceIssue, ...body });
+      return { kind: "CHECKPOINT_FAILED", id, persistenceIssue };
+    }
+    const status = failedStages.length === 0 ? "SUCCESS" : "PARTIAL";
+    if (status === "PARTIAL") logEvent("warn", "paper_cycle_partial", { id, failedStages });
+    await deps.record(id, status, body);
+    return { kind: "DONE", id, status, body: { id, status, ...body } };
+  } catch (err) {
+    logEvent("error", "paper_cycle_failed", { id, phase, error: err instanceof Error ? err.message : String(err) });
+    await deps.record(id, "ERROR", { error: "internal paper cycle request failed", phase }).catch(() => undefined);
+    return { kind: "ERROR", id, stage: phase };
+  }
+}
+
+let inFlight: Promise<PaperCycleOutcome> | null = null;
+
+// Runs one cycle. A call made while another is still running is refused at once (CONFLICT).
+export function runPaperCycle(now: Date = new Date(), deps: PaperCycleDeps = defaultPaperCycleDeps()): Promise<PaperCycleOutcome> {
+  if (inFlight) return Promise.resolve({ kind: "CONFLICT" });
+  inFlight = executeCycle(now, deps).finally(() => {
+    inFlight = null;
+  });
+  return inFlight;
+}
+
+export function defaultPaperCycleDeps(): PaperCycleDeps {
+  const operator = { authorization: `Bearer ${process.env.OPERATOR_TOKEN ?? ""}` };
+  return {
+    restore: () => restorePaperValidationState(),
+    // The route modules load on first use: they import aliased app code that only the Next build resolves.
+    collect: async () => {
+      const { POST } = await import("../../app/api/paper-opportunities/collect/route.ts");
+      return POST(new Request("http://internal/api/paper-opportunities/collect", { method: "POST", headers: operator }));
+    },
+    monitor: async () => {
+      const { POST } = await import("../../app/api/paper-opportunities/monitor/route.ts");
+      return POST(new Request("http://internal/api/paper-opportunities/monitor", { method: "POST", headers: operator }));
+    },
+    open: (opportunityId) => runOpenFlow(opportunityId),
+    evaluateOptions: async (now) => {
+      const engine = getPaperTradingEngine();
+      const underlyings = Array.from(
+        new Set(
+          engine
+            .getTrades()
+            .filter((t) => t.status === "OPEN" && t.instrumentType !== "STOCK" && isUnderlyingId(String(t.index)))
+            .map((t) => String(t.index) as UnderlyingId),
+        ),
+      );
+      const errors: string[] = [];
+      let evaluated = 0;
+      for (const underlying of underlyings) {
+        const snap = await getSnapshot(underlying).catch(() => null);
+        if (snap) {
+          const result = engine.evaluateOpenTrades(snap, now);
+          if (result.ok) {
+            evaluated++;
+          } else {
+            errors.push(underlying);
+            logEvent("error", "paper_cycle_evaluate_failed", { underlying, error: result.error });
+          }
+        }
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      return { evaluated, errors };
+    },
+    sweepDeadlines: (now) => getPaperTradingEngine().closeDeadlineTrades(now),
+    evaluateSwing: (now) => evaluateOpenSwingPositions(now),
+    swingEod: (now) => runDailySwingPaperHook(now),
+    syncLinked: () => syncLinkedOpportunities(),
+    reconcileOptions: (now) => reconcileOptionOpportunities(now),
+    checkpoint: () => checkpointPaperValidationStateSerialized(),
+    persistenceIssue: () => supabasePersistenceIssue(),
+    record: (id, status, payload) => recordAutomationRun(id, "PAPER_CYCLE", status, payload),
+  };
+}

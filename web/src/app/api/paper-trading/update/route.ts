@@ -1,4 +1,5 @@
 import { requireOperator } from "../../../../lib/operatorSession.ts";
+import { logEvent } from "../../../../lib/ops/structuredLog.ts";
 import { NextResponse } from "next/server";
 import { getPaperTradingEngine } from "@/lib/services/paperStore";
 import { syncLinkedOpportunities } from "@/lib/services/paperOpportunitySync";
@@ -14,13 +15,21 @@ export async function POST(request: Request) {
 
     const snapshot = await getSnapshot(index);
     const engine = getPaperTradingEngine();
-    const updated = engine.evaluateOpenTrades(snapshot);
+    const result = engine.evaluateOpenTrades(snapshot);
     syncLinkedOpportunities();
 
+    if (!result.ok) {
+      // The ledger write failed and the in-memory state was rolled back. The reason stays in the server log only.
+      logEvent("error", "paper_trading_update_persist_failed", { index, error: result.error });
+      return NextResponse.json(
+        { status: "error", message: "paper ledger could not be saved; open trades were not changed" },
+        { status: 500 },
+      );
+    }
     return NextResponse.json({
       status: "success",
-      data: updated,
-      count: updated.length,
+      data: result.trades,
+      count: result.trades.length,
       mode: "PAPER",
     });
   } catch (err) {

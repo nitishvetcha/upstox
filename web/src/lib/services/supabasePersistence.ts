@@ -150,18 +150,41 @@ export function _resetPoolForTesting(): void {
   lastPersistenceIssue = null;
 }
 
+// Tests only: routes every query to a fake client, so the persistence rules can be exercised without a database.
+export function _setPoolForTesting(client: unknown): void {
+  pool = client as Pool;
+  schemaReady = null;
+  lastPersistenceIssue = null;
+}
+
 function db(): Pool | null {
   if (!supabaseEnabled()) return null;
+  if (pool) return pool;
   // Supabase exposes its database root certificate in Database Settings. Render
   // stores multiline secrets with literal \n escapes or spaces in single-line inputs,
   // so normalize those into valid PEM before giving the CA to node-postgres.
   const ca = getCaCertificate();
-  if (!pool) pool = new Pool({
+  // Timeouts bound every call: a hung socket fails the call instead of blocking every checkpoint queued behind it.
+  const created = new Pool({
     connectionString: process.env.DATABASE_URL,
     max: 3,
+    connectionTimeoutMillis: 5_000,
+    query_timeout: 10_000,
+    statement_timeout: 10_000,
     ssl: ca ? { rejectUnauthorized: true, ca } : { rejectUnauthorized: true },
   });
-  return pool;
+  // An idle pooled connection can fail (network drop, server restart). Without a listener that error is raised on the
+  // process and can crash it mid-write. Record it and drop the pool, so the next call builds a fresh one.
+  created.on("error", (error) => {
+    lastPersistenceIssue = classifyPersistenceError(error);
+    if (pool === created) {
+      pool = null;
+      schemaReady = null;
+    }
+    void created.end().catch(() => undefined);
+  });
+  pool = created;
+  return created;
 }
 
 async function ensureSchema(): Promise<void> {
@@ -203,12 +226,22 @@ async function ensureSchema(): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       payload JSONB
     );
-  `).then(() => undefined);
+  `).then(
+    () => undefined,
+    (error) => {
+      // A failed bootstrap must not stay cached: the next call runs it again instead of failing until restart.
+      schemaReady = null;
+      throw error;
+    },
+  );
   await schemaReady;
 }
 
 export interface PaperValidationSnapshot {
   updatedAt: string;
+  // Postgres's own text form of updated_at: the version token for optimistic concurrency. It keeps microseconds,
+  // which a JavaScript Date drops, so a comparison against it never misses.
+  updatedAtRaw: string;
   trades: PaperTrade[];
   events: PaperTradeEvent[];
   opportunities: PaperOpportunity[];
@@ -216,61 +249,86 @@ export interface PaperValidationSnapshot {
 
 const PAPER_VALIDATION_STATE_KEY = "primary";
 
-// A complete, versioned snapshot is intentionally stored as one transaction. The local
-// event-sourced ledger remains the active process cache, while Postgres is the durable
-// recovery source for Render instances with ephemeral filesystems.
-export async function savePaperValidationSnapshot(
-  trades: PaperTrade[], events: PaperTradeEvent[], opportunities: PaperOpportunity[],
-): Promise<boolean> {
-  try {
-    const client = db();
-    if (!client) return false;
-    await ensureSchema();
-    await client.query(
-      `INSERT INTO paper_validation_state (state_key, trades, events, opportunities)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (state_key) DO UPDATE SET
-         updated_at = now(),
-         trades = EXCLUDED.trades,
-         events = EXCLUDED.events,
-         opportunities = EXCLUDED.opportunities`,
-      [PAPER_VALIDATION_STATE_KEY, JSON.stringify(trades), JSON.stringify(events), JSON.stringify(opportunities)],
-    );
-    lastPersistenceIssue = null;
-    return true;
-  } catch (error) {
-    lastPersistenceIssue = classifyPersistenceError(error);
-    return false;
-  }
-}
+// Load distinguishes "no row yet" (ok, null) from "unavailable or malformed" (not ok). Treating an error as an empty
+// state would let the next checkpoint overwrite the cloud copy with nothing.
+export type PaperValidationLoad = { ok: true; snapshot: PaperValidationSnapshot | null } | { ok: false; issue: string };
 
-export async function loadPaperValidationSnapshot(): Promise<PaperValidationSnapshot | null> {
+export async function loadPaperValidationSnapshot(): Promise<PaperValidationLoad> {
   try {
     const client = db();
-    if (!client) return null;
+    if (!client) return { ok: false, issue: "DATABASE_URL_MISSING" };
     await ensureSchema();
     const result = await client.query<{
       updated_at: Date;
+      updated_at_raw: string;
       trades: unknown;
       events: unknown;
       opportunities: unknown;
     }>(
-      `SELECT updated_at, trades, events, opportunities
+      `SELECT updated_at, updated_at::text AS updated_at_raw, trades, events, opportunities
        FROM paper_validation_state WHERE state_key = $1`,
       [PAPER_VALIDATION_STATE_KEY],
     );
-    const row = result.rows[0];
-    if (!row || !Array.isArray(row.trades) || !Array.isArray(row.events) || !Array.isArray(row.opportunities)) return null;
     lastPersistenceIssue = null;
+    const row = result.rows[0];
+    if (!row) return { ok: true, snapshot: null };
+    if (!Array.isArray(row.trades) || !Array.isArray(row.events) || !Array.isArray(row.opportunities)) {
+      return { ok: false, issue: "PAPER_STATE_MALFORMED" };
+    }
     return {
-      updatedAt: row.updated_at.toISOString(),
-      trades: row.trades as PaperTrade[],
-      events: row.events as PaperTradeEvent[],
-      opportunities: row.opportunities as PaperOpportunity[],
+      ok: true,
+      snapshot: {
+        updatedAt: row.updated_at.toISOString(),
+        updatedAtRaw: row.updated_at_raw,
+        trades: row.trades as PaperTrade[],
+        events: row.events as PaperTradeEvent[],
+        opportunities: row.opportunities as PaperOpportunity[],
+      },
     };
   } catch (error) {
     lastPersistenceIssue = classifyPersistenceError(error);
-    return null;
+    return { ok: false, issue: lastPersistenceIssue };
+  }
+}
+
+export type PaperValidationSave = { ok: true; updatedAtRaw: string } | { ok: false; reason: "CONFLICT" | "UNAVAILABLE" };
+
+// A complete, versioned snapshot is written as one statement. expectedUpdatedAtRaw is the version this write replaces,
+// null when the row must not exist yet. The write is a compare-and-swap: if another writer changed the row since, nothing
+// is written and the result is CONFLICT. The local ledger stays the process cache; Postgres is the recovery source.
+export async function savePaperValidationSnapshot(
+  trades: PaperTrade[],
+  events: PaperTradeEvent[],
+  opportunities: PaperOpportunity[],
+  expectedUpdatedAtRaw: string | null,
+): Promise<PaperValidationSave> {
+  try {
+    const client = db();
+    if (!client) return { ok: false, reason: "UNAVAILABLE" };
+    await ensureSchema();
+    const values = [PAPER_VALIDATION_STATE_KEY, JSON.stringify(trades), JSON.stringify(events), JSON.stringify(opportunities)];
+    const result = expectedUpdatedAtRaw === null
+      ? await client.query<{ updated_at_raw: string }>(
+          `INSERT INTO paper_validation_state (state_key, trades, events, opportunities)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (state_key) DO NOTHING
+           RETURNING updated_at::text AS updated_at_raw`,
+          values,
+        )
+      : await client.query<{ updated_at_raw: string }>(
+          `UPDATE paper_validation_state
+           SET updated_at = now(), trades = $2, events = $3, opportunities = $4
+           WHERE state_key = $1 AND updated_at = $5::timestamptz
+           RETURNING updated_at::text AS updated_at_raw`,
+          [...values, expectedUpdatedAtRaw],
+        );
+    lastPersistenceIssue = null;
+    const written = result.rows[0]?.updated_at_raw;
+    if (!written) return { ok: false, reason: "CONFLICT" };
+    return { ok: true, updatedAtRaw: written };
+  } catch (error) {
+    lastPersistenceIssue = classifyPersistenceError(error);
+    return { ok: false, reason: "UNAVAILABLE" };
   }
 }
 

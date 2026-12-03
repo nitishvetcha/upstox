@@ -1,11 +1,19 @@
 // Cloud checkpoint/recovery for paper validation evidence. It never places orders.
-// Postgres is optional in local/test environments; on Render, DATABASE_URL makes it
-// the recovery source whenever an ephemeral instance starts with an empty local ledger.
+// Postgres is optional in local/test environments; on Render, DATABASE_URL makes it the recovery source whenever an
+// ephemeral instance starts with an empty local ledger.
+//
+// Safety rules, in order of importance:
+//   1. Nothing is written to the cloud before a restore in this process has succeeded (or found no row).
+//   2. A failed restore blocks both checkpoints and new trades until a later restore succeeds.
+//   3. Restore merges, it never replaces a newer local state: the ledger is adopted only when the cloud history extends
+//      the local one, and opportunities are merged by id (newer updatedAt wins).
+//   4. Writes are compare-and-swap on the stored updated_at, and a checkpoint that lowers the stored counts is refused.
 import { getPaperTradingEngine } from "./paperStore.ts";
-import { savePaperLedger } from "./paperLedgerStore.ts";
+import { sameLedgerEvent, savePaperLedger, validateLedgerConsistency } from "./paperLedgerStore.ts";
 import {
   listPaperOpportunities,
   savePaperOpportunity,
+  type PaperOpportunity,
 } from "./paperOpportunityStore.ts";
 import {
   loadPaperValidationSnapshot,
@@ -16,6 +24,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { DEFAULT_SETTLEMENT_DIR } from "./settlementIngestion.ts";
 import { durableIo, type DurableIo } from "./durableState.ts";
+import { logEvent } from "../ops/structuredLog.ts";
+import type { PaperTrade, PaperTradeEvent } from "../paperTypes.ts";
 
 export const SETTLEMENT_EVIDENCE_DURABLE = "settlement_evidence";
 
@@ -48,75 +58,175 @@ export async function restoreSettlementEvidence(dir = DEFAULT_SETTLEMENT_DIR, io
   const files = (remote.value as { files?: Record<string, string> } | null)?.files ?? {};
   const local = readSettlementFiles(dir);
   let written = 0;
-  fs.mkdirSync(dir, { recursive: true });
   for (const [name, text] of Object.entries(files)) {
     if (!/^[\w.-]+\.jsonl?$/.test(name) || name in local) continue;
+    // Created only when a file is written, so a restore with nothing missing leaves no empty folder behind.
+    fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, name), text, "utf8");
     written++;
   }
   return written;
 }
 
+// ── Persistence state for this process ─────────────────────────────────────────
+
+type RestoreStatus = "PENDING" | "RESTORED" | "FAILED";
+interface StoredCounts { trades: number; opportunities: number; updatedAtRaw: string | null }
+let persistence: { status: RestoreStatus; known: StoredCounts | null; reason: string | null } = {
+  status: "PENDING",
+  known: null,
+  reason: null,
+};
+
+// Why paper state may not be opened or written right now, or null when it may. Only applies when a database is configured.
+export function paperPersistenceBlockedReason(): string | null {
+  if (!supabaseEnabled() || persistence.status === "RESTORED") return null;
+  if (persistence.status === "FAILED") return `paper state restore failed (${persistence.reason ?? "unknown"}); new trades are refused until a restore succeeds`;
+  return "paper state has not been restored from the cloud yet; new trades are refused until the first restore";
+}
+
+export function _resetPaperPersistenceForTesting(): void {
+  persistence = { status: "PENDING", known: null, reason: null };
+  checkpointQueue = Promise.resolve(true);
+}
+
 export type PaperValidationPersistenceResult = {
   enabled: boolean;
+  status: "DISABLED" | RestoreStatus;
   restoredTrades: number;
   restoredOpportunities: number;
+  reason?: string;
   snapshotUpdatedAt?: string;
 };
 
-export async function restorePaperValidationState(): Promise<PaperValidationPersistenceResult> {
-  if (!supabaseEnabled()) return { enabled: false, restoredTrades: 0, restoredOpportunities: 0 };
-  await restoreSettlementEvidence().catch(() => 0);
-  const snapshot = await loadPaperValidationSnapshot();
-  if (!snapshot) return { enabled: true, restoredTrades: 0, restoredOpportunities: 0 };
-
-  const engine = getPaperTradingEngine();
-  let restoredTrades = 0;
-  let restoredOpportunities = 0;
-
-  // Never overwrite a non-empty local ledger: it may contain newer writes during a
-  // live cycle. Empty means a fresh Render process after ephemeral-disk loss.
-  if (engine.getTrades().length === 0 && snapshot.trades.length > 0) {
-    try {
-      savePaperLedger(snapshot.trades, snapshot.events);
-      engine.setTrades(snapshot.trades, snapshot.events);
-      restoredTrades = snapshot.trades.length;
-    } catch {
-      // Keep the engine fail-safe: a corrupt cloud snapshot must not be loaded.
-    }
+// Event histories are compared by prefix. The longer history is newer when the shorter one is a prefix of it.
+// Anything else means two writers diverged: that is reported, never merged.
+function planLedgerRestore(local: PaperTradeEvent[], cloud: PaperTradeEvent[]): "ADOPT" | "KEEP" | "DIVERGED" {
+  const shared = Math.min(local.length, cloud.length);
+  for (let i = 0; i < shared; i++) {
+    const a = local[i]!;
+    const b = cloud[i]!;
+    const same = a.eventId && b.eventId ? a.eventId === b.eventId : sameLedgerEvent(a, b);
+    if (!same) return "DIVERGED";
   }
-
-  if (listPaperOpportunities().length === 0 && snapshot.opportunities.length > 0) {
-    for (const opportunity of snapshot.opportunities) {
-      try {
-        savePaperOpportunity(opportunity);
-        restoredOpportunities++;
-      } catch {
-        // Restore remaining records; the scheduled checkpoint will retry safely.
-      }
-    }
-  }
-
-  return { enabled: true, restoredTrades, restoredOpportunities, snapshotUpdatedAt: snapshot.updatedAt };
+  return cloud.length > local.length ? "ADOPT" : "KEEP";
 }
 
-export async function checkpointPaperValidationState(): Promise<boolean> {
+export async function restorePaperValidationState(): Promise<PaperValidationPersistenceResult> {
+  if (!supabaseEnabled()) return { enabled: false, status: "DISABLED", restoredTrades: 0, restoredOpportunities: 0 };
+  await restoreSettlementEvidence().catch(() => 0);
+
+  const fail = (reason: string, detail?: string): PaperValidationPersistenceResult => {
+    persistence = { status: "FAILED", known: null, reason };
+    logEvent("error", "paper_state_restore_failed", { reason, detail: detail ?? null });
+    return { enabled: true, status: "FAILED", restoredTrades: 0, restoredOpportunities: 0, reason };
+  };
+
+  try {
+    const loaded = await loadPaperValidationSnapshot();
+    if (!loaded.ok) return fail(loaded.issue);
+
+    const engine = getPaperTradingEngine();
+    // A blocked local ledger is incomplete: writing it would overwrite the cloud copy with less than it holds.
+    if (engine.ledgerBlockedReason) return fail("local_ledger_blocked", engine.ledgerBlockedReason);
+
+    const snapshot = loaded.snapshot;
+    if (!snapshot) {
+      // No cloud row yet: the first checkpoint creates it from whatever this process holds.
+      persistence = { status: "RESTORED", known: { trades: 0, opportunities: 0, updatedAtRaw: null }, reason: null };
+      return { enabled: true, status: "RESTORED", restoredTrades: 0, restoredOpportunities: 0 };
+    }
+
+    // Ledger: adopt the cloud history only when it extends the local one. Local ahead or equal: keep local.
+    const plan = planLedgerRestore(engine.getEvents(), snapshot.events);
+    if (plan === "DIVERGED") return fail("ledger_divergence", "local and cloud event histories conflict");
+    if (plan === "ADOPT") {
+      const inconsistent = validateLedgerConsistency(snapshot.trades, snapshot.events);
+      if (inconsistent) return fail("cloud_ledger_inconsistent", inconsistent);
+      savePaperLedger(snapshot.trades, snapshot.events);
+      engine.setTrades(snapshot.trades, snapshot.events);
+    }
+
+    // Opportunities: ID-union. A record missing locally is added; when both hold it, the newer updatedAt wins.
+    const localById = new Map(listPaperOpportunities().map((o) => [o.id, o]));
+    let restoredOpportunities = 0;
+    for (const cloudOpp of snapshot.opportunities) {
+      const local: PaperOpportunity | undefined = localById.get(cloudOpp.id);
+      if (!local || (cloudOpp.updatedAt ?? "") > (local.updatedAt ?? "")) {
+        savePaperOpportunity(cloudOpp);
+        restoredOpportunities++;
+      }
+    }
+
+    persistence = {
+      status: "RESTORED",
+      known: { trades: snapshot.trades.length, opportunities: snapshot.opportunities.length, updatedAtRaw: snapshot.updatedAtRaw },
+      reason: null,
+    };
+    return {
+      enabled: true,
+      status: "RESTORED",
+      restoredTrades: plan === "ADOPT" ? snapshot.trades.length : 0,
+      restoredOpportunities,
+      snapshotUpdatedAt: snapshot.updatedAt,
+    };
+  } catch (error) {
+    return fail("restore_error", error instanceof Error ? error.message : String(error));
+  }
+}
+
+export interface CheckpointOptions {
+  // Permits a checkpoint that lowers the stored trade or opportunity counts. Never set by the automatic cycle.
+  forceReset?: boolean;
+}
+
+function refuse(reason: string): false {
+  logEvent("error", "paper_state_checkpoint_refused", { reason });
+  return false;
+}
+
+export async function checkpointPaperValidationState(options: CheckpointOptions = {}): Promise<boolean> {
   if (!supabaseEnabled()) return false;
+  if (persistence.status !== "RESTORED" || !persistence.known) return refuse(`not restored (${persistence.status})`);
+
   const engine = getPaperTradingEngine();
-  const paper = await savePaperValidationSnapshot(
-    engine.getTrades(),
-    engine.getEvents(),
-    listPaperOpportunities(),
-  );
-  const settlement = await checkpointSettlementEvidence().catch(() => false);
-  return paper && settlement;
+  if (engine.ledgerBlockedReason) return refuse("local ledger is blocked");
+  const trades = engine.getTrades();
+  const events = engine.getEvents();
+  const opportunities = listPaperOpportunities();
+  const known = persistence.known;
+  if (!options.forceReset && (trades.length < known.trades || opportunities.length < known.opportunities)) {
+    return refuse(`would lower stored counts: trades ${known.trades} to ${trades.length}, opportunities ${known.opportunities} to ${opportunities.length}`);
+  }
+
+  const saved = await savePaperValidationSnapshot(trades, events, opportunities, known.updatedAtRaw);
+  if (!saved.ok) {
+    if (saved.reason === "CONFLICT") {
+      // Another writer changed the stored state since this process restored it. Restore again before writing.
+      persistence = { status: "PENDING", known: null, reason: "write_conflict" };
+      logEvent("warn", "paper_state_write_conflict", {});
+    }
+    return false;
+  }
+  persistence.known = { trades: trades.length, opportunities: opportunities.length, updatedAtRaw: saved.updatedAtRaw };
+  return checkpointSettlementEvidence().catch(() => false);
 }
 
 // Checkpoints run one at a time. Each snapshot is read when its turn comes, so an older snapshot can never land after
-// a newer one when an open, a sweep and the cycle checkpoint overlap.
+// a newer one when an open, a sweep and the cycle checkpoint overlap. A checkpoint that takes too long resolves false
+// (the cycle reports it as unavailable), while its write still finishes in order behind the queue.
+const CHECKPOINT_DEADLINE_MS = 25_000;
 let checkpointQueue: Promise<boolean> = Promise.resolve(true);
-export function checkpointPaperValidationStateSerialized(): Promise<boolean> {
-  const next = checkpointQueue.then(() => checkpointPaperValidationState()).catch(() => false);
-  checkpointQueue = next;
-  return next;
+export function checkpointPaperValidationStateSerialized(options?: CheckpointOptions): Promise<boolean> {
+  const run = checkpointQueue.then(() => checkpointPaperValidationState(options)).catch(() => false);
+  checkpointQueue = run;
+  return withDeadline(run, CHECKPOINT_DEADLINE_MS, false);
+}
+
+function withDeadline<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }

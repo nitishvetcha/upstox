@@ -16,7 +16,14 @@ export type PaperTradeStatus =
   | "SETTLED_VERIFIED"
   | "SETTLEMENT_UNVERIFIED";
 
-export type FillPriceSource = "ASK" | "BID" | "LTP_FALLBACK" | "EXCHANGE_SETTLEMENT";
+// Every status, listed once. The Record type makes the compiler reject a status added to the union but not listed here.
+const PAPER_TRADE_STATUS_KEYS: Record<PaperTradeStatus, true> = {
+  PENDING: true, OPEN: true, TARGET_HIT: true, STOPPED_OUT: true, EXPIRED: true, CLOSED: true,
+  CANCELLED: true, REJECTED: true, SETTLEMENT_PENDING: true, SETTLED_VERIFIED: true, SETTLEMENT_UNVERIFIED: true,
+};
+export const PAPER_TRADE_STATUSES = Object.keys(PAPER_TRADE_STATUS_KEYS) as PaperTradeStatus[];
+
+export type FillPriceSource = "ASK" | "BID" | "LTP_FALLBACK" | "EXCHANGE_SETTLEMENT" | "MARKET_QUOTE";
 
 export type ExitReason = "TARGET" | "STOP_LOSS" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT" | "TIME_EXIT_45M" | "EOD_SQUARE_OFF";
 
@@ -149,11 +156,17 @@ export interface PaperTrade {
   marketDataSource: string;
   executionMode: "PAPER";
   monitoring?: PaperTradeMonitoring;
+  // The opportunity this trade was opened from. Readiness joins on it; the opportunity keeps the reverse link in
+  // openedPaperTradeId. Absent on trades opened without an opportunity (manual entry).
+  opportunityId?: string | null;
 
   riskConfigSnapshot: RiskConfig;
   riskAssessmentSnapshot: RiskAssessment;
 
   settlement?: PaperTradeSettlementMetadata;
+  // Highest event sequence this trade reflects in the last committed ledger save. On load it tells committed events
+  // from a torn tail (see paperLedgerStore). Absent on ledgers written before the marker existed.
+  lastEventSequence?: number | null;
 }
 
 export interface PaperPortfolioSummary {

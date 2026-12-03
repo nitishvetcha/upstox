@@ -312,6 +312,8 @@ export async function runDailySwingPaperHook(
           });
           const linkedOpp = { ...opp, openedPaperTradeId: opened.trade.id };
           savePaperOpportunity(linkedOpp);
+          // The fill came before its signal record: name the opportunity on the trade so the evidence joins them by id.
+          engine.linkTradeToOpportunity(opened.trade.id, linkedOpp.id);
           openedOpportunityId = linkedOpp.id;
         } else {
           reason = opened.reason;

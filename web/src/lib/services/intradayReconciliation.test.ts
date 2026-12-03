@@ -101,7 +101,7 @@ describe("open -> sweep -> sync -> reconcile -> reload -> readiness", () => {
 
     // 13:20 IST: the sweep closes A at the 45-minute deadline; sync mirrors it; reconcile closes C (its trade is missing).
     // B and D have no position and are not yet at their square-off.
-    assert.equal(engine.closeDeadlineTrades(SWEEP_AT), 1);
+    assert.equal(engine.closeDeadlineTrades(SWEEP_AT).closed, 1);
     assert.equal(syncLinkedOpportunities(), 1);
     assert.equal(reconcileOptionOpportunities(SWEEP_AT), 1);
     const status = (id: string) => store.getPaperOpportunity(id)!.status;
@@ -123,17 +123,20 @@ describe("open -> sweep -> sync -> reconcile -> reload -> readiness", () => {
     assert.ok(closed.transactionCosts && closed.transactionCosts.totalCosts > 0, "the closed trade carries its costs");
     assert.equal(store.getPaperOpportunity(a.id)!.openedPaperTradeId, tradeId, "the link survives the reload");
 
-    // Readiness after the reload: the opened trade is one costed record; no row is still_open or unlinked.
+    // Readiness after the reload. The sweep exited A at the last mark, which is not a verified quote, so A is stale_exit_mark.
+    // B closed unpriced. C links to a trade the ledger does not hold: a linkage defect that blocks the verdict.
     const after = await readinessOf(reloaded.getTrades());
     const nifty = after.find((r) => r.strategy === "NIFTY_OPTIONS")!;
     const crude = after.find((r) => r.strategy === "MCX_CRUDEOIL")!;
-    assert.equal(nifty.costedLedgerRecords, 1);
+    assert.equal(nifty.costedLedgerRecords, 0);
+    assert.equal(nifty.exclusionReasons.stale_exit_mark, 1, "A exited at the 45-minute mark on the last known price");
     assert.equal(nifty.exclusionReasons.still_open, 0);
-    assert.equal(nifty.exclusionReasons.unlinked, 0);
-    assert.equal(nifty.exclusionReasons.unpriced, 2, "B and C are closed unpriced");
+    assert.equal(nifty.exclusionReasons.unpriced, 1, "B is closed unpriced");
+    assert.equal(nifty.exclusionReasons.trade_missing, 1, "C links to a trade the ledger does not hold");
+    assert.equal(nifty.linkageErrors, 1);
     assert.equal(crude.costedLedgerRecords, 0);
     assert.equal(crude.exclusionReasons.still_open, 0);
-    assert.equal(crude.exclusionReasons.unlinked, 0);
+    assert.equal(crude.linkageErrors, 0);
     assert.equal(crude.exclusionReasons.unpriced, 1, "D is closed unpriced");
   });
 });

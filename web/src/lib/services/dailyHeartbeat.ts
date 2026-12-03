@@ -106,7 +106,7 @@ export function buildDailySummary(date: string, readiness: ReadinessLine[], open
     const decided = r.wins + r.losses;
     const winRate = decided > 0 ? `${Math.round((r.wins / decided) * 100)}%` : "n/a";
     const pf = r.profitFactor === null ? "n/a" : r.profitFactor.toFixed(2);
-    return `• <b>${r.strategy}</b>: ${r.completedTrades} closed, win rate ${winRate}, net ${r.netR.toFixed(2)}R, PF ${pf} (${r.verdict})`;
+    return `• <b>${r.strategy}</b>: ${r.completedTrades} closed, win rate ${winRate}, net costed ${r.netR.toFixed(2)}R, PF ${pf} (${r.verdict})`;
   });
   const swing =
     openSwing.length === 0

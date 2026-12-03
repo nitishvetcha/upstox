@@ -85,7 +85,7 @@ describe("live PAPER_CYCLE trade reaches readiness as a costed record", () => {
       const after = nifty();
       assert.equal(after.costedLedgerRecords, 1, "costed ledger trades goes from 0 to 1");
       assert.equal(after.exclusionReasons.still_open, 0);
-      assert.equal(after.exclusionReasons.unlinked, 0);
+      assert.equal(after.linkageErrors, 0, "no record is unlinked");
     } finally {
       setOpenSnapshotProviderForTests(null);
       delete g.__upstoxPaperEngine;

@@ -37,6 +37,7 @@ import {
   evaluatePaperOpportunity,
   FILL_CONVENTION,
 } from "./services/paperOpportunityMonitor.ts";
+import type { PaperTrade } from "./paperTypes.ts";
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -571,11 +572,32 @@ describe("AN23 — Analytics", () => {
     assert.equal(summary.completedTrades, 0);
   });
 
+  // The IST calendar day `offsetDays` from today. buildDailySummary windows by IST, so these tests must too.
+  const istDay = (offsetDays = 0) => new Date(Date.now() + 5.5 * 3_600_000 + offsetDays * 86_400_000).toISOString().slice(0, 10);
+  // buildDailySummary reads performance from the ledger: a closed, costed trade and the live signal it was opened from.
+  function closedLiveSignal(base: PaperOpportunity, tradeId: string, realizedR: number, day: string) {
+    const at = `${day}T04:00:00.000Z`; // 09:30 IST, inside the IST day
+    const opp = {
+      ...base,
+      provenance: "LIVE_COLLECTOR" as const,
+      openedPaperTradeId: tradeId,
+      status: (realizedR > 0 ? "TARGET1_HIT" : "STOP_HIT") as PaperStatus,
+      realizedR,
+    } as PaperOpportunity;
+    const trade = {
+      id: tradeId, opportunityId: base.id, index: base.underlying, instrumentType: base.instrumentType,
+      strategy: base.strategyType, status: "CLOSED", exitReason: "TARGET", signalTimestamp: at, entryTimestamp: at,
+      createdAt: at, exitTimestamp: at, realizedPnL: realizedR * 1000, riskAmount: 1000,
+      transactionCosts: { totalCosts: 0 }, marketDataSource: "UPSTOX_LIVE", legs: [{ exitFillSource: "MARKET_QUOTE" }],
+    } as unknown as PaperTrade;
+    return { opp, trade };
+  }
+
   it("AN23-07: buildDailySummary — one win one loss → correct metrics", () => {
-    const today = new Date().toISOString().slice(0, 10);
-    const win = { ...makeLongCallOpp(), status: "TARGET1_HIT" as PaperStatus, realizedR: 1.5, mfeR: 1.5, maeR: 0.2 };
-    const loss = { ...makeLongPutOpp(), status: "STOP_HIT" as PaperStatus, realizedR: -1.0, mfeR: 0.3, maeR: 1.0 };
-    const summary = buildDailySummary([win, loss], today);
+    const today = istDay();
+    const win = closedLiveSignal(makeLongCallOpp(), "pt_an23_07_win", 1.5, today);
+    const loss = closedLiveSignal(makeLongPutOpp(), "pt_an23_07_loss", -1.0, today);
+    const summary = buildDailySummary([win.opp, loss.opp], today, [win.trade, loss.trade]);
     assert.equal(summary.wins, 1);
     assert.equal(summary.losses, 1);
     assert.equal(summary.completedTrades, 2);
@@ -585,8 +607,8 @@ describe("AN23 — Analytics", () => {
   });
 
   it("AN23-08: buildDailySummary — filters to today only", () => {
-    const today = new Date().toISOString().slice(0, 10);
-    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const today = istDay();
+    const yesterday = istDay(-1);
     const todayOpp = { ...makeLongCallOpp(), createdAt: `${today}T10:00:00.000Z` };
     const oldOpp = { ...makeLongCallOpp(), createdAt: `${yesterday}T10:00:00.000Z` };
     const summary = buildDailySummary([todayOpp, oldOpp], today);
@@ -594,23 +616,18 @@ describe("AN23 — Analytics", () => {
   });
 
   it("AN23-09: expectancyR equals averageR (uniform bet size)", () => {
-    const today = new Date().toISOString().slice(0, 10);
-    const wins = [1.5, 2.0, 1.2].map((r) => ({
-      ...makeLongCallOpp(),
-      status: "TARGET1_HIT" as PaperStatus,
-      realizedR: r,
-      mfeR: r,
-      maeR: 0.1,
-    }));
-    const summary = buildDailySummary(wins, today);
+    const today = istDay();
+    const closed = [1.5, 2.0, 1.2].map((r, i) => closedLiveSignal(makeLongCallOpp(), `pt_an23_09_${i}`, r, today));
+    const summary = buildDailySummary(closed.map((c) => c.opp), today, closed.map((c) => c.trade));
+    assert.equal(summary.completedTrades, 3, "a non-empty population, so the equality is not vacuous");
     assert.equal(summary.expectancyR, summary.averageR);
   });
 
   it("AN23-10: profitFactor computed correctly", () => {
-    const today = new Date().toISOString().slice(0, 10);
-    const win1 = { ...makeLongCallOpp(), status: "TARGET1_HIT" as PaperStatus, realizedR: 2.0, mfeR: 2, maeR: 0 };
-    const loss1 = { ...makeLongCallOpp(), status: "STOP_HIT" as PaperStatus, realizedR: -1.0, mfeR: 0, maeR: 1 };
-    const summary = buildDailySummary([win1, loss1], today);
+    const today = istDay();
+    const win = closedLiveSignal(makeLongCallOpp(), "pt_an23_10_win", 2.0, today);
+    const loss = closedLiveSignal(makeLongCallOpp(), "pt_an23_10_loss", -1.0, today);
+    const summary = buildDailySummary([win.opp, loss.opp], today, [win.trade, loss.trade]);
     assert.equal(summary.profitFactor, 2.0); // 2.0 / 1.0
   });
 });

@@ -101,8 +101,8 @@ describe("intraday deadline closes without a live quote", () => {
   it("closes an open trade that received no snapshot at all, through the reconciliation pass", async () => {
     const { trade, engine, cleanup } = await openTrade(MIDDAY);
     try {
-      assert.equal(engine.closeDeadlineTrades(ist("12:30")), 0, "nothing is due before 45 minutes");
-      assert.equal(engine.closeDeadlineTrades(ist("12:46")), 1);
+      assert.equal(engine.closeDeadlineTrades(ist("12:30")).closed, 0, "nothing is due before 45 minutes");
+      assert.equal(engine.closeDeadlineTrades(ist("12:46")).closed, 1);
       const closed = engine.getTrades().find((t) => t.id === trade.id)!;
       assert.equal(closed.status, "CLOSED");
       assert.equal(closed.exitReason, "TIME_EXIT_45M");
@@ -144,10 +144,10 @@ describe("intraday deadline closes without a live quote", () => {
     }
   });
 
-  it("a deadline-closed, costed UPSTOX_LIVE trade is counted in /readiness", async () => {
+  it("a deadline-closed trade is excluded from /readiness as stale_exit_mark: the sweep exits at the last mark, not a verified quote", async () => {
     const { trade, opp, engine, cleanup } = await openTrade(MIDDAY);
     try {
-      assert.equal(engine.closeDeadlineTrades(ist("12:46")), 1);
+      assert.equal(engine.closeDeadlineTrades(ist("12:46")).closed, 1);
       // The paper cycle syncs linked opportunities after closing trades. Readiness reads the synced status.
       const { syncLinkedOpportunities } = await import("./paperOpportunitySync.ts");
       assert.equal(syncLinkedOpportunities(), 1);
@@ -156,7 +156,8 @@ describe("intraday deadline closes without a live quote", () => {
       const fresh = (await import("./paperOpportunityStore.ts")).getPaperOpportunity(opp.id)!;
       const report = buildStrategyReadiness([fresh], { costedTrades: [closed], requireCostedLedger: true })
         .find((r) => r.strategy === "NIFTY_OPTIONS")!;
-      assert.equal(report.costedLedgerRecords, 1);
+      assert.equal(report.costedLedgerRecords, 0);
+      assert.equal(report.exclusionReasons.stale_exit_mark, 1);
       assert.equal(report.exclusionReasons.still_open, 0);
     } finally {
       cleanup();

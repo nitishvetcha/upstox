@@ -54,10 +54,21 @@ jobs:
           APP_BASE_URL: ${{ secrets.APP_BASE_URL }}
           SCHEDULER_TOKEN: ${{ secrets.SCHEDULER_TOKEN }}
         run: |
-          curl --fail-with-body --silent --show-error \
-            --max-time 120 \
+          # 409 means the service is already running a cycle (its in-process loop). That is a skip, not a failure.
+          STATUS=$(curl --silent --show-error --max-time 180 \
+            --output "$RUNNER_TEMP/paper-cycle.json" --write-out '%{http_code}' \
             --request POST "$APP_BASE_URL/api/automation/paper-cycle" \
-            --header "x-scheduler-token: $SCHEDULER_TOKEN"
+            --header "x-scheduler-token: $SCHEDULER_TOKEN")
+          if [ "$STATUS" = "409" ]; then
+            echo "::notice title=Paper cycle busy::The service is already running a paper cycle; this backup run skipped it."
+            exit 0
+          fi
+          if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
+            cat "$RUNNER_TEMP/paper-cycle.json" 2>/dev/null; echo
+            echo "::error title=Paper cycle failed::HTTP $STATUS"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/paper-cycle.json"; echo
 
       - name: Scan stock opportunities
         if: steps.market-gate.outputs.is_open == 'true' || github.event_name == 'workflow_dispatch'

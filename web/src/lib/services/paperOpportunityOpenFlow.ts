@@ -11,7 +11,7 @@ import { serverProvenance } from "./paperOpportunityProvenance.ts";
 import { decideOpen, publicEngineReason, type OpenDecision, type OpenFacts } from "./paperOpportunityOpen.ts";
 import { circuitBreaker } from "./portfolioCircuitBreaker.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
-import { checkpointPaperValidationStateSerialized } from "./paperValidationPersistence.ts";
+import { checkpointPaperValidationStateSerialized, paperPersistenceBlockedReason } from "./paperValidationPersistence.ts";
 import { paperPortfolioRiskContext } from "./paperPortfolioRiskContext.ts";
 import { analyze } from "../engine/strategy.ts";
 import { logEvent } from "../ops/structuredLog.ts";
@@ -24,9 +24,12 @@ export async function runOpenFlow(id: string): Promise<Response> {
   const opp = getPaperOpportunity(id);
 
   // Cheap refusals first: no market data is fetched for an opportunity that cannot be opened.
-  const earlyFacts: OpenFacts = { opp, provenance: null, hasPlan: false, planRejected: null, engine: null };
+  const earlyFacts: OpenFacts = {
+    opp, provenance: null, hasPlan: false, planRejected: null, engine: null,
+    persistenceBlocked: paperPersistenceBlockedReason(),
+  };
   const early = decideOpen(earlyFacts);
-  const pre = early.code === "NOT_FOUND" || early.code === "ALREADY_OPENED" || early.code === "NOT_OPEN" || early.code === "UNSUPPORTED";
+  const pre = early.code === "NOT_FOUND" || early.code === "ALREADY_OPENED" || early.code === "NOT_OPEN" || early.code === "UNSUPPORTED" || early.code === "PERSISTENCE_UNAVAILABLE";
   if (pre) return finish(id, early);
 
   // Claim before the first await: a concurrent request is refused here, not run in parallel. Always released below.
@@ -71,7 +74,7 @@ async function attemptOpen(id: string, opp: PaperOpportunity, earlyFacts: OpenFa
   // The paper engine re-checks freshness, position limits, sizing, the 1% risk assessment and fills.
   // Last check, in the same synchronous step as the engine call: a link written while the snapshot loaded wins.
   if (getPaperOpportunity(id)?.openedPaperTradeId) return finish(id, ALREADY_OPEN);
-  const result = ledger.processRecommendation(analysis, now);
+  const result = ledger.processRecommendation(analysis, now, undefined, { opportunityId: id });
   const facts: OpenFacts = {
     opp,
     provenance,
@@ -108,7 +111,7 @@ async function attemptCommodityOpen(id: string, opp: PaperOpportunity, earlyFact
   if (!analysis) return finish(id, decideOpen({ ...earlyFacts, opp: { ...opp, instrumentType: "UNSUPPORTED" } }));
 
   if (getPaperOpportunity(id)?.openedPaperTradeId) return finish(id, ALREADY_OPEN);
-  const result = ledger.processRecommendation(analysis, now);
+  const result = ledger.processRecommendation(analysis, now, undefined, { opportunityId: id });
   const facts: OpenFacts = {
     opp,
     provenance,

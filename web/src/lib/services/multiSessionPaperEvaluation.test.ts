@@ -992,7 +992,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       assertPersisted(engine);
     });
 
-    it("an interrupted settlement write rolls back in memory, never persists a partial settlement and blocks the ledger on restart", () => {
+    it("an interrupted settlement write rolls back in memory, leaves no torn event in the log, and settles cleanly on retry", () => {
       const { engine, id } = expiredSpread();
       const t0 = engine.getTrade(id)!;
       assert.equal(publishBhavcopy(EXPIRY, legRows(t0, ["152.40", "0.00"])).result.status, "SUCCESS");
@@ -1010,24 +1010,23 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       assert.deepEqual([mem.exitPrice, mem.realizedPnL, mem.settlement], [null, null, undefined]);
       assert.ok(mem.legs.every((l) => l.exitPrice === null && l.exitFillSource === null));
 
-      // Disk: the snapshot never shows a settled leg; the append-only log ran one event ahead (torn write).
+      // Disk: the snapshot never shows a settled leg, and the failed save truncated the log back to its last committed event.
       const disk = (JSON.parse(readIf("trades.json")!) as PaperTrade[]).find((x) => x.id === id)!;
       assert.equal(disk.status, "SETTLEMENT_PENDING");
       assert.ok(disk.legs.every((l) => l.exitPrice === null));
-      assert.equal(JSON.parse(readIf("events.jsonl")!.trim().split("\n").at(-1)!).event, "PAPER_TRADE_SETTLED_VERIFIED");
+      assert.equal(JSON.parse(readIf("events.jsonl")!.trim().split("\n").at(-1)!).event, "PAPER_TRADE_SETTLEMENT_PENDING", "no uncommitted settlement event is left in the log");
       assert.equal(fs.readdirSync(h.ledgerDir).filter((f) => f.includes(".tmp-")).length, 1, "the crashed write's temp file is left behind");
 
-      // The running process refuses further writes until the ledger is inspected.
+      // The fault was one-shot, so the retry settles and commits cleanly.
       const retry = engine.settlePendingTrades(EXPIRY, settleOpts(at(T.s3Bhav, 60)));
-      assert.match(retry.errors[0]!, /^LEDGER_PERSIST_FAILED: events\.jsonl does not match the expected ledger event sequence/);
-      assert.equal(engine.getTrade(id)!.status, "SETTLEMENT_PENDING");
+      assert.deepEqual(retry.errors, []);
+      assert.equal(engine.getTrade(id)!.status, "SETTLED_VERIFIED");
+      assert.equal(JSON.parse(readIf("events.jsonl")!.trim().split("\n").at(-1)!).event, "PAPER_TRADE_SETTLED_VERIFIED");
+      assert.equal(loadPaperLedger(h.ledgerDir).error, null);
 
-      // Restart: fail-closed; nothing is rewritten.
-      const bytes = ledgerBytes();
-      assert.equal(loadPaperLedger(h.ledgerDir).error, `settlement pending trade ${id} has settled verified event`);
+      // Restart: the settled trade is terminal, and the ledger loads without quarantining anything.
       const restarted = startSession();
-      assert.match(restarted.processRecommendation(strategyApproval("nifty", T.s4Open), T.s4Open).reason, /^LEDGER_UNAVAILABLE: settlement pending trade .* has settled verified event$/);
-      assert.deepEqual(ledgerBytes(), bytes);
+      assert.equal(restarted.getTrade(id)!.status, "SETTLED_VERIFIED");
     });
   });
 

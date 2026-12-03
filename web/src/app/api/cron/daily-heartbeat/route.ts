@@ -5,7 +5,7 @@ import { timingSafeEqual, createHash } from "node:crypto";
 import { runDailyHeartbeat, type ReadinessLine, type OpenSwingLine } from "../../../../lib/services/dailyHeartbeat.ts";
 import { sendTelegramMessage } from "../../../../lib/services/notificationService.ts";
 import { listPaperOpportunities } from "../../../../lib/services/paperOpportunityStore.ts";
-import { buildStrategyReadiness } from "../../../../lib/services/strategyReadiness.ts";
+import { currentPaperReadiness } from "../../../../lib/services/strategyReadiness.ts";
 import { getPaperTradingEngine } from "../../../../lib/services/paperStore.ts";
 import { SWING_PAPER_STRATEGY_KEY } from "../../../../lib/services/swingPaperEodRunner.ts";
 import { tokenStatus } from "../../../../lib/services/upstoxAuth.ts";
@@ -23,10 +23,7 @@ export async function POST(request: Request) {
   const result = await runDailyHeartbeat(now, {
     tokenStatus: async () => (await tokenStatus(now)).status,
     readiness: async (): Promise<ReadinessLine[]> =>
-      buildStrategyReadiness(listPaperOpportunities(), {
-        costedTrades: getPaperTradingEngine().getTrades(),
-        requireCostedLedger: true,
-      }).map((r) => ({
+      currentPaperReadiness(listPaperOpportunities(), getPaperTradingEngine().getTrades()).strategies.map((r) => ({
         strategy: r.strategy,
         completedTrades: r.completedTrades,
         wins: r.wins,

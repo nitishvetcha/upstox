@@ -2,8 +2,26 @@
 // This module deliberately cannot approve real-money trading. Its only positive
 // verdict means that a strategy has earned a human review after enough verified
 // paper observations; it is not a profitability claim or investment advice.
-import { TERMINAL_STATES, type PaperOpportunity } from "./paperOpportunityStore.ts";
+//
+// Costed evidence is classified by readinessPopulation.ts: the ledger trade is the record, its signal supplies the
+// setup and regime, and the realized R is the net, costed R of the ledger.
+import type { PaperOpportunity } from "./paperOpportunityStore.ts";
+import { TERMINAL_STATES } from "./paperStatus.ts";
 import type { PaperTrade } from "../paperTypes.ts";
+import {
+  classifyPopulation,
+  countBefore,
+  EXCLUSION_REASONS,
+  LINKAGE_ERRORS,
+  READINESS_STRATEGIES,
+  categoryOfOpportunity,
+  type ExclusionReason,
+  type PopulationWindow,
+  type ReadinessStrategy,
+} from "./readinessPopulation.ts";
+import { EXEC_V1_EFFECTIVE_FROM } from "./executionFilters.ts";
+
+export { EXCLUSION_REASONS, type ExclusionReason, type ReadinessStrategy };
 
 export const PAPER_READINESS_REQUIREMENTS = {
   // Human-capital review requires a meaningful sample for each isolated market/setup.
@@ -17,7 +35,6 @@ export const PAPER_READINESS_REQUIREMENTS = {
   setupQuarantineTrades: 30,
 } as const;
 
-export type ReadinessStrategy = "EQUITY_STOCKS" | "NIFTY_OPTIONS" | "BANKNIFTY_OPTIONS" | "OTHER_INDEX_OPTIONS" | "MCX_CRUDEOIL" | "MCX_NATURALGAS" | "MCX_GOLDM" | "MCX_SILVERM";
 export type PaperReadinessVerdict = "INSUFFICIENT_EVIDENCE" | "HOLD" | "PAPER_EVIDENCE_SUFFICIENT";
 
 export interface StrategyReadinessReport {
@@ -27,6 +44,8 @@ export interface StrategyReadinessReport {
   excludedRecords: number;
   exclusionReasons: Record<ExclusionReason, number>;
   costedLedgerRecords: number;
+  // Records the evidence cannot trace (trade_missing + orphan_trade). Any non-zero value blocks the verdict.
+  linkageErrors: number;
   wins: number;
   losses: number;
   netR: number;
@@ -51,77 +70,66 @@ export interface SetupEvidence {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-function categoryOf(opp: PaperOpportunity): ReadinessStrategy | null {
-  const underlying = opp.underlying.trim().toUpperCase();
-  if (opp.instrumentType === "STOCK") return "EQUITY_STOCKS";
-  if (underlying === "CRUDEOIL") return "MCX_CRUDEOIL";
-  if (underlying === "NATURALGAS") return "MCX_NATURALGAS";
-  if (underlying === "GOLDM") return "MCX_GOLDM";
-  if (underlying === "SILVERM") return "MCX_SILVERM";
-  if (underlying === "NIFTY") return "NIFTY_OPTIONS";
-  if (underlying === "BANKNIFTY") return "BANKNIFTY_OPTIONS";
-  return "OTHER_INDEX_OPTIONS";
+// One verified outcome, whichever source it came from.
+interface EvidenceRecord {
+  id: string;
+  setup: string;
+  regime: string | null;
+  realizedR: number;
+  sortKey: string;
 }
 
-function isVerifiedCompletedLivePaper(opp: PaperOpportunity): boolean {
-  // Manual, fixture, mock, stale, and legacy records must never build a case
-  // for promotion. The collector stamps a provenance field specifically for
-  // this purpose.
-  return opp.provenance === "LIVE_COLLECTOR" &&
-    opp.source === "LIVE" &&
-    opp.status !== "EOD_UNPRICED" &&
-    TERMINAL_STATES.includes(opp.status) &&
-    typeof opp.realizedR === "number" &&
-    Number.isFinite(opp.realizedR);
-}
-
-function isClosedCostedLiveTrade(trade: PaperTrade | undefined): trade is PaperTrade {
-  return !!trade &&
-    trade.marketDataSource === "UPSTOX_LIVE" &&
-    trade.exitTimestamp !== null &&
-    typeof trade.realizedPnL === "number" && Number.isFinite(trade.realizedPnL) &&
-    typeof trade.riskAmount === "number" && Number.isFinite(trade.riskAmount) && trade.riskAmount > 0 &&
-    trade.transactionCosts !== null && trade.transactionCosts !== undefined;
-}
-
-// Why a record is not a costed ledger trade. Each excluded record has exactly one reason.
-export const EXCLUSION_REASONS = ["non_live", "still_open", "unpriced", "unlinked", "missing_costs"] as const;
-export type ExclusionReason = (typeof EXCLUSION_REASONS)[number];
-
-function exclusionOf(opp: PaperOpportunity, tradesById: Map<string, PaperTrade>): ExclusionReason {
-  if (opp.provenance !== "LIVE_COLLECTOR" || opp.source !== "LIVE") return "non_live";
-  const trade = opp.openedPaperTradeId ? tradesById.get(opp.openedPaperTradeId) : undefined;
-  if (!TERMINAL_STATES.includes(opp.status) || (trade && trade.exitTimestamp === null)) return "still_open";
-  if (opp.status === "EOD_UNPRICED" || typeof opp.realizedR !== "number") return "unpriced";
-  if (!trade) return "unlinked";
-  if (trade.marketDataSource !== "UPSTOX_LIVE") return "non_live";
-  return "missing_costs";
-}
-
-export interface ReadinessEvidenceOptions {
+export interface ReadinessEvidenceOptions extends PopulationWindow {
+  // The paper trade ledger. Every trade stays linkable: the window applies to each record, not to the ledger.
   costedTrades?: PaperTrade[];
   // The operator-facing API sets this true. Kept optional only so historic,
   // pure unit tests can continue to exercise the aggregation math directly.
   requireCostedLedger?: boolean;
 }
 
-function maxDrawdownR(records: PaperOpportunity[]): number {
+// The one readiness entry point. /readiness and the daily heartbeat both call it, with the same window.
+export function buildPaperReadinessReport(input: {
+  opportunities: PaperOpportunity[];
+  trades: PaperTrade[];
+  from?: string | null;
+  to?: string | null;
+}): StrategyReadinessReport[] {
+  return buildStrategyReadiness(input.opportunities, {
+    costedTrades: input.trades,
+    requireCostedLedger: true,
+    from: input.from,
+    to: input.to,
+  });
+}
+
+// The live readiness view. /readiness, the daily heartbeat and the daily summary all read evidence through it, so the
+// exec-v1 window (keyed on each trade's entry) applies identically everywhere. Rows before the window are counted, not mixed in.
+export function currentPaperReadiness(opportunities: PaperOpportunity[], trades: PaperTrade[]) {
+  const cutoff = EXEC_V1_EFFECTIVE_FROM;
+  return {
+    cutoff,
+    strategies: buildPaperReadinessReport({ opportunities, trades, from: cutoff }),
+    legacyPreExecV1: countBefore({ opportunities, trades, cutoff }),
+  };
+}
+
+function maxDrawdownR(records: EvidenceRecord[]): number {
   let running = 0;
   let peak = 0;
   let maxDrawdown = 0;
-  for (const record of [...records].sort((a, b) => (a.closedAt ?? a.updatedAt).localeCompare(b.closedAt ?? b.updatedAt))) {
-    running += record.realizedR!;
+  for (const record of [...records].sort((a, b) => a.sortKey.localeCompare(b.sortKey))) {
+    running += record.realizedR;
     peak = Math.max(peak, running);
     maxDrawdown = Math.max(maxDrawdown, peak - running);
   }
   return r2(maxDrawdown);
 }
 
-function setupEvidence(records: PaperOpportunity[]): SetupEvidence[] {
-  const groups = new Map<string, PaperOpportunity[]>();
-  for (const record of records) groups.set(record.strategyType, [...(groups.get(record.strategyType) ?? []), record]);
+function setupEvidence(records: EvidenceRecord[]): SetupEvidence[] {
+  const groups = new Map<string, EvidenceRecord[]>();
+  for (const record of records) groups.set(record.setup, [...(groups.get(record.setup) ?? []), record]);
   return Array.from(groups.entries()).map(([setup, items]) => {
-    const values = items.map((item) => item.realizedR!);
+    const values = items.map((item) => item.realizedR);
     const profit = values.filter((value) => value > 0).reduce((sum, value) => sum + value, 0);
     const loss = Math.abs(values.filter((value) => value < 0).reduce((sum, value) => sum + value, 0));
     return {
@@ -139,53 +147,77 @@ function setupEvidence(records: PaperOpportunity[]): SetupEvidence[] {
   }).sort((a, b) => b.completedTrades - a.completedTrades || b.netR - a.netR);
 }
 
+// Opportunity-only verified records, used when no ledger is supplied (historic pure unit tests).
+function isVerifiedCompletedLivePaper(opp: PaperOpportunity): boolean {
+  // Manual, fixture, mock, stale, and legacy records must never build a case
+  // for promotion. The collector stamps a provenance field specifically for
+  // this purpose.
+  return opp.provenance === "LIVE_COLLECTOR" &&
+    opp.source === "LIVE" &&
+    opp.status !== "EOD_UNPRICED" &&
+    TERMINAL_STATES.includes(opp.status) &&
+    typeof opp.realizedR === "number" &&
+    Number.isFinite(opp.realizedR);
+}
+
 export function buildStrategyReadiness(opportunities: PaperOpportunity[], options: ReadinessEvidenceOptions = {}): StrategyReadinessReport[] {
-  const tradesById = new Map((options.costedTrades ?? []).map((trade) => [trade.id, trade]));
-  const strategies: ReadinessStrategy[] = ["EQUITY_STOCKS", "NIFTY_OPTIONS", "BANKNIFTY_OPTIONS", "OTHER_INDEX_OPTIONS", "MCX_CRUDEOIL", "MCX_NATURALGAS", "MCX_GOLDM", "MCX_SILVERM"];
-  return strategies.map((strategy) => {
-    const all = opportunities.filter((opp) => categoryOf(opp) === strategy);
-    const baseVerified = all.filter(isVerifiedCompletedLivePaper);
-    const costedRecords = baseVerified.flatMap((opp) => {
-      const trade = opp.openedPaperTradeId ? tradesById.get(opp.openedPaperTradeId) : undefined;
-      if (!isClosedCostedLiveTrade(trade)) return [];
-      // R is derived from the net, costed ledger P&L rather than the simpler
-      // opportunity monitor's gross price movement.
-      return [{ ...opp, realizedR: r2(trade.realizedPnL! / trade.riskAmount), closedAt: trade.exitTimestamp! }];
-    });
-    const verifiedRecords = options.requireCostedLedger ? costedRecords : baseVerified;
-    const costedIds = new Set(costedRecords.map((record) => record.id));
+  const population = classifyPopulation({
+    opportunities,
+    trades: options.costedTrades ?? [],
+    from: options.from,
+    to: options.to,
+  });
+  return READINESS_STRATEGIES.map((strategy) => {
+    const records = population.filter((record) => record.strategy === strategy);
+    const costed = records.filter((record) => record.outcome.kind === "COSTED");
     const exclusionReasons = Object.fromEntries(EXCLUSION_REASONS.map((reason) => [reason, 0])) as Record<ExclusionReason, number>;
-    for (const opp of all) if (!costedIds.has(opp.id)) exclusionReasons[exclusionOf(opp, tradesById)]++;
-    const recordsBySetup = new Map<string, PaperOpportunity[]>();
-    for (const record of verifiedRecords) {
-      recordsBySetup.set(record.strategyType, [...(recordsBySetup.get(record.strategyType) ?? []), record]);
+    for (const record of records) {
+      if (record.outcome.kind === "EXCLUDED") exclusionReasons[record.outcome.reason]++;
     }
+
+    let evidence: EvidenceRecord[];
+    if (options.requireCostedLedger) {
+      evidence = costed.map((record) => {
+        const outcome = record.outcome as { realizedR: number; closedAt: string };
+        return { id: record.trade!.id, setup: record.setup, regime: record.regime, realizedR: outcome.realizedR, sortKey: outcome.closedAt };
+      });
+    } else {
+      evidence = opportunities
+        .filter((opp) => categoryOfOpportunity(opp) === strategy && isVerifiedCompletedLivePaper(opp))
+        .map((opp) => ({ id: opp.id, setup: opp.strategyType, regime: opp.regime, realizedR: opp.realizedR!, sortKey: opp.closedAt ?? opp.updatedAt }));
+    }
+
     // New or modified setups must earn a 30-trade observation sample before
     // their results can improve a wider strategy score. This prevents one good
     // early streak from being treated as evidence for the whole strategy.
-    const records = verifiedRecords.filter((record) =>
-      (recordsBySetup.get(record.strategyType)?.length ?? 0) >= PAPER_READINESS_REQUIREMENTS.setupQuarantineTrades,
-    );
-    const quarantinedTrades = verifiedRecords.length - records.length;
-    const rs = records.map((record) => record.realizedR!);
+    const setupCounts = new Map<string, number>();
+    for (const record of evidence) setupCounts.set(record.setup, (setupCounts.get(record.setup) ?? 0) + 1);
+    const verified = evidence.filter((record) => (setupCounts.get(record.setup) ?? 0) >= PAPER_READINESS_REQUIREMENTS.setupQuarantineTrades);
+    const quarantinedTrades = evidence.length - verified.length;
+
+    const rs = verified.map((record) => record.realizedR);
     const wins = rs.filter((r) => r > 0).length;
     const losses = rs.filter((r) => r < 0).length;
     const grossProfit = rs.filter((r) => r > 0).reduce((sum, r) => sum + r, 0);
     const grossLoss = Math.abs(rs.filter((r) => r < 0).reduce((sum, r) => sum + r, 0));
     const netR = r2(rs.reduce((sum, r) => sum + r, 0));
     const profitFactor = grossLoss > 0 ? r2(grossProfit / grossLoss) : null;
-    const drawdown = maxDrawdownR(records);
-    const distinctRegimes = Array.from(new Set(records.map((record) => record.regime).filter((regime) => regime && regime !== "UNCLASSIFIED"))).sort();
+    const drawdown = maxDrawdownR(verified);
+    const distinctRegimes = Array.from(new Set(verified.map((record) => record.regime).filter((regime): regime is string => !!regime && regime !== "UNCLASSIFIED"))).sort();
+    const linkageErrors = LINKAGE_ERRORS.reduce((sum, reason) => sum + exclusionReasons[reason], 0);
     const blockers: string[] = [];
 
     if (quarantinedTrades > 0) {
       blockers.push(`${quarantinedTrades} verified outcome(s) remain in the ${PAPER_READINESS_REQUIREMENTS.setupQuarantineTrades}-trade setup quarantine`);
     }
-    if (options.requireCostedLedger && costedRecords.length === 0) {
+    if (linkageErrors > 0) {
+      blockers.push(`${linkageErrors} linkage error(s): trades or signals the evidence cannot trace (trade_missing, orphan_trade)`);
+    }
+    if (options.requireCostedLedger && costed.length === 0) {
       blockers.push("No closed, costed UPSTOX_LIVE ledger trades are linked to this strategy");
     }
-    if (records.length < PAPER_READINESS_REQUIREMENTS.minimumCompletedTrades) {
-      blockers.push(`${records.length}/${PAPER_READINESS_REQUIREMENTS.minimumCompletedTrades} verified completed live-paper trades`);
+    if (verified.length < PAPER_READINESS_REQUIREMENTS.minimumCompletedTrades) {
+      blockers.push(`${verified.length}/${PAPER_READINESS_REQUIREMENTS.minimumCompletedTrades} verified completed live-paper trades`);
     }
     if (profitFactor === null || profitFactor < PAPER_READINESS_REQUIREMENTS.minimumProfitFactor) {
       blockers.push(`Profit factor ${profitFactor?.toFixed(2) ?? "N/A"} is below ${PAPER_READINESS_REQUIREMENTS.minimumProfitFactor.toFixed(2)}`);
@@ -196,7 +228,7 @@ export function buildStrategyReadiness(opportunities: PaperOpportunity[], option
       blockers.push(`${distinctRegimes.length}/${PAPER_READINESS_REQUIREMENTS.minimumDistinctRegimes} distinct verified market regimes`);
     }
 
-    const verdict: PaperReadinessVerdict = records.length < PAPER_READINESS_REQUIREMENTS.minimumCompletedTrades
+    const verdict: PaperReadinessVerdict = verified.length < PAPER_READINESS_REQUIREMENTS.minimumCompletedTrades
       ? "INSUFFICIENT_EVIDENCE"
       : blockers.length > 0 ? "HOLD" : "PAPER_EVIDENCE_SUFFICIENT";
     const nextRequirement = verdict === "PAPER_EVIDENCE_SUFFICIENT"
@@ -205,19 +237,20 @@ export function buildStrategyReadiness(opportunities: PaperOpportunity[], option
 
     return {
       strategy,
-      completedTrades: records.length,
+      completedTrades: verified.length,
       quarantinedTrades,
-      excludedRecords: all.length - verifiedRecords.length,
+      excludedRecords: records.length - evidence.length,
       exclusionReasons,
-      costedLedgerRecords: costedRecords.length,
+      costedLedgerRecords: costed.length,
+      linkageErrors,
       wins,
       losses,
       netR,
-      averageR: records.length ? r2(netR / records.length) : null,
+      averageR: verified.length ? r2(netR / verified.length) : null,
       profitFactor,
       maxDrawdownR: drawdown,
       distinctRegimes,
-      setups: setupEvidence(verifiedRecords),
+      setups: setupEvidence(evidence),
       verdict,
       blockers,
       nextRequirement,

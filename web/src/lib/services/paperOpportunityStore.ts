@@ -12,6 +12,12 @@ import {
   deleteOpportunityFromSqlite,
   syncFlatFilesToSqlite,
 } from "./sqliteLedger.ts";
+import { TERMINAL_STATES } from "./paperStatus.ts";
+import { classifyPopulation, inWindow, istDayWindow } from "./readinessPopulation.ts";
+import { EXEC_V1_EFFECTIVE_FROM } from "./executionFilters.ts";
+import type { PaperTrade } from "../paperTypes.ts";
+
+export { TERMINAL_STATES };
 
 function getDir() {
   return (
@@ -42,18 +48,6 @@ export type PaperStatus =
   // Session ended but no verified LIVE price was captured that session: closed WITHOUT a price.
   // Never priced from END_OF_DAY quotes; excluded from win/loss and R statistics.
   | "EOD_UNPRICED";
-
-export const TERMINAL_STATES: PaperStatus[] = [
-  "TARGET1_HIT",
-  "TARGET2_HIT",
-  "STOP_HIT",
-  "EXPIRED",
-  "INVALIDATED",
-  "EOD_EXIT",
-  "TIME_EXIT_45M",
-  "MANUAL_CLOSE",
-  "EOD_UNPRICED",
-];
 
 // ── Provenance ────────────────────────────────────────────────────────────────
 // All records created before live collection began on 2026-10-15 IST are seed/test fixtures
@@ -476,47 +470,46 @@ export interface DailySummary {
   averageMaeR: number | null;
 }
 
+// One IST calendar day. Signal counts group by creation time. Performance is the net, costed R of the same readiness
+// population /readiness uses, so the two views agree on what a completed trade is.
 export function buildDailySummary(
   opps: PaperOpportunity[],
   date: string,
+  trades: PaperTrade[] = [],
 ): DailySummary {
-  const dayOpps = opps.filter((o) => o.createdAt.startsWith(date));
+  const window = istDayWindow(date);
+  const dayOpps = window ? opps.filter((o) => inWindow(o.createdAt, window)) : [];
   const open = dayOpps.filter((o) => o.status === "OPEN").length;
   const t1 = dayOpps.filter((o) => o.status === "TARGET1_HIT").length;
   const t2 = dayOpps.filter((o) => o.status === "TARGET2_HIT").length;
   const stop = dayOpps.filter((o) => o.status === "STOP_HIT").length;
   const expired = dayOpps.filter((o) => o.status === "EXPIRED").length;
   const invalidated = dayOpps.filter((o) => o.status === "INVALIDATED").length;
-  // Priced exits (EOD_EXIT, TIME_EXIT_45M) are win/loss by realized R. EOD_UNPRICED has no price → excluded.
-  const eodExits = dayOpps.filter((o) => isPricedExit(o.status));
-  const eodWins = eodExits.filter((o) => (o.realizedR ?? 0) > 0).length;
 
-  const wins = t1 + t2 + eodWins;
-  const losses = stop + expired + invalidated + (eodExits.length - eodWins);
+  // Evidence starts at the exec-v1 window, the same cutoff /readiness uses. A day before it carries no evidence.
+  const evidenceFrom = window && Date.parse(window.from) > Date.parse(EXEC_V1_EFFECTIVE_FROM) ? window.from : EXEC_V1_EFFECTIVE_FROM;
+  const costed = window
+    ? classifyPopulation({ opportunities: opps, trades, from: evidenceFrom, to: window.to }).flatMap((record) =>
+        record.outcome.kind === "COSTED"
+          ? [{ opportunity: record.opportunity, realizedR: record.outcome.realizedR }]
+          : [],
+      )
+    : [];
+  const rs = costed.map((c) => c.realizedR);
+  const winRs = rs.filter((r) => r > 0);
+  const lossRs = rs.filter((r) => r <= 0).map((r) => Math.abs(r));
+  const wins = winRs.length;
+  const losses = lossRs.length;
   const completed = wins + losses;
 
   const label = sampleSizeLabel(completed);
-  const completedOpps = dayOpps.filter((o) =>
-    TERMINAL_STATES.includes(o.status) && o.status !== "EOD_UNPRICED",
-  );
-
-  const rs = completedOpps
-    .map((o) => o.realizedR)
-    .filter((r): r is number => r !== null);
-  const avgR = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null;
-  const expectancy = avgR; // E[R] = avgR when uniform bet size
-  const winRs = completedOpps
-    .filter((o) => (o.realizedR ?? 0) > 0)
-    .map((o) => o.realizedR!);
-  const lossRs = completedOpps
-    .filter((o) => (o.realizedR ?? 0) <= 0)
-    .map((o) => Math.abs(o.realizedR!));
+  const avgR = completed > 0 ? rs.reduce((a, b) => a + b, 0) / completed : null;
   const grossProfit = winRs.reduce((a, b) => a + b, 0);
   const grossLoss = lossRs.reduce((a, b) => a + b, 0);
   const pf = grossLoss > 0 ? grossProfit / grossLoss : null;
 
-  const mfeRs = completedOpps.map((o) => o.mfeR).filter((v): v is number => v !== null);
-  const maeRs = completedOpps.map((o) => o.maeR).filter((v): v is number => v !== null);
+  const mfeRs = costed.map((c) => c.opportunity?.mfeR).filter((v): v is number => typeof v === "number");
+  const maeRs = costed.map((c) => c.opportunity?.maeR).filter((v): v is number => typeof v === "number");
 
   return {
     date,
@@ -534,8 +527,8 @@ export function buildDailySummary(
     completedTrades: completed,
     sampleSizeLabel: label,
     winRate: completed > 0 ? wins / completed : null,
-    averageR: completed > 0 ? avgR : null,
-    expectancyR: completed > 0 ? expectancy : null,
+    averageR: avgR,
+    expectancyR: avgR, // E[R] = avgR when uniform bet size
     profitFactor: completed > 0 ? pf : null,
     averageMfeR: mfeRs.length > 0 ? mfeRs.reduce((a, b) => a + b, 0) / mfeRs.length : null,
     averageMaeR: maeRs.length > 0 ? maeRs.reduce((a, b) => a + b, 0) / maeRs.length : null,

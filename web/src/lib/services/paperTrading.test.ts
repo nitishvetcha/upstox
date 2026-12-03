@@ -170,7 +170,8 @@ test("12. Lifecycle: Stop Loss Execution", () => {
   });
 
   const updated = engine.evaluateOpenTrades(crashSnapshot, new Date(MIDDAY.getTime() + 60_000));
-  assert.equal(updated.length, 1);
+  assert.equal(updated.ok, true);
+  assert.equal(updated.trades.length, 1);
   assert.equal(trade.status, "STOPPED_OUT");
   assert.equal(trade.exitReason, "STOP_LOSS");
   assert.ok((trade.realizedPnL ?? 0) < 0);
@@ -194,7 +195,8 @@ test("13. Lifecycle: Target Hit Execution", () => {
   });
 
   const updated = engine.evaluateOpenTrades(surgeSnapshot, new Date(MIDDAY.getTime() + 60_000));
-  assert.equal(updated.length, 1);
+  assert.equal(updated.ok, true);
+  assert.equal(updated.trades.length, 1);
   assert.equal(trade.status, "TARGET_HIT");
   assert.equal(trade.exitReason, "TARGET");
   assert.equal(trade.targetReached, 1);
@@ -214,7 +216,8 @@ test("14. Lifecycle: Expiry Execution (Phase 2.3.14 — transitions to SETTLEMEN
   const postExpiryTime = new Date(`${trade.expiry}T16:00:00+05:30`);
   const updated = engine.evaluateOpenTrades(snapshot, postExpiryTime);
 
-  assert.equal(updated.length, 1);
+  assert.equal(updated.ok, true);
+  assert.equal(updated.trades.length, 1);
   assert.equal(trade.status, "SETTLEMENT_PENDING");
   assert.equal(trade.exitPrice, null, "no fabricated exit price");
   assert.equal(trade.realizedPnL, null, "no premature P&L realization");

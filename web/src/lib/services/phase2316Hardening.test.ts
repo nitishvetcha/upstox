@@ -268,7 +268,8 @@ describe("Phase 2.3.16 Hardening Verification Suite", () => {
       rolledSnap.expiry = "2026-11-03";
       const updated = engine.evaluateOpenTrades(rolledSnap, now);
 
-      assert.equal(updated.length, 1);
+      assert.equal(updated.ok, true);
+      assert.equal(updated.trades.length, 1);
       assert.equal(trade.status, "SETTLEMENT_PENDING");
       // Current mark preserved, not corrupted with rolled-over prices
       assert.equal(trade.currentPrice, 100);

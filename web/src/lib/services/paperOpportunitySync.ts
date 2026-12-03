@@ -12,29 +12,55 @@ import { intradayTimeExit } from "../paperEngine.ts";
 import { isMultiDaySwingStrategy } from "./paperOpportunityMonitor.ts";
 import type { PaperTradeStatus } from "../paperTypes.ts";
 
-const TRADE_TO_OPPORTUNITY: Partial<Record<PaperTradeStatus, PaperStatus>> = {
-  TARGET_HIT: "TARGET1_HIT",
-  STOPPED_OUT: "STOP_HIT",
-  EXPIRED: "EXPIRED",
-  CLOSED: "EOD_EXIT",
+// What each trade status means for its opportunity. Every PaperTradeStatus has an explicit decision: the Record type
+// makes the compiler reject a status that has none.
+//   WAIT: not closed yet, so the opportunity stays as it is.
+//   BY_EXIT_REASON: a closed trade is labelled by how it closed.
+type TradeSyncDecision = { to: PaperStatus } | "WAIT" | "BY_EXIT_REASON";
+export const TRADE_STATUS_SYNC: Record<PaperTradeStatus, TradeSyncDecision> = {
+  PENDING: "WAIT",
+  OPEN: "WAIT",
+  SETTLEMENT_PENDING: "WAIT", // expired contract awaiting the settlement pipeline: no exit price yet
+  TARGET_HIT: { to: "TARGET1_HIT" },
+  STOPPED_OUT: { to: "STOP_HIT" },
+  EXPIRED: { to: "EXPIRED" },
+  CLOSED: "BY_EXIT_REASON",
+  SETTLED_VERIFIED: { to: "EXPIRED" }, // settled at the exchange: its realized R is the settled P&L
+  SETTLEMENT_UNVERIFIED: { to: "EOD_UNPRICED" }, // settlement could not be verified: no price and no R
+  CANCELLED: { to: "INVALIDATED" },
+  REJECTED: { to: "INVALIDATED" },
 };
 
 // A CLOSED trade is labelled by how it closed: the 45-minute theta exit and the operator's manual close keep their own
 // statuses; an end-of-day square-off (and any other CLOSED close) maps to EOD_EXIT.
 export function opportunityStatusForTrade(trade: { status: PaperTradeStatus; exitReason: string | null }): PaperStatus | undefined {
-  if (trade.status === "CLOSED" && trade.exitReason === "TIME_EXIT_45M") return "TIME_EXIT_45M";
-  if (trade.status === "CLOSED" && trade.exitReason === "MANUAL_CLOSE") return "MANUAL_CLOSE";
-  return TRADE_TO_OPPORTUNITY[trade.status];
+  const decision = TRADE_STATUS_SYNC[trade.status];
+  if (decision === "WAIT") return undefined;
+  if (decision === "BY_EXIT_REASON") {
+    if (trade.exitReason === "TIME_EXIT_45M") return "TIME_EXIT_45M";
+    if (trade.exitReason === "MANUAL_CLOSE") return "MANUAL_CLOSE";
+    return "EOD_EXIT";
+  }
+  return decision.to;
 }
 
 // The linked PaperTrade is the authority for an opportunity's outcome: its status and costed realized R are mirrored
 // onto the opportunity, even if the opportunity was already terminal. Idempotent: a synced opportunity is skipped.
+// A trade that names an opportunity (trade.opportunityId) repairs an opportunity whose reverse link was lost.
 export function syncLinkedOpportunities(): number {
   const trades = new Map(getPaperTradingEngine().getTrades().map((t) => [t.id, t]));
+  const claimedBy = new Map<string, string>();
+  for (const trade of trades.values()) if (trade.opportunityId) claimedBy.set(trade.opportunityId, trade.id);
   let synced = 0;
   for (const opp of listPaperOpportunities()) {
-    if (!opp.openedPaperTradeId) continue;
-    const trade = trades.get(opp.openedPaperTradeId);
+    let linkId = opp.openedPaperTradeId ?? null;
+    if (!linkId) {
+      const claimant = claimedBy.get(opp.id);
+      if (!claimant) continue;
+      updatePaperOpportunity(opp.id, { openedPaperTradeId: claimant });
+      linkId = claimant;
+    }
+    const trade = trades.get(linkId);
     const status = trade ? opportunityStatusForTrade(trade) : undefined;
     if (!trade || !status) continue;
     const realizedR = trade.realizedPnL !== null && trade.riskAmount > 0

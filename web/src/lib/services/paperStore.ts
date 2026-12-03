@@ -12,6 +12,7 @@ export function getPaperTradingEngine(): PaperTradingEngine {
     const ledger = loadPaperLedger();
     if (ledger.error) logEvent("error", "paper_ledger_load_failed", { reason: ledger.error });
     else if (ledger.recoveredFromBackup) logEvent("warn", "paper_ledger_recovered_from_backup", {});
+    if (ledger.quarantinedEvents > 0) logEvent("warn", "paper_ledger_torn_events_quarantined", { events: ledger.quarantinedEvents });
     // allowMock: false: a MOCK snapshot can never open a trade in the real ledger.
     const engine = new PaperTradingEngine(undefined, {
       allowMock: false,
