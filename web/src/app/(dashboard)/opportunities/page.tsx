@@ -5,7 +5,9 @@ export const dynamic = "force-dynamic";
 import { evaluateOptionsOpportunity, validateSpreadIntegrity } from "@/lib/engine/opportunityEngine";
 import { scanStocks } from "@/lib/engine/stockOpportunityEngine";
 import { POSITIONAL_RETIRED_NOTE } from "@/lib/engine/positionalTrend";
-import { getOpportunitiesSWR, computeAlternativeScenario } from "@/lib/services/opportunitiesCache";
+import { getOpportunitiesSWR, computeAlternativeScenario, type OpportunitiesDataPayload } from "@/lib/services/opportunitiesCache";
+import { getAccessToken } from "@/lib/services/upstoxAuth";
+import { fetchOptionLtps, instrumentKeysOf, withLiveLtp } from "@/lib/services/liveOptionLtp";
 import Link from "next/link";
 import { listOpportunityRecords } from "@/lib/services/opportunityTrackingStore";
 import { listPaperOpportunities, isFixture, scoreBandAccuracy, type ScoreBandStat } from "@/lib/services/paperOpportunityStore";
@@ -89,9 +91,18 @@ function DecisionFunnel({ options, stockScans }: {
 
 // ── Data fetching ─────────────────────────────────────────────────────────────
 
-async function loadData() {
+// Display-only: refresh the option LTPs on every page load so "Live LTP" is never older than the page itself.
+async function withFreshLtp(base: OpportunitiesDataPayload): Promise<OpportunitiesDataPayload> {
+  const token = await getAccessToken().catch(() => null);
+  if (!token) return { ...base, liveLtpError: "Live LTP unavailable: no connected Upstox session" };
+  const at = new Date().toISOString();
+  const { prices, error } = await fetchOptionLtps(token, instrumentKeysOf(base.indexOptions));
+  return { ...base, indexOptions: base.indexOptions.map((r) => withLiveLtp(r, prices, at)), liveLtpError: error };
+}
+
+async function loadData(refreshStamp?: number) {
   try {
-    return await getOpportunitiesSWR({ scanStocks });
+    return await withFreshLtp(await getOpportunitiesSWR({ scanStocks, refreshStamp }));
   } catch (e) {
     return { error: (e as Error).message };
   }
@@ -631,7 +642,7 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
       <div className="mt-2 mb-1 text-[10px] font-semibold uppercase tracking-widest text-zinc-600">A · Trade setup</div>
       <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
         <Cell label={isMultiLeg ? "Net Debit" : "Signal entry"} value={fmt(isMultiLeg ? displayNetDebit : contract.entry)} sub="Planned Limit" />
-        <Cell label="Live LTP / Mark" value={fmt(contract.independentQuoteLtp ?? contract.ltp)} sub={contract.ltpDiscrepancy != null ? `Δ${fmt(r2(contract.ltpDiscrepancy), "₹")}` : "Market LTP"} />
+        <Cell label="Live LTP / Mark" value={fmt(contract.liveLtp ?? contract.independentQuoteLtp ?? contract.ltp)} sub={contract.liveLtp != null ? "Live V3 LTP" : contract.ltpDiscrepancy != null ? `Δ${fmt(r2(contract.ltpDiscrepancy), "₹")}` : "Market LTP"} />
         <Cell label="Stop Loss" value={fmt(contract.stop)} tone="text-red-300" sub="Safety Cutoff" />
         <Cell label="Target 1" value={fmt(contract.target1)} tone="text-green-300" sub="1st Profit Goal" />
         <Cell label="Target 2" value={fmt(contract.target2)} tone="text-green-300" sub="Runner Goal" />
@@ -1223,8 +1234,9 @@ function OutcomeRow({ r }: { r: OpportunityRecord }) {
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 
-export default async function OpportunitiesPage({ searchParams }: { searchParams: Promise<{ alt?: string }> }) {
-  const [result, { alt }] = await Promise.all([loadData(), searchParams]);
+export default async function OpportunitiesPage({ searchParams }: { searchParams: Promise<{ alt?: string; refresh?: string }> }) {
+  const { alt, refresh } = await searchParams;
+  const result = await loadData(refresh && /^\d+$/.test(refresh) ? Number(refresh) : undefined);
   const altResult = alt ? await computeAlternativeScenario(alt).catch(() => null) : null;
   const outcomes: OpportunityRecord[] = listOpportunityRecords().slice(0, 5);
   const scoreBands: ScoreBandStat[] = scoreBandAccuracy(listPaperOpportunities().filter((o) => !isFixture(o)));
@@ -1285,7 +1297,9 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           netRr: item.estimatedValues?.netRewardToRisk ?? null,
           dataAgeSeconds: Number.isFinite(tradeAt) ? Math.max(0, (now.getTime() - tradeAt) / 1000) : null,
           invalidation: item.invalidation,
-          executablePrice: item.executablePricing ? fmt(item.executablePricing.entryPrice) : "Unavailable",
+          executablePrice: item.liveLtp != null
+            ? `${fmt(item.liveLtp)} live${item.executablePricing ? ` · exec ${fmt(item.executablePricing.entryPrice)}` : ""}`
+            : item.executablePricing ? fmt(item.executablePricing.entryPrice) : "Unavailable",
         },
       };
     })),
@@ -1324,9 +1338,12 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           <p className="mt-1 text-xs font-mono text-zinc-400">
             Data source (options): {summarizeSources(indexOptions.map((o) => o.source))} · stock scans: {summarizeSources([intradayResult.source, swingResult.source])}
           </p>
+          {(result.scanErrors.length > 0 || result.liveLtpError) && (
+            <p role="alert" className="mt-1 text-xs text-amber-300">{[...result.scanErrors, result.liveLtpError].filter(Boolean).join(" · ")}</p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <AutoRefreshControl isWarming={Boolean(result.warming)} />
+          <AutoRefreshControl isWarming={Boolean(result.warming)} forceParam="refresh" />
           <nav className="flex flex-wrap gap-2 text-xs" aria-label="Jump to section">
             {[["#sec-stocks", "Stocks"], ["#sec-options", "Options"], ["#sec-rejected", "Rejected"]].map(([href, label]) => (
               <a key={href} href={href} className="rounded border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-zinc-300 hover:bg-zinc-700">{label}</a>

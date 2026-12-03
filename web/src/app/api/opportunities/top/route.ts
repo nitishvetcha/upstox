@@ -8,25 +8,27 @@ import { evaluateOptionsOpportunity } from "@/lib/engine/opportunityEngine";
 import { scanStocks } from "@/lib/engine/stockOpportunityEngine";
 import { selectBestRecommendation } from "@/lib/bestRecommendation";
 import { commodityMarketStatus } from "@/lib/time";
+import { settleSnapshot } from "@/lib/services/settleSnapshot";
 
 export async function GET() {
   try {
     const now = new Date();
     const commActive = commodityMarketStatus(now) === "OPEN";
 
+    // One failed quote degrades that section to null instead of failing the whole endpoint.
     const [niftySnap, bnSnap, crudeSnap, ngSnap, intradayResult, swingResult] = await Promise.all([
-      getSnapshot("nifty"),
-      getSnapshot("banknifty"),
+      settleSnapshot(() => getSnapshot("nifty")),
+      settleSnapshot(() => getSnapshot("banknifty")),
       // Closed MCX quotes are end-of-day context, not candidates for a "top now"
       // ranking. Avoid presenting or ranking them alongside an open NSE session.
-      commActive ? getSnapshot("crudeoil").catch(() => null) : Promise.resolve(null),
-      commActive ? getSnapshot("naturalgas").catch(() => null) : Promise.resolve(null),
+      commActive ? settleSnapshot(() => getSnapshot("crudeoil")) : Promise.resolve(null),
+      commActive ? settleSnapshot(() => getSnapshot("naturalgas")) : Promise.resolve(null),
       scanStocks("intraday", now),
       scanStocks("swing", now),
     ]);
 
-    const niftyOptions = evaluateOptionsOpportunity(niftySnap, "NIFTY", now);
-    const bnOptions = evaluateOptionsOpportunity(bnSnap, "BANKNIFTY", now);
+    const niftyOptions = niftySnap ? evaluateOptionsOpportunity(niftySnap, "NIFTY", now) : null;
+    const bnOptions = bnSnap ? evaluateOptionsOpportunity(bnSnap, "BANKNIFTY", now) : null;
     const crudeOptions = crudeSnap ? evaluateOptionsOpportunity(crudeSnap, "CRUDEOIL", now) : null;
     const ngOptions = ngSnap ? evaluateOptionsOpportunity(ngSnap, "NATURALGAS", now) : null;
 
@@ -34,8 +36,8 @@ export async function GET() {
     const swingBest = swingResult.topOpportunities[0] ?? null; // retired strategy: reported, never ranked as best
 
     const activeOptionResults = [
-      niftyOptions,
-      bnOptions,
+      ...(niftyOptions ? [niftyOptions] : []),
+      ...(bnOptions ? [bnOptions] : []),
       ...(crudeOptions ? [crudeOptions] : []),
       ...(ngOptions ? [ngOptions] : []),
     ];
@@ -69,20 +71,20 @@ export async function GET() {
       watchOnlyCount: overall.watchOnlyCount,
       sections: {
         options: {
-          nifty: {
+          nifty: niftyOptions ? {
             topScore: niftyOptions.topOpportunities[0]?.opportunityScore ?? null,
             regime: niftyOptions.marketRegime,
             direction: niftyOptions.marketDirection,
             eventRiskPenalty: niftyOptions.eventRiskPenalty,
             top: niftyOptions.topOpportunities[0] ?? null,
-          },
-          banknifty: {
+          } : null,
+          banknifty: bnOptions ? {
             topScore: bnOptions.topOpportunities[0]?.opportunityScore ?? null,
             regime: bnOptions.marketRegime,
             direction: bnOptions.marketDirection,
             eventRiskPenalty: bnOptions.eventRiskPenalty,
             top: bnOptions.topOpportunities[0] ?? null,
-          },
+          } : null,
           crudeoil: crudeOptions ? {
             topScore: crudeOptions.topOpportunities[0]?.opportunityScore ?? null,
             regime: crudeOptions.marketRegime,

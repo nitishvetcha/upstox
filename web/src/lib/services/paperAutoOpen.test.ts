@@ -5,21 +5,31 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { mockSnapshotTradeInputs } from "../testFixtures/mockSnapshotTradeInputs.ts";
 import type { Snapshot } from "../types.ts";
+import { closeSqliteDb } from "./sqliteLedger.ts";
 
 const MIDDAY = new Date("2099-01-05T06:30:00.000Z");
 let dir: string;
 
+let priorLedgerPath: string | undefined;
+
+// Isolate every store: the SQLite ledger too, so 2099 fixtures never reach a real local ledger file.
 before(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "paper-auto-open-"));
   process.env.PAPER_OPPORTUNITY_DIR = path.join(dir, "opps");
   process.env.PAPER_TRADES_DIR = path.join(dir, "trades");
   process.env.COLLECTION_LOG_DIR = path.join(dir, "logs");
+  priorLedgerPath = process.env.PAPER_LEDGER_DB_PATH;
+  process.env.PAPER_LEDGER_DB_PATH = path.join(dir, "paper_ledger.db");
+  closeSqliteDb();
 });
 
 after(() => {
   delete process.env.PAPER_OPPORTUNITY_DIR;
   delete process.env.PAPER_TRADES_DIR;
   delete process.env.COLLECTION_LOG_DIR;
+  closeSqliteDb();
+  if (priorLedgerPath === undefined) delete process.env.PAPER_LEDGER_DB_PATH;
+  else process.env.PAPER_LEDGER_DB_PATH = priorLedgerPath;
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

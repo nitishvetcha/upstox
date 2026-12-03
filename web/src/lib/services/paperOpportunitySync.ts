@@ -9,6 +9,13 @@ const TRADE_TO_OPPORTUNITY: Partial<Record<PaperTradeStatus, PaperStatus>> = {
   CLOSED: "EOD_EXIT",
 };
 
+// A CLOSED trade is labelled by how it closed: the 45-minute theta exit keeps its own status; everything else closed
+// as CLOSED (end-of-day square-off, manual close) maps to EOD_EXIT.
+export function opportunityStatusForTrade(trade: { status: PaperTradeStatus; exitReason: string | null }): PaperStatus | undefined {
+  if (trade.status === "CLOSED" && trade.exitReason === "TIME_EXIT_45M") return "TIME_EXIT_45M";
+  return TRADE_TO_OPPORTUNITY[trade.status];
+}
+
 // The linked PaperTrade is the authority for an opportunity's outcome: its status and costed realized R are mirrored
 // onto the opportunity, even if the opportunity was already terminal. Idempotent: a synced opportunity is skipped.
 export function syncLinkedOpportunities(): number {
@@ -17,7 +24,7 @@ export function syncLinkedOpportunities(): number {
   for (const opp of listPaperOpportunities()) {
     if (!opp.openedPaperTradeId) continue;
     const trade = trades.get(opp.openedPaperTradeId);
-    const status = trade ? TRADE_TO_OPPORTUNITY[trade.status] : undefined;
+    const status = trade ? opportunityStatusForTrade(trade) : undefined;
     if (!trade || !status) continue;
     const realizedR = trade.realizedPnL !== null && trade.riskAmount > 0
       ? Math.round((trade.realizedPnL / trade.riskAmount) * 100) / 100

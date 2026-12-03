@@ -127,6 +127,9 @@ export interface ContractOpportunity {
   independentQuoteLtp?: number | null;
   ltpDiscrepancy?: number | null;
   ltpConsistent?: boolean | null;
+  // Display-only fresh LTP from the page refresh (V3 LTP). Never feeds the engine decision.
+  liveLtp?: number | null;
+  liveLtpAt?: string | null;
   contractPriceQuality?: ContractPriceQuality;
   analyticsProvenance?: "UPSTOX_FULL_QUOTES_V3_BOUNDED_REST_SNAPSHOT" | "UNAVAILABLE";
   ivProvenance?: "VENDOR_REPORTED_UNVERIFIED" | "INDEPENDENTLY_DERIVED" | "VERIFIED" | "UNAVAILABLE";

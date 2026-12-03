@@ -108,7 +108,7 @@ describe("intraday exits through the engine and /readiness", () => {
       assert.ok(closed.transactionCosts && closed.transactionCosts.totalCosts > 0, "full costs applied");
 
       assert.equal(syncLinkedOpportunities(), 1);
-      assert.equal(store.getPaperOpportunity(opp.id)?.status, "EOD_EXIT");
+      assert.equal(store.getPaperOpportunity(opp.id)?.status, "TIME_EXIT_45M", "a 45-minute exit keeps its own status, not EOD_EXIT");
       const report = buildStrategyReadiness([store.getPaperOpportunity(opp.id)!], { costedTrades: [closed] }).find((r) => r.strategy === "NIFTY_OPTIONS")!;
       assert.equal(report.costedLedgerRecords, 1);
       assert.equal(report.exclusionReasons.still_open, 0);

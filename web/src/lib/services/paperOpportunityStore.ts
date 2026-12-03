@@ -35,6 +35,8 @@ export type PaperStatus =
   | "INVALIDATED"
   // Intraday stock closed after the session at the last exchange-verified LIVE price (simulated, not a fill).
   | "EOD_EXIT"
+  // Options theta exit: closed 45 minutes after entry at the monitored price. Priced, but not an end-of-day exit.
+  | "TIME_EXIT_45M"
   // Session ended but no verified LIVE price was captured that session: closed WITHOUT a price.
   // Never priced from END_OF_DAY quotes; excluded from win/loss and R statistics.
   | "EOD_UNPRICED";
@@ -46,6 +48,7 @@ export const TERMINAL_STATES: PaperStatus[] = [
   "EXPIRED",
   "INVALIDATED",
   "EOD_EXIT",
+  "TIME_EXIT_45M",
   "EOD_UNPRICED",
 ];
 

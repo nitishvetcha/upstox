@@ -124,14 +124,11 @@ const COMMODITY_LABELS = new Set(["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"])
 const INDEX_LABELS = new Set(["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY", "BANKEX"]);
 const OPENABLE_LABELS = new Set(["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]);
 
-function hasRequiredLiveQuality(dq: Record<string, string>, isCommodity: boolean): boolean {
+// Hard feeds (market, optionChain, technical) must be strictly LIVE for every underlying. News and breadth are soft:
+// UNAVAILABLE is tolerated (no relevant article, or no constituent breadth), matching opportunityEngine's dq policy.
+export function hasRequiredLiveQuality(dq: Record<string, string>): boolean {
   const entries = Object.entries(dq ?? {});
   if (entries.length === 0) return false;
-  if (!isCommodity) {
-    return entries.every(([, v]) => v === "LIVE");
-  }
-  // MCX commodities do not have equity-constituent breadth; soft sources cannot poison with MOCK/STALE/EOD,
-  // while hard feeds (market, optionChain, technical) must all be strictly LIVE.
   for (const [k, v] of entries) {
     if ((k === "breadth" || k === "news") && v === "UNAVAILABLE") continue;
     if (v !== "LIVE") return false;
@@ -449,7 +446,7 @@ export async function runLiveOpportunityCollection(
       if (dqValues.some((v) => v === "AUTH_UNAVAILABLE")) hasAuthUnavailable = true;
 
       // Source quality check
-      if (!hasRequiredLiveQuality(r.dataQuality ?? {}, isCommodity)) {
+      if (!hasRequiredLiveQuality(r.dataQuality ?? {})) {
         result.rejected += r.topOpportunities?.length ?? 0;
         result.errors.push(`${label}: non-LIVE data quality`);
         continue;

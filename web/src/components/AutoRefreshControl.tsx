@@ -24,7 +24,8 @@ function getServerSnapshot(): number {
   return DEFAULT_INTERVAL_SEC;
 }
 
-export function AutoRefreshControl({ isWarming = false }: { isWarming?: boolean }) {
+// forceParam: query key a manual Refresh stamps with Date.now(), so the server re-scans instead of serving its cache.
+export function AutoRefreshControl({ isWarming = false, forceParam }: { isWarming?: boolean; forceParam?: string }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const isPendingRef = useRef(isPending);
@@ -115,6 +116,15 @@ export function AutoRefreshControl({ isWarming = false }: { isWarming?: boolean 
   const handleManualRefresh = () => {
     setSecondsLeft(intervalSec);
     setRefreshTrigger((c) => c + 1);
+    if (forceParam) {
+      // A new stamp in the URL tells the server to bypass its fresh-cache window once. Auto-refresh keeps the old stamp.
+      const url = new URL(window.location.href);
+      url.searchParams.set(forceParam, String(Date.now()));
+      startTransition(() => {
+        router.replace(`${url.pathname}${url.search}`);
+      });
+      return;
+    }
     triggerRefresh();
   };
 
