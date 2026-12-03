@@ -27,7 +27,9 @@ export function requireOperatorHeaders() {
 }
 
 export async function getJson(path, timeoutMs = 60_000) {
-  const res = await fetch(`${BASE}${path}`, { signal: AbortSignal.timeout(timeoutMs) });
+  // Operator-only routes accept the bearer token from the environment when it is set.
+  const headers = process.env.OPERATOR_TOKEN ? { Authorization: `Bearer ${process.env.OPERATOR_TOKEN}` } : {};
+  const res = await fetch(`${BASE}${path}`, { headers, signal: AbortSignal.timeout(timeoutMs) });
   return res.json();
 }
 

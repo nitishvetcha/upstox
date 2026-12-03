@@ -16,6 +16,7 @@ const STATUS_COLORS: Record<PaperStatus, string> = {
   INVALIDATED:  "bg-orange-100 text-orange-800",
   EOD_EXIT:     "bg-purple-100 text-purple-800",
   TIME_EXIT_45M: "bg-purple-100 text-purple-800",
+  MANUAL_CLOSE: "bg-sky-100 text-sky-800",
   EOD_UNPRICED: "bg-amber-100 text-amber-800",
 };
 
@@ -28,6 +29,7 @@ const STATUS_LABEL: Record<PaperStatus, string> = {
   INVALIDATED:  "INVALIDATED",
   EOD_EXIT:     "EOD EXIT",
   TIME_EXIT_45M: "45M TIME EXIT",
+  MANUAL_CLOSE: "MANUAL CLOSE",
   EOD_UNPRICED: "EOD UNPRICED",
 };
 

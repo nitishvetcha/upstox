@@ -8,6 +8,12 @@ const PROTECTED: RegExp[] = [
   /^\/api\/bot(\/|$)/,
   /^\/api\/notifications(\/|$)/,
   /^\/api\/market\/stream(\/|$)/,
+  // Trading evidence, recommendation and performance data (including CSV exports) is operator-only.
+  /^\/api\/strategy\/evidence(\/|$)/,
+  /^\/api\/recommendations(\/|$)/,
+  /^\/api\/performance(\/|$)/,
+  // Auth health runs upstream probes with the stored credential, so it is operator-only too.
+  /^\/api\/auth\/health(\/|$)/,
 ];
 
 export function isProtectedApiPath(pathname: string): boolean {

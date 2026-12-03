@@ -37,6 +37,8 @@ export type PaperStatus =
   | "EOD_EXIT"
   // Options theta exit: closed 45 minutes after entry at the monitored price. Priced, but not an end-of-day exit.
   | "TIME_EXIT_45M"
+  // Closed by the operator from the paper-trading screen, at the monitored price.
+  | "MANUAL_CLOSE"
   // Session ended but no verified LIVE price was captured that session: closed WITHOUT a price.
   // Never priced from END_OF_DAY quotes; excluded from win/loss and R statistics.
   | "EOD_UNPRICED";
@@ -49,6 +51,7 @@ export const TERMINAL_STATES: PaperStatus[] = [
   "INVALIDATED",
   "EOD_EXIT",
   "TIME_EXIT_45M",
+  "MANUAL_CLOSE",
   "EOD_UNPRICED",
 ];
 
@@ -57,7 +60,7 @@ export const TERMINAL_STATES: PaperStatus[] = [
 // (documented in the Phase 30/31 audits). They are preserved untouched but never monitored
 // or counted as live evidence. New records carry an explicit `provenance` field.
 // Priced exits (simulated fill at the last verified LIVE price): counted by realized R as wins or losses.
-export const PRICED_EXIT_STATUSES: readonly PaperStatus[] = ["EOD_EXIT", "TIME_EXIT_45M"];
+export const PRICED_EXIT_STATUSES: readonly PaperStatus[] = ["EOD_EXIT", "TIME_EXIT_45M", "MANUAL_CLOSE"];
 export function isPricedExit(status: PaperStatus): boolean {
   return PRICED_EXIT_STATUSES.includes(status);
 }

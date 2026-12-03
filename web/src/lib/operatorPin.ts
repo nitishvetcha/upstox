@@ -36,6 +36,11 @@ function sameHex(a: string, b: string): boolean {
 
 let memoryRecord: PinRecord | null = null;
 
+// Tests only: forget the in-memory fallback so each test starts from its own file.
+export function resetPinMemoryForTests(): void {
+  memoryRecord = null;
+}
+
 export function readRecord(file = pinFile()): PinRecord | null {
   try {
     const r = JSON.parse(fs.readFileSync(file, "utf8")) as PinRecord;
@@ -75,6 +80,38 @@ function writeRecord(rec: PinRecord, file: string): void {
   } catch {
     // In-memory fallback if filesystem is read-only
   }
+}
+
+// Accepts a record only when it has the expected shape, then writes it locally. Used by the durable restore.
+export function restoreRecord(rec: unknown, file = pinFile()): boolean {
+  if (!rec || typeof rec !== "object") return false;
+  const r = rec as PinRecord;
+  if (r.v !== 1 || typeof r.salt !== "string" || typeof r.hash !== "string") return false;
+  writeRecord({ v: 1, salt: r.salt, hash: r.hash, failures: 0, lockedUntil: null }, file);
+  return true;
+}
+
+export function currentRecord(file = pinFile()): PinRecord | null {
+  return readRecord(file);
+}
+
+// Browser-based first-time setup is refused in production: whoever reaches a fresh server first would claim the PIN.
+// Production must set OPERATOR_PIN in its environment instead.
+export function browserSetupAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NODE_ENV !== "production";
+}
+
+// Serialises PIN checks in this process, so concurrent sign-in requests cannot interleave the read-modify-write
+// of the failure counter. Each caller waits for the previous one to finish.
+let pinQueue: Promise<unknown> = Promise.resolve();
+export function serialized<T>(fn: () => T | Promise<T>): Promise<T> {
+  const run = pinQueue.then(fn);
+  pinQueue = run.catch(() => undefined);
+  return run;
+}
+
+export function checkPinSerialized(pin: string, now = Date.now(), file = pinFile()): Promise<CheckResult> {
+  return serialized(() => checkPin(pin, now, file));
 }
 
 function makeRecord(pin: string): PinRecord {

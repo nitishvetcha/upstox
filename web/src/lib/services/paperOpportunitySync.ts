@@ -9,10 +9,11 @@ const TRADE_TO_OPPORTUNITY: Partial<Record<PaperTradeStatus, PaperStatus>> = {
   CLOSED: "EOD_EXIT",
 };
 
-// A CLOSED trade is labelled by how it closed: the 45-minute theta exit keeps its own status; everything else closed
-// as CLOSED (end-of-day square-off, manual close) maps to EOD_EXIT.
+// A CLOSED trade is labelled by how it closed: the 45-minute theta exit and the operator's manual close keep their own
+// statuses; an end-of-day square-off (and any other CLOSED close) maps to EOD_EXIT.
 export function opportunityStatusForTrade(trade: { status: PaperTradeStatus; exitReason: string | null }): PaperStatus | undefined {
   if (trade.status === "CLOSED" && trade.exitReason === "TIME_EXIT_45M") return "TIME_EXIT_45M";
+  if (trade.status === "CLOSED" && trade.exitReason === "MANUAL_CLOSE") return "MANUAL_CLOSE";
   return TRADE_TO_OPPORTUNITY[trade.status];
 }
 
