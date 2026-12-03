@@ -61,6 +61,9 @@ export async function POST(request: Request) {
       }
       await new Promise((r) => setImmediate(r));
     }
+    // Reconciliation: intraday option trades past their 45-minute or square-off deadline are closed at their last mark,
+    // even when no snapshot for their underlying arrived this cycle. Stale OPEN rows cannot stay stuck.
+    engine.closeDeadlineTrades(now);
     if (marketStatus(now) === "OPEN") {
       await evaluateOpenSwingPositions(now).catch(() => null);
     }

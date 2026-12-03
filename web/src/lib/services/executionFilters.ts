@@ -3,6 +3,8 @@
 import { istMinutes, istToday } from "../time.ts";
 
 export const COLLECTOR_FILTER_VERSION = "exec-v1 (2026-12-02)";
+// First instant (IST midnight, 2026-12-02) covered by the exec-v1 filters. Earlier rows are legacy evidence.
+export const EXEC_V1_EFFECTIVE_FROM = "2026-12-01T18:30:00.000Z";
 
 export const MAX_SPREAD_OF_MID = 0.025;          // (ask - bid) / mid above 2.5% is rejected
 export const MIN_OI = { index: 10_000, commodity: 1_000 };

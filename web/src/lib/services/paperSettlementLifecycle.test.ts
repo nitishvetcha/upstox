@@ -165,10 +165,11 @@ describe("Phase 2.3.14 — Settlement Lifecycle State Machine & Ledger Reconcile
       const trade = openTestTrade(engine);
       assert.equal(trade.status, "OPEN");
 
-      // Before expiry cutoff (15:00 IST) -> remains OPEN
-      const snap = mockSnapshot("nifty", new Date(`${TRADE_DATE}T09:30:00Z`));
-      engine.evaluateOpenTrades(snap, new Date(`${TRADE_DATE}T09:30:00Z`));
+      // Inside the 45-minute window (12:10 IST) with a valid quote -> remains OPEN
+      const early = new Date(MIDDAY.getTime() + 10 * 60_000);
+      engine.evaluateOpenTrades(mockSnapshot("nifty", early), early);
       assert.equal(trade.status, "OPEN");
+      const snap = mockSnapshot("nifty", new Date(`${TRADE_DATE}T09:30:00Z`));
 
       // At expiry cutoff (15:30 IST) -> transitions to SETTLEMENT_PENDING
       engine.evaluateOpenTrades(snap, EXPIRY_CUTOFF);

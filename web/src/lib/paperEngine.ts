@@ -361,6 +361,22 @@ export class PaperTradingEngine {
       return { created: false, trade: null, reason: `DUPLICATE_TRADE_PREVENTED: ${duplicate.index} ${duplicate.strategy} position ${duplicate.id} is already active` };
     }
 
+    // 3b. Same contract: an identical leg set (side, type, strike) on the same index and expiry is already open.
+    //     Catches repeated opens of one contract across different strategy labels, which check 3 does not see.
+    const legSignature = (legs: ReadonlyArray<{ side: string; type: string; strike: number }>) =>
+      legs.map((l) => `${l.side}:${l.type}:${l.strike}`).sort().join("|");
+    const planSignature = legSignature(plan.legs);
+    const sameContract = this.trades.find(
+      (t) =>
+        t.index === snapshot.index &&
+        t.expiry === snapshot.expiry &&
+        (t.status === "OPEN" || t.status === "PENDING") &&
+        legSignature(t.legs) === planSignature,
+    );
+    if (sameContract) {
+      return { created: false, trade: null, reason: `DUPLICATE_TRADE_PREVENTED: same contract ${planSignature} is already open as ${sameContract.id}` };
+    }
+
     // 4. Position limits & Risk Engine re-evaluation
     const openTrades = this.trades.filter(
       (t) =>
@@ -926,9 +942,13 @@ export class PaperTradingEngine {
 
       const expiryDate = expiryInstant(trade.expiry);
       const isExpiredNow = now.getTime() >= expiryDate.getTime();
+      // Intraday option deadline: the 45-minute theta exit, or the session square-off. It is mandatory, so it is
+      // applied even when no live quote is available (see closeAtDeadline below).
+      const deadline = intradayTimeExit(trade, now);
 
       // Check Expiry First: transition to SETTLEMENT_PENDING without fabricated exit fills
-      // or re-marking from later expiries
+      // or re-marking from later expiries. Settlement precedence is kept: an expired contract is never closed
+      // at a guessed price. Before expiry, the intraday deadline (below) applies.
       if (isExpiredNow) {
         this.transitionToPendingSettlement(trade, now, false);
         changed = true;
@@ -937,6 +957,12 @@ export class PaperTradingEngine {
       }
 
       // Validate contract expiry identity: if snapshot is from a different expiry or missing expiry
+      if (deadline && (!trade.expiry || !snapshot.expiry || snapshot.expiry !== trade.expiry)) {
+        this.closeAtDeadline(trade, snapshot, now, riskConfig, deadline);
+        updated.push(trade);
+        changed = true;
+        continue;
+      }
       if (!trade.expiry || !snapshot.expiry || snapshot.expiry !== trade.expiry) {
         const reason = "Option chain expiry mismatch";
         if (trade.monitoring?.status !== "STALE_QUOTES") {
@@ -999,6 +1025,13 @@ export class PaperTradingEngine {
       });
 
       if (!sourcesTrusted || !quotesValid) {
+        if (deadline) {
+          // Untrusted source or invalid leg quotes never set the exit fill: the leg's last known mark does.
+          this.closeAtDeadline(trade, undefined, now, riskConfig, deadline);
+          updated.push(trade);
+          changed = true;
+          continue;
+        }
         const reason = !sourcesTrusted
           ? `source not trusted (market ${snapshot.sources.market.source}, option chain ${snapshot.sources.optionChain.source})`
           : (quoteInvalidReason ?? "missing or zero quote on one or more legs");
@@ -1166,6 +1199,36 @@ export class PaperTradingEngine {
       }
     }
     return trade;
+  }
+
+  // Closes an intraday option trade at its deadline. The snapshot is used only when its contract identity matches
+  // (closeTrade checks that). Otherwise the exit fill is the leg's last known mark, recorded as LTP_FALLBACK.
+  private closeAtDeadline(
+    trade: PaperTrade,
+    snapshot: Snapshot | undefined,
+    now: Date,
+    riskConfig: RiskConfig,
+    deadline: ExitReason,
+  ): void {
+    this.closeTrade(trade, "CLOSED", snapshot, now, riskConfig, false, deadline);
+  }
+
+  /**
+   * Closes OPEN intraday option trades past their deadline when no snapshot for their underlying arrived this cycle.
+   * Each one closes at its last known mark with the standard cost accounting. Returns how many closed.
+   */
+  public closeDeadlineTrades(now: Date = new Date()): number {
+    const riskConfig = getRiskConfig(this.overrideConfig);
+    let closed = 0;
+    for (const trade of [...this.trades]) {
+      if (trade.status !== "OPEN") continue;
+      if (trade.instrumentType === "STOCK" || trade.strategy === "Swing-V1 Mode B") continue;
+      const deadline = intradayTimeExit(trade, now);
+      if (!deadline) continue;
+      this.closeTrade(trade, "CLOSED", undefined, now, riskConfig, true, deadline);
+      closed++;
+    }
+    return closed;
   }
 
   /**

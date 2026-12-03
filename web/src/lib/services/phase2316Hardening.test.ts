@@ -278,7 +278,7 @@ describe("Phase 2.3.16 Hardening Verification Suite", () => {
 
     it("evaluateOpenTrades: expiry mismatch on open position flags STALE_QUOTES and preserves mark", () => {
       const engine = new PaperTradingEngine(undefined, { allowMock: true });
-      const now = new Date("2026-10-26T06:00:00.000Z"); // 11:30 IST on Monday (not expired)
+      const now = new Date("2026-10-26T05:00:00.000Z"); // 10:30 IST on Monday: 30 minutes after entry, inside the 45-minute window
       const trade: PaperTrade = {
         id: "pt_test_mismatch",
         status: "OPEN",
