@@ -19,7 +19,8 @@ export const READINESS_STRATEGIES: ReadinessStrategy[] = [
 // Why a record is not costed evidence. Each non-costed record has exactly one reason.
 //   signal_not_opened  an unopened candidate signal that closed with a price: expected, not a defect
 //   trade_missing      an opportunity linked to a trade the ledger does not hold: a linkage defect
-//   orphan_trade       a closed trade no opportunity links to: a linkage defect (never invisible)
+//   orphan_trade       a closed UPSTOX_LIVE trade that names an opportunity which does not link back: a linkage defect
+//   non_live           not collector evidence (manual entries name no opportunity; mock or manual-UI data): never blocks
 //   stale_exit_mark    an exit priced at the last known mark (LTP_FALLBACK), not a verified quote
 //   invalidated        a trade cancelled or rejected before it opened
 export const EXCLUSION_REASONS = [
@@ -108,7 +109,8 @@ function tradeOutcome(trade: PaperTrade, opp: PaperOpportunity | null): Populati
   if (trade.status === "CANCELLED" || trade.status === "REJECTED") return excluded("invalidated");
   if (trade.status === "SETTLEMENT_UNVERIFIED") return excluded("unpriced");
   // Closed: CLOSED, TARGET_HIT, STOPPED_OUT, EXPIRED, SETTLED_VERIFIED.
-  if (!opp) return excluded("orphan_trade");
+  // No signal resolves to it. A manual entry names no opportunity, so only a live trade that names one and lost the link is a defect.
+  if (!opp) return excluded(trade.opportunityId && trade.marketDataSource === "UPSTOX_LIVE" ? "orphan_trade" : "non_live");
   if (trade.legs.some((leg) => leg.exitFillSource === "LTP_FALLBACK")) return excluded("stale_exit_mark");
   if (trade.marketDataSource !== "UPSTOX_LIVE") return excluded("non_live");
   if (

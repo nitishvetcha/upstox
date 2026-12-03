@@ -85,11 +85,27 @@ test("a signal that names a trade the ledger does not hold is a trade_missing li
   assert.equal(nifty.linkageErrors, 1);
 });
 
-test("a closed trade that no signal links to is an orphan_trade, never invisible", () => {
-  const nifty = buildPaperReadinessReport({ opportunities: [], trades: [trade()], from: EXEC_V1_EFFECTIVE_FROM })
+test("a live trade that names an opportunity which does not link back is an orphan_trade, never invisible", () => {
+  const nifty = buildPaperReadinessReport({ opportunities: [], trades: [trade({ opportunityId: "opp-gone" })], from: EXEC_V1_EFFECTIVE_FROM })
     .find((r) => r.strategy === "NIFTY_OPTIONS")!;
   assert.equal(nifty.exclusionReasons.orphan_trade, 1);
   assert.equal(nifty.linkageErrors, 1);
+});
+
+test("a manual trade opened without an opportunity is non_live and never blocks the verdict", () => {
+  const nifty = buildPaperReadinessReport({ opportunities: [], trades: [trade()], from: EXEC_V1_EFFECTIVE_FROM })
+    .find((r) => r.strategy === "NIFTY_OPTIONS")!;
+  assert.equal(nifty.exclusionReasons.non_live, 1);
+  assert.equal(nifty.exclusionReasons.orphan_trade, 0);
+  assert.equal(nifty.linkageErrors, 0);
+});
+
+test("an unlinked trade on non-live data is non_live even when it names an opportunity", () => {
+  const nifty = buildPaperReadinessReport({ opportunities: [], trades: [trade({ opportunityId: "opp-gone", marketDataSource: "MANUAL_UI" })], from: EXEC_V1_EFFECTIVE_FROM })
+    .find((r) => r.strategy === "NIFTY_OPTIONS")!;
+  assert.equal(nifty.exclusionReasons.non_live, 1);
+  assert.equal(nifty.exclusionReasons.orphan_trade, 0);
+  assert.equal(nifty.linkageErrors, 0);
 });
 
 test("a trade is windowed by its entry, so a signal from before the cutoff does not hide an in-window trade", () => {
