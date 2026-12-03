@@ -32,11 +32,14 @@ export interface OpportunitiesRequest extends OpportunitiesDeps {
 const OPPS_FRESH_MS = 20_000;
 const OPPS_STALE_MS = 10 * 60_000;
 const OPPS_COLD_BUDGET_MS = 1_500;
+// Minimum gap between forced scans, so repeated ?refresh= stamps cannot drive back-to-back upstream scans.
+const FORCED_REFRESH_COOLDOWN_MS = 5_000;
 
 const gOpps = globalThis as typeof globalThis & {
   __warmOpportunities?: { data: OpportunitiesDataPayload; updatedAt: number };
   __refreshingOpportunities?: Promise<OpportunitiesDataPayload> | null;
   __lastForcedRefreshStamp?: number;
+  __lastForcedRunAt?: number;
 };
 
 function warmingStockResult(kind: "intraday" | "swing", now: Date): StockOpportunityResult {
@@ -146,9 +149,13 @@ export async function getOpportunitiesSWR(req: OpportunitiesRequest = {}): Promi
   const cached = gOpps.__warmOpportunities;
 
   // A new manual refresh stamp forces one fresh scan and is awaited, so the user sees the new numbers.
+  // The stamp is consumed even when the cooldown blocks the scan, so it cannot force a scan later.
   if (req.refreshStamp !== undefined && req.refreshStamp > (gOpps.__lastForcedRefreshStamp ?? 0)) {
     gOpps.__lastForcedRefreshStamp = req.refreshStamp;
-    return triggerOpportunitiesRevalidate(deps);
+    if (nowMs - (gOpps.__lastForcedRunAt ?? -Infinity) >= FORCED_REFRESH_COOLDOWN_MS) {
+      gOpps.__lastForcedRunAt = nowMs;
+      return triggerOpportunitiesRevalidate(deps);
+    }
   }
 
   if (cached && nowMs - cached.updatedAt <= OPPS_FRESH_MS) {

@@ -56,6 +56,12 @@ export const TERMINAL_STATES: PaperStatus[] = [
 // All records created before live collection began on 2026-10-15 IST are seed/test fixtures
 // (documented in the Phase 30/31 audits). They are preserved untouched but never monitored
 // or counted as live evidence. New records carry an explicit `provenance` field.
+// Priced exits (simulated fill at the last verified LIVE price): counted by realized R as wins or losses.
+export const PRICED_EXIT_STATUSES: readonly PaperStatus[] = ["EOD_EXIT", "TIME_EXIT_45M"];
+export function isPricedExit(status: PaperStatus): boolean {
+  return PRICED_EXIT_STATUSES.includes(status);
+}
+
 export const LEGACY_FIXTURE_CUTOFF = "2026-10-14T18:30:00.000Z"; // 2026-10-15 00:00 IST
 
 export type Provenance = "LIVE_COLLECTOR" | "FIXTURE" | "MANUAL_UI";
@@ -478,8 +484,8 @@ export function buildDailySummary(
   const stop = dayOpps.filter((o) => o.status === "STOP_HIT").length;
   const expired = dayOpps.filter((o) => o.status === "EXPIRED").length;
   const invalidated = dayOpps.filter((o) => o.status === "INVALIDATED").length;
-  // EOD_EXIT is a priced simulated exit: win/loss by realized R. EOD_UNPRICED has no price → excluded.
-  const eodExits = dayOpps.filter((o) => o.status === "EOD_EXIT");
+  // Priced exits (EOD_EXIT, TIME_EXIT_45M) are win/loss by realized R. EOD_UNPRICED has no price → excluded.
+  const eodExits = dayOpps.filter((o) => isPricedExit(o.status));
   const eodWins = eodExits.filter((o) => (o.realizedR ?? 0) > 0).length;
 
   const wins = t1 + t2 + eodWins;

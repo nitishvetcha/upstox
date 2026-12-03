@@ -17,12 +17,12 @@ export async function GET() {
 
     // One failed quote degrades that section to null instead of failing the whole endpoint.
     const [niftySnap, bnSnap, crudeSnap, ngSnap, intradayResult, swingResult] = await Promise.all([
-      settleSnapshot(() => getSnapshot("nifty")),
-      settleSnapshot(() => getSnapshot("banknifty")),
+      settleSnapshot(() => getSnapshot("nifty"), "nifty"),
+      settleSnapshot(() => getSnapshot("banknifty"), "banknifty"),
       // Closed MCX quotes are end-of-day context, not candidates for a "top now"
       // ranking. Avoid presenting or ranking them alongside an open NSE session.
-      commActive ? settleSnapshot(() => getSnapshot("crudeoil")) : Promise.resolve(null),
-      commActive ? settleSnapshot(() => getSnapshot("naturalgas")) : Promise.resolve(null),
+      commActive ? settleSnapshot(() => getSnapshot("crudeoil"), "crudeoil") : Promise.resolve(null),
+      commActive ? settleSnapshot(() => getSnapshot("naturalgas"), "naturalgas") : Promise.resolve(null),
       scanStocks("intraday", now),
       scanStocks("swing", now),
     ]);

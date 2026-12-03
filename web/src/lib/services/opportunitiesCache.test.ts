@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { getOpportunitiesSWR } from "./opportunitiesCache.ts";
 import type { StockOpportunityResult } from "../engine/stockOpportunityEngine.ts";
 
-type Gl = { __warmOpportunities?: unknown; __refreshingOpportunities?: unknown; __lastForcedRefreshStamp?: number };
+type Gl = { __warmOpportunities?: unknown; __refreshingOpportunities?: unknown; __lastForcedRefreshStamp?: number; __lastForcedRunAt?: number };
 const g = globalThis as unknown as Gl;
 
 // Every snapshot is refused, so the test exercises cache, scan and error wiring without market data.
@@ -20,7 +20,11 @@ beforeEach(() => {
   delete g.__warmOpportunities;
   delete g.__refreshingOpportunities;
   delete g.__lastForcedRefreshStamp;
+  delete g.__lastForcedRunAt;
 });
+
+// Lets a test run a second forced scan without waiting out the 5 s cooldown.
+const clearCooldown = () => { delete g.__lastForcedRunAt; };
 
 describe("getOpportunitiesSWR", () => {
   it("serves the cache within the fresh window without scanning again", async () => {
@@ -64,6 +68,7 @@ describe("getOpportunitiesSWR", () => {
       if (kind === "intraday") throw new Error("upstream timeout");
       return stockResult("swing", "LIVE");
     };
+    clearCooldown();
     const payload = await getOpportunitiesSWR({ scanStocks: failing as never, getSnapshot: noSnapshot as never, refreshStamp: Date.now() + 2000 });
     assert.deepEqual(payload.scanErrors, ["Intraday stock scan failed: upstream timeout"]);
     assert.equal(payload.intradayResult, goodIntraday, "the last good intraday result stays visible");
@@ -76,5 +81,19 @@ describe("getOpportunitiesSWR", () => {
     assert.equal(payload.intradayResult.freshness, "UNAVAILABLE");
     assert.match(payload.intradayResult.noOpportunityReason ?? "", /Intraday scan failed: boom/);
     assert.equal(payload.scanErrors.length, 2);
+  });
+
+  it("cooldown: a second forced stamp inside 5 s is served from cache, and that stamp is consumed", async () => {
+    let scans = 0;
+    const scanStocks = async (kind: "intraday" | "swing") => { scans++; return stockResult(kind, "LIVE"); };
+    const deps = { scanStocks: scanStocks as never, getSnapshot: noSnapshot as never };
+    await getOpportunitiesSWR({ ...deps, refreshStamp: Date.now() + 1000 });
+    const afterFirst = scans;
+    await getOpportunitiesSWR({ ...deps, refreshStamp: Date.now() + 2000 });
+    assert.equal(scans, afterFirst, "rapid second stamp must not trigger another upstream scan");
+    // Once the cooldown has passed, a newer stamp is honoured again.
+    clearCooldown();
+    await getOpportunitiesSWR({ ...deps, refreshStamp: Date.now() + 3000 });
+    assert.equal(scans, afterFirst + 2);
   });
 });

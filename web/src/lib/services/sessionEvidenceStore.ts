@@ -4,7 +4,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { PaperOpportunity } from "./paperOpportunityStore.ts";
-import { listPaperOpportunities, isFixture, TERMINAL_STATES, sampleSizeLabel, type SampleSizeLabel } from "./paperOpportunityStore.ts";
+import { listPaperOpportunities, isFixture, isPricedExit, TERMINAL_STATES, sampleSizeLabel, type SampleSizeLabel } from "./paperOpportunityStore.ts";
 import type { CollectionResult } from "./liveOpportunityCollector.ts";
 import type { PaperMonitorRun } from "./paperTradeMonitorRunner.ts";
 
@@ -319,7 +319,7 @@ export function buildMultiSessionSummary(
       if (o.status === "OPEN") res[key].open++;
       if (TERMINAL_STATES.includes(o.status) && o.status !== "EOD_UNPRICED") {
         res[key].completed++;
-        if (o.status === "TARGET1_HIT" || o.status === "TARGET2_HIT" || ((o.status === "EOD_EXIT" || o.status === "TIME_EXIT_45M") && (o.realizedR ?? 0) > 0)) res[key].wins++;
+        if (o.status === "TARGET1_HIT" || o.status === "TARGET2_HIT" || (isPricedExit(o.status) && (o.realizedR ?? 0) > 0)) res[key].wins++;
       }
     }
     for (const key of Object.keys(res)) {
