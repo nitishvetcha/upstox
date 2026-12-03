@@ -111,3 +111,12 @@ export async function checkpointPaperValidationState(): Promise<boolean> {
   const settlement = await checkpointSettlementEvidence().catch(() => false);
   return paper && settlement;
 }
+
+// Checkpoints run one at a time. Each snapshot is read when its turn comes, so an older snapshot can never land after
+// a newer one when an open, a sweep and the cycle checkpoint overlap.
+let checkpointQueue: Promise<boolean> = Promise.resolve(true);
+export function checkpointPaperValidationStateSerialized(): Promise<boolean> {
+  const next = checkpointQueue.then(() => checkpointPaperValidationState()).catch(() => false);
+  checkpointQueue = next;
+  return next;
+}

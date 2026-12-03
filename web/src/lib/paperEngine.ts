@@ -222,6 +222,11 @@ export class PaperTradingEngine {
     return [...this.trades];
   }
 
+  // Set when the on-disk ledger could not be loaded. While set, the trade list is not authoritative.
+  public get ledgerBlockedReason(): string | null {
+    return this.blocked;
+  }
+
   public getTrade(id: string): PaperTrade | undefined {
     return this.trades.find((t) => t.id === id);
   }

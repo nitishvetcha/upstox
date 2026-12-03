@@ -11,6 +11,7 @@ import { serverProvenance } from "./paperOpportunityProvenance.ts";
 import { decideOpen, publicEngineReason, type OpenDecision, type OpenFacts } from "./paperOpportunityOpen.ts";
 import { circuitBreaker } from "./portfolioCircuitBreaker.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
+import { checkpointPaperValidationStateSerialized } from "./paperValidationPersistence.ts";
 import { paperPortfolioRiskContext } from "./paperPortfolioRiskContext.ts";
 import { analyze } from "../engine/strategy.ts";
 import { logEvent } from "../ops/structuredLog.ts";
@@ -127,6 +128,8 @@ function finish(id: string, d: ReturnType<typeof decideOpen>, tradeId: string | 
   logEvent(d.ok ? "info" : "warn", d.ok ? "paper_open_accepted" : "paper_open_rejected", { opportunityId: id, code: d.code, reasons: d.reasons, tradeId });
   if (d.ok && tradeId) {
     updatePaperOpportunity(id, { openedPaperTradeId: tradeId, lastOpenAttempt: { at, code: d.code, reasons: [] } });
+    // The trade is already on disk (the engine saves each change) and the link is written. Mirror both to Supabase now.
+    void checkpointPaperValidationStateSerialized();
     return Response.json({ status: "success", code: d.code, tradeId }, { status: 201 });
   }
   if (d.code !== "NOT_FOUND" && d.code !== "ALREADY_OPENED") {

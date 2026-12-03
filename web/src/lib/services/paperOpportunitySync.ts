@@ -1,5 +1,15 @@
-import { listPaperOpportunities, updatePaperOpportunity, type PaperStatus } from "./paperOpportunityStore.ts";
+import {
+  getPaperOpportunity,
+  isFixture,
+  listPaperOpportunities,
+  savePaperOpportunity,
+  updatePaperOpportunity,
+  type PaperOpportunityEvent,
+  type PaperStatus,
+} from "./paperOpportunityStore.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
+import { intradayTimeExit } from "../paperEngine.ts";
+import { isMultiDaySwingStrategy } from "./paperOpportunityMonitor.ts";
 import type { PaperTradeStatus } from "../paperTypes.ts";
 
 const TRADE_TO_OPPORTUNITY: Partial<Record<PaperTradeStatus, PaperStatus>> = {
@@ -40,4 +50,69 @@ export function syncLinkedOpportunities(): number {
     synced++;
   }
   return synced;
+}
+
+// Option opportunities no monitor can close any more. The option monitor prices an opportunity only from a LIVE quote
+// on its contract, and checks expiry only after pricing, so an unopened signal whose contract stops quoting stays OPEN
+// forever. Past its mandatory deadline it closes UNPRICED: no fill and no realized R are fabricated.
+//   - never opened: the NSE 15:15 / MCX 23:15 square-off on its creation day, or on any later day.
+//   - linked to a trade missing from the ledger: the deadline of the position (45 minutes, or the square-off).
+// knownTradeIds null means the ledger is not authoritative, so linked opportunities are left alone.
+export function closeStalePaperOptionOpportunities(now: Date, knownTradeIds: ReadonlySet<string> | null): number {
+  let closed = 0;
+  for (const listed of listPaperOpportunities()) {
+    if (listed.status !== "OPEN" || listed.instrumentType !== "OPTION" || isFixture(listed)) continue;
+    if (isMultiDaySwingStrategy(listed.strategyType)) continue;
+    const index = listed.underlying.trim().toLowerCase();
+    const linkedId = listed.openedPaperTradeId ?? null;
+    let reason: string;
+    if (linkedId) {
+      if (knownTradeIds === null || knownTradeIds.has(linkedId)) continue;
+      const deadline = intradayTimeExit({ index, entryTimestamp: listed.openedAt ?? listed.createdAt }, now);
+      if (!deadline) continue;
+      reason = `linked trade ${linkedId} is missing from the paper ledger; closed unpriced at ${deadline}`;
+    } else {
+      if (intradayTimeExit({ index, entryTimestamp: listed.createdAt }, now) !== "EOD_SQUARE_OFF") continue;
+      reason = "option signal never opened; closed unpriced at session square-off";
+    }
+    // Re-read the stored record: a link, status or open claim written since the list was loaded must win.
+    const fresh = getPaperOpportunity(listed.id);
+    if (!fresh || fresh.status !== "OPEN" || fresh.openingClaimedAt || (fresh.openedPaperTradeId ?? null) !== linkedId) continue;
+    const timestamp = now.toISOString();
+    const event: PaperOpportunityEvent = {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      opportunityId: fresh.id,
+      timestamp,
+      fromStatus: "OPEN",
+      toStatus: "EOD_UNPRICED",
+      price: null,
+      underlyingPrice: null,
+      reason,
+      source: "UNAVAILABLE",
+      metadata: { simulated: true },
+    };
+    savePaperOpportunity({
+      ...fresh,
+      updatedAt: timestamp,
+      status: "EOD_UNPRICED",
+      closedAt: timestamp,
+      exitPrice: null,
+      exitReason: reason,
+      realizedPnl: null,
+      realizedR: null,
+      durationSeconds: Math.round((now.getTime() - new Date(fresh.openedAt).getTime()) / 1000),
+      events: [...(fresh.events ?? []), event],
+    });
+    closed++;
+  }
+  return closed;
+}
+
+// Runs in every paper cycle, after the trade sweep and the trade-to-opportunity sync.
+export function reconcileOptionOpportunities(now: Date = new Date()): number {
+  const engine = getPaperTradingEngine();
+  const trades = engine.getTrades();
+  // An unreadable or empty ledger says nothing about whether a linked trade exists, so only the unlinked rule runs then.
+  const authoritative = engine.ledgerBlockedReason === null && trades.length > 0;
+  return closeStalePaperOptionOpportunities(now, authoritative ? new Set(trades.map((t) => t.id)) : null);
 }

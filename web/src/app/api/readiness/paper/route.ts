@@ -27,7 +27,8 @@ export async function GET(request: Request) {
     generatedAt: new Date().toISOString(),
     requirements: PAPER_READINESS_REQUIREMENTS,
     strategies: buildStrategyReadiness(allOpportunities.filter((o) => inWindow(o.createdAt)), {
-      costedTrades: allTrades.filter((t) => inWindow(t.entryTimestamp)),
+      // Every trade stays linkable: a window-filtered trade list would make an in-window opportunity read as unlinked.
+      costedTrades: allTrades,
       requireCostedLedger: true,
     }),
     legacyPreExecV1: {

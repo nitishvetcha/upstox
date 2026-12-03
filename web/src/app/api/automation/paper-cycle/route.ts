@@ -5,13 +5,13 @@ export const dynamic = "force-dynamic";
 import { timingSafeEqual, createHash } from "node:crypto";
 import { recordAutomationRun, supabasePersistenceIssue } from "@/lib/services/supabasePersistence";
 import {
-  checkpointPaperValidationState,
+  checkpointPaperValidationStateSerialized,
   restorePaperValidationState,
 } from "@/lib/services/paperValidationPersistence";
 import { POST as collectPaperOpportunities } from "@/app/api/paper-opportunities/collect/route";
 import { POST as monitorPaperOpportunities } from "@/app/api/paper-opportunities/monitor/route";
 import { runOpenFlow } from "@/lib/services/paperOpportunityOpenFlow";
-import { syncLinkedOpportunities } from "@/lib/services/paperOpportunitySync";
+import { reconcileOptionOpportunities, syncLinkedOpportunities } from "@/lib/services/paperOpportunitySync";
 import { getPaperTradingEngine } from "@/lib/services/paperStore";
 import { getSnapshot } from "@/lib/services/market";
 import { isUnderlyingId } from "@/lib/services/instrumentRegistry";
@@ -63,7 +63,9 @@ export async function POST(request: Request) {
     }
     // Reconciliation: intraday option trades past their 45-minute or square-off deadline are closed at their last mark,
     // even when no snapshot for their underlying arrived this cycle. Stale OPEN rows cannot stay stuck.
-    engine.closeDeadlineTrades(now);
+    const deadlineClosed = engine.closeDeadlineTrades(now);
+    // The sweep changed the ledger: checkpoint it to Supabase now rather than at the end of the cycle.
+    if (deadlineClosed > 0) await checkpointPaperValidationStateSerialized();
     if (marketStatus(now) === "OPEN") {
       await evaluateOpenSwingPositions(now).catch(() => null);
     }
@@ -77,9 +79,10 @@ export async function POST(request: Request) {
       error: err instanceof Error ? err.message : String(err),
     }));
     syncLinkedOpportunities();
+    reconcileOptionOpportunities(now);
     const status = collectResponse.ok && monitorResponse.ok ? "SUCCESS" : "PARTIAL";
     stage = "checkpoint";
-    const checkpointed = await checkpointPaperValidationState();
+    const checkpointed = await checkpointPaperValidationStateSerialized();
     // Evidence collection is not operationally useful on Render's ephemeral
     // filesystem unless the cloud checkpoint succeeds. Fail closed so GitHub
     // cannot report a misleading green run while Supabase is unavailable.
