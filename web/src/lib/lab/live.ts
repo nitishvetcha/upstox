@@ -1,21 +1,27 @@
-// Live wiring for the lab collector: real index candles, snapshots and the paper store. Runs only in Upstox mode
-// during market hours; anything else returns no signals (fail closed).
+// Live wiring for the lab collector: index bars with futures volume, snapshots and the paper store. Runs only in Upstox
+// mode during market hours; anything else returns no signals (fail closed).
+import type { Candle, UnderlyingId } from "../types.ts";
 import { getSnapshot, providerMode } from "../services/market.ts";
 import { upstoxProvider } from "../services/upstoxMarket.ts";
+import { getUnderlyingInstrument } from "../services/instrumentRegistry.ts";
 import { resolveCredential } from "../services/upstoxAuth.ts";
 import { listPaperOpportunities, savePaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { serverProvenance } from "../services/paperOpportunityProvenance.ts";
 import { marketStatus } from "../time.ts";
+import { resampleSessions, withVolume } from "./bars.ts";
 import { collectLabOpportunities, type LabCollectResult } from "./collector.ts";
 
+type Provider = ReturnType<typeof upstoxProvider>;
+
 export async function runLabCollection(now: Date = new Date()): Promise<LabCollectResult> {
-  if (providerMode() !== "upstox" || marketStatus(now) !== "OPEN") return { created: [], errors: [] };
+  if (providerMode() !== "upstox" || marketStatus(now) !== "OPEN") return { created: [], errors: [], blocked: [] };
+  const credential = await resolveCredential().catch(() => null);
+  const provider = credential ? upstoxProvider(credential.token, () => now) : null;
   return collectLabOpportunities({
     now: () => now,
-    candles5m: async (index) => {
-      const credential = await resolveCredential();
-      if (!credential) throw new Error("UPSTOX_NOT_CONNECTED");
-      return (await upstoxProvider(credential.token, () => now).getCandles(index, "5m")).candles;
+    candles: async (index, barMinutes) => {
+      if (!provider) throw new Error("UPSTOX_NOT_CONNECTED");
+      return laneBars(provider, index, barMinutes);
     },
     snapshot: (index) => getSnapshot(index),
     provenanceOk: (snapshot) =>
@@ -23,4 +29,26 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
     existing: () => listPaperOpportunities(),
     save: (opportunity) => savePaperOpportunity(opportunity),
   });
+}
+
+// Completed bars for one index at barMinutes: spot OHLC with the front-month futures volume copied in. Index spot carries
+// no volume, so a missing futures contract fails the index closed rather than silently disabling the volume rules.
+async function laneBars(provider: Provider, index: UnderlyingId, barMinutes: number): Promise<Candle[]> {
+  const spotKey = getUnderlyingInstrument(index)?.underlyingKey;
+  if (!spotKey) throw new Error(`no instrument key for ${index}`);
+  const futuresKey = await provider.getFuturesKey!(index);
+  if (!futuresKey) throw new Error(`no front-month futures contract for ${index}: volume rules disabled, index skipped`);
+  const [spot, futures] = await Promise.all([minuteBars(provider, spotKey, barMinutes, index), minuteBars(provider, futuresKey, barMinutes, index)]);
+  return withVolume(spot, futures);
+}
+
+// Direct V3 minutes/N first. If that call fails, 1-minute bars are fetched and aggregated locally on the 09:15 grid.
+async function minuteBars(provider: Provider, key: string, barMinutes: number, index: UnderlyingId): Promise<Candle[]> {
+  try {
+    return await provider.getMinuteCandles!(key, barMinutes, index);
+  } catch (err) {
+    if (barMinutes === 1) throw err;
+    const oneMinute = await provider.getMinuteCandles!(key, 1, index);
+    return resampleSessions(oneMinute, barMinutes).flat();
+  }
 }

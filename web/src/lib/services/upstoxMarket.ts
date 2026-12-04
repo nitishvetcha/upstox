@@ -406,6 +406,24 @@ export function upstoxProvider(token: string, now = () => new Date()): MarketDat
     };
   };
 
+  // Lab bars at 1, 2 or 5 minutes for any instrument key: today's completed intraday bars from one short-TTL request.
+  // Throws on transport or data errors; the lab then falls back to 1-minute bars aggregated locally.
+  const getMinuteCandles = async (instrumentKey: string, minutes: number, index: UnderlyingId): Promise<Candle[]> => {
+    const key = encodeURIComponent(instrumentKey);
+    const data = await cached(`minute-candles:${instrumentKey}:${minutes}`, 20_000, () =>
+      get(token, `/v3/historical-candle/intraday/${key}/minutes/${minutes}`, {}, { index }));
+    const at = now().getTime();
+    return normalizeCandles(data).filter((c) => Date.parse(c.timestamp) + minutes * 60_000 <= at);
+  };
+
+  // Front-month futures key for an index: the volume source for index bars. Null when no valid contract resolves.
+  const getFuturesKey = async (index: UnderlyingId): Promise<string | null> => {
+    const inst = getUnderlyingInstrument(index);
+    if (!inst) return null;
+    const picked = selectFuturesContract(await fetchFuturesContracts(now()), inst.underlyingKey, now());
+    return picked?.contract.instrumentKey ?? null;
+  };
+
   // FUTURES VWAP for intraday timeframes. Any failure → UNAVAILABLE with the reason; never mock, never spot.
   const getFuturesVwap = async (index: UnderlyingId, timeframe: Timeframe): Promise<FuturesVwap | null> => {
     if (timeframe === "1d") return null;
@@ -757,6 +775,8 @@ export function upstoxProvider(token: string, now = () => new Date()): MarketDat
 
     getTechnicals,
     getCandles,
+    getMinuteCandles,
+    getFuturesKey,
     getBreadth,
   };
 }

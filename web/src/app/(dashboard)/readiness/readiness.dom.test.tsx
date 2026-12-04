@@ -24,8 +24,14 @@ const report = {
   requirements: { minimumCompletedTrades: 100, minimumProfitFactor: 1, maximumDrawdownR: 10 },
   strategies: [],
   labComparison: [
-    { profile: "lab-candle-5m", costedTrades: 2, netR: 1, winRate: 0.5, profitFactor: 2, excluded: { still_open: 1 } },
-    { profile: "lab-scalp-2m", costedTrades: 0, netR: 0, winRate: null, profitFactor: null, excluded: {} },
+    {
+      profile: "lab-candle-5m", label: "5m Candle Lab", rules: "5m bars · stop -25% · T1 +37.5% (1.5R) · trail to entry at +1R · time exit 25m",
+      signals: 3, openTrades: 1, closedTrades: 2, costedTrades: 2, netR: 1, winRate: 0.5, profitFactor: 2, excluded: { still_open: 1 },
+    },
+    {
+      profile: "lab-scalp-2m", label: "2m Scalp Lab", rules: "2m bars · stop -18% · T1 +22% (1.22R) · no trail · time exit 8m · spread <= 0.8% of LTP",
+      signals: 0, openTrades: 0, closedTrades: 0, costedTrades: 0, netR: 0, winRate: null, profitFactor: null, excluded: {},
+    },
   ],
   mcxContractHealth: [],
   disclaimer: "test disclaimer",
@@ -57,9 +63,15 @@ test("the Strategy Lab Comparison table renders one row per lab profile with its
   const cellsOf = (row: HTMLTableRowElement) => (Array.from(row.querySelectorAll("td")) as HTMLTableCellElement[]).map((td) => td.textContent);
   const candle = rows.find((tr) => cellsOf(tr)[0] === "lab-candle-5m");
   assert.ok(candle, "lab-candle-5m row is rendered");
-  assert.deepEqual(cellsOf(candle), ["lab-candle-5m", "2", "1.00", "50%", "2.00", "still_open 1"]);
+  assert.deepEqual(cellsOf(candle), [
+    "lab-candle-5m", "3", "1", "2", "2", "1.00", "50%", "2.00",
+    "5m bars · stop -25% · T1 +37.5% (1.5R) · trail to entry at +1R · time exit 25m", "still_open 1",
+  ]);
   const scalp = rows.find((tr) => cellsOf(tr)[0] === "lab-scalp-2m");
   assert.ok(scalp, "lab-scalp-2m row is rendered");
-  assert.deepEqual(cellsOf(scalp), ["lab-scalp-2m", "0", "0.00", "—", "—", "none"]);
+  assert.deepEqual(cellsOf(scalp), [
+    "lab-scalp-2m", "0", "0", "0", "0", "0.00", "—", "—",
+    "2m bars · stop -18% · T1 +22% (1.22R) · no trail · time exit 8m · spread <= 0.8% of LTP", "none",
+  ]);
   await act(async () => root.unmount());
 });

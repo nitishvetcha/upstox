@@ -10,6 +10,8 @@ export const TERMINAL_STATES: PaperStatus[] = [
   "INVALIDATED",
   "EOD_EXIT",
   "TIME_EXIT_45M",
+  "TIME_EXIT_25M",
+  "TIME_EXIT_8M",
   "MANUAL_CLOSE",
   "EOD_UNPRICED",
 ];

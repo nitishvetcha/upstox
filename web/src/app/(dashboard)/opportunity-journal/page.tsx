@@ -6,6 +6,9 @@ import { evidenceAuthStatus, tokenStatus, verifyCurrentCredentialCached } from "
 import { listCollectionRuns } from "@/lib/services/liveOpportunityCollector";
 import { listMonitorRuns } from "@/lib/services/paperTradeMonitorRunner";
 import { monitoringView } from "@/lib/opportunityMonitoring";
+import { ProfileFilterBar } from "@/components/lab/ProfileFilterBar";
+import { matchesProfileFilter, parseProfileFilter, recordBadge } from "@/lib/lab/present";
+import { profileOf } from "@/lib/lab/profiles";
 
 const STATUS_COLORS: Record<PaperStatus, string> = {
   OPEN:         "bg-blue-100 text-blue-800",
@@ -16,6 +19,8 @@ const STATUS_COLORS: Record<PaperStatus, string> = {
   INVALIDATED:  "bg-orange-100 text-orange-800",
   EOD_EXIT:     "bg-purple-100 text-purple-800",
   TIME_EXIT_45M: "bg-purple-100 text-purple-800",
+  TIME_EXIT_25M: "bg-purple-100 text-purple-800",
+  TIME_EXIT_8M:  "bg-purple-100 text-purple-800",
   MANUAL_CLOSE: "bg-sky-100 text-sky-800",
   EOD_UNPRICED: "bg-amber-100 text-amber-800",
 };
@@ -29,6 +34,8 @@ const STATUS_LABEL: Record<PaperStatus, string> = {
   INVALIDATED:  "INVALIDATED",
   EOD_EXIT:     "EOD EXIT",
   TIME_EXIT_45M: "45M TIME EXIT",
+  TIME_EXIT_25M: "25M TIME EXIT",
+  TIME_EXIT_8M:  "8M TIME EXIT",
   MANUAL_CLOSE: "MANUAL CLOSE",
   EOD_UNPRICED: "EOD UNPRICED",
 };
@@ -142,6 +149,7 @@ function OpenCard({ opp, now }: { opp: PaperOpportunity; now: Date }) {
     <div className="mb-3 rounded-2xl border border-sky-800/70 bg-sky-950/25 p-5">
       <div className="flex items-center justify-between mb-2">
         <span className="font-semibold">{label}</span>
+        {recordBadge(opp) && <span className="ml-2 text-xs font-semibold text-sky-300">{recordBadge(opp)}</span>}
         <StatusBadge status={opp.status} />
       </div>
       <div className="grid grid-cols-2 gap-2 text-sm text-zinc-300 sm:grid-cols-3">
@@ -198,7 +206,7 @@ function CompletedRow({ opp }: { opp: PaperOpportunity }) {
   return (
     <tr className="border-b border-neutral-100 dark:border-neutral-800 text-sm">
       <td className="py-2 px-2">{opp.createdAt.slice(0, 10)}</td>
-      <td className="py-2 px-2">{label}</td>
+      <td className="py-2 px-2">{label}{recordBadge(opp) && <div className="text-xs text-sky-300">{recordBadge(opp)}</div>}</td>
       <td className="py-2 px-2">{opp.direction}</td>
       <td className="py-2 px-2">₹{opp.entry}</td>
       <td className="py-2 px-2">{fmt(opp.exitPrice, 2, "₹")}</td>
@@ -211,11 +219,13 @@ function CompletedRow({ opp }: { opp: PaperOpportunity }) {
   );
 }
 
-export default async function OpportunityJournalPage() {
+export default async function OpportunityJournalPage({ searchParams }: { searchParams: Promise<{ profile?: string | string[] }> }) {
+  const filter = parseProfileFilter((await searchParams).profile);
   const stored = listPaperOpportunities();
-  const evidence = stored.filter((o) => !isFixture(o));
+  // Performance evidence is exec-v1 only: lab records never enter the exec-v1 summary.
+  const evidence = stored.filter((o) => !isFixture(o) && profileOf(o) === "exec-v1");
   // Manual UI records are visible for monitoring, but remain excluded from performance evidence.
-  const all = stored.filter((o) => !isFixture(o) || o.provenance === "MANUAL_UI");
+  const all = stored.filter((o) => (!isFixture(o) || o.provenance === "MANUAL_UI") && matchesProfileFilter(o, filter));
   const sessions = listSessionRecords();
   const multiSummary = buildMultiSessionSummary(sessions, evidence);
   const now = new Date();
@@ -240,6 +250,10 @@ export default async function OpportunityJournalPage() {
   return (
     <main className="mx-auto max-w-7xl">
       <header className="app-surface mb-6 rounded-2xl p-5 sm:p-6"><p className="app-kicker">Monitoring and evidence</p><h1 className="mt-2 text-2xl font-bold sm:text-3xl">Opportunity Journal</h1><p className="mt-2 text-sm text-zinc-400 sm:text-base">Monitor open paper opportunities, price freshness and completed outcomes in one place.</p></header>
+
+      <div className="mb-6">
+        <ProfileFilterBar basePath="/opportunity-journal" active={filter} />
+      </div>
 
       <StatusBanner
         mStatus={mStatus}

@@ -1,0 +1,238 @@
+// Strategy Lab end to end on a simulated market session. Deterministic: a fixed IST clock, synthetic 1-minute index and
+// futures bars, and the mock option chain. Everything after the bars is production code: the collector, runOpenFlow, the
+// paper engine's exit rules in cycle order (evaluate, then sweep deadlines), the opportunity status sync and the readiness
+// comparison. It proves the wiring. It does not prove the strategy makes money on live data.
+import { after, before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { randomUUID } from "node:crypto";
+import type { Candle, Snapshot, UnderlyingId } from "../types.ts";
+import { mockSnapshotTradeInputs } from "../testFixtures/mockSnapshotTradeInputs.ts";
+import { resampleSessions, withVolume } from "./bars.ts";
+import { profileOf } from "./profiles.ts";
+
+const DAY = "2026-10-05";
+const at = (hhmm: string) => new Date(`${DAY}T${hhmm}:00+05:30`);
+const clock = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+const plus = (date: Date, minutes: number) => new Date(date.getTime() + minutes * 60_000);
+
+// The open gate rejects MOCK provenance, so the fixture's sources are relabelled LIVE (as the open-route integration test does).
+function liveSnapshot(now: Date): Snapshot {
+  const s = mockSnapshotTradeInputs("nifty", now) as unknown as Record<string, unknown>;
+  const live = { source: "LIVE", provider: "UPSTOX", fetchedAt: now.toISOString(), lastTradeTime: now.toISOString() };
+  const sources = s.sources as Record<string, unknown>;
+  for (const k of Object.keys(sources)) sources[k] = live;
+  if (s.breadth) (s.breadth as Record<string, unknown>).source = live;
+  return s as unknown as Snapshot;
+}
+
+type Bars = { spot: Candle[]; futures: Candle[] };
+
+// Builds one 1-minute bar pair per minute. Index spot carries no volume; the futures bar carries it.
+function bars(rows: Array<[number, number, number, number, number]>): Bars {
+  const spot: Candle[] = [];
+  const futures: Candle[] = [];
+  for (const [minute, o, h, l, c] of rows) {
+    const timestamp = `${DAY}T${clock(minute)}:00+05:30`;
+    spot.push({ timestamp, open: o, high: h, low: l, close: c, volume: null });
+    futures.push({ timestamp, open: o, high: h, low: l, close: c, volume: 1000 });
+  }
+  return { spot, futures };
+}
+
+// Opening range 09:15-09:30 tops out at 100.5. The 09:30 five-minute bar closes at 101.5: an opening-range breakout.
+function candleSession(): Bars {
+  const rows: Array<[number, number, number, number, number]> = [];
+  for (let m = 555; m < 570; m++) rows.push([m, 100, 100.5, 99.5, 100]); // 09:15-09:29
+  for (let m = 570; m < 574; m++) rows.push([m, 100.2, 100.9, 100.1, 100.8]); // 09:30-09:33
+  rows.push([574, 100.8, 101.6, 100.7, 101.5]); // 09:34 closes the breakout bar at 101.5
+  rows.push([575, 101.5, 101.6, 101.2, 101.4], [576, 101.4, 101.5, 101.1, 101.3]); // 09:35-09:36, still forming at 09:37
+  return bars(rows);
+}
+
+// A flat base, then two strong 2-minute candles (09:25 and 09:27 buckets) whose second close clears the 100.5 micro-swing.
+function scalpSession(): Bars {
+  const rows: Array<[number, number, number, number, number]> = [];
+  for (let m = 555; m < 565; m++) rows.push([m, 100, 100.5, 99.5, 100]); // 09:15-09:24
+  rows.push([565, 100, 102, 99.9, 101.8], [566, 101.8, 102, 101.7, 101.9]); // 09:25-09:26
+  rows.push([567, 101.9, 103, 101.8, 102.9], [568, 102.9, 103.5, 102.8, 103.4]); // 09:27-09:28
+  rows.push([569, 103.4, 103.6, 103.3, 103.5]); // 09:29 still forming at 09:30
+  return bars(rows);
+}
+
+// The index feed the collector sees: completed bars only (as the provider filters them), volume from the futures.
+// `lane` keeps each test to one profile's bar size, so a candle session cannot also produce a scalp signal.
+function feed(session: Bars, now: Date, lane: number) {
+  return async (index: UnderlyingId, barMinutes: number): Promise<Candle[]> => {
+    if (index !== "nifty" || barMinutes !== lane) return [];
+    const spot = resampleSessions(session.spot, barMinutes).flat();
+    const futures = resampleSessions(session.futures, barMinutes).flat();
+    return withVolume(spot, futures).filter((c) => Date.parse(c.timestamp) + barMinutes * 60_000 <= now.getTime());
+  };
+}
+
+async function loadModules() {
+  const collector = await import("./collector.ts");
+  const store = await import("../services/paperOpportunityStore.ts");
+  const flow = await import("../services/paperOpportunityOpenFlow.ts");
+  const openDeps = await import("../services/paperOpenDeps.ts");
+  const paperStore = await import("../services/paperStore.ts");
+  const sync = await import("../services/paperOpportunitySync.ts");
+  const comparison = await import("./comparison.ts");
+  const risk = await import("../services/paperPortfolioRiskContext.ts");
+  return { collector, store, flow, openDeps, paperStore, sync, comparison, risk };
+}
+
+describe("Strategy Lab end to end (simulated market session)", () => {
+  const root = path.join(process.cwd(), ".test-data", `e2e-lab-${randomUUID()}`);
+  let m: Awaited<ReturnType<typeof loadModules>>;
+
+  before(async () => {
+    // Every paper store is pointed into this run's temp root, so nothing reaches the local .data folder.
+    // testIsolation.ts does not cover PAPER_TRADES_DIR, so it is set here explicitly.
+    fs.mkdirSync(root, { recursive: true });
+    process.env.APP_DATA_DIR = root;
+    // Sized so one NIFTY lot fits the 1%-per-trade risk limit at the -25% lab stop. The default 1,00,000 account rejects it.
+    process.env.ACCOUNT_CAPITAL = "500000";
+    // No live token for any test, so the live gate fails closed instead of reaching Upstox (as `npm test` does).
+    process.env.UPSTOX_TOKEN_FILE = path.join(root, "no-upstox-token.json");
+    delete process.env.UPSTOX_ANALYTICS_TOKEN;
+    process.env.PAPER_TRADES_DIR = path.join(root, "trades");
+    process.env.PAPER_OPPORTUNITY_DIR = path.join(root, "opportunities");
+    // The same two paths `npm test` pins: the SQLite ledger and session evidence (which throws in tests if unset).
+    process.env.PAPER_LEDGER_DB_PATH = path.join(root, "paper_ledger.db");
+    process.env.SESSION_EVIDENCE_DIR = path.join(root, "sessions");
+    m = await loadModules();
+  });
+
+  after(() => {
+    m?.openDeps.setOpenSnapshotProviderForTests(null);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  // The order paperCycle uses: evaluate the open trades, then sweep the deadline-passed ones at their last mark.
+  function cycle(snapshot: Snapshot, now: Date) {
+    const engine = m.paperStore.getPaperTradingEngine();
+    engine.evaluateOpenTrades(snapshot, now);
+    engine.closeDeadlineTrades(now);
+  }
+
+  it("lab-candle-5m: an opening-range breakout becomes an opportunity, an isolated paper trade, and a TIME_EXIT_25M close", async () => {
+    const now = at("09:37");
+    const snapshot = liveSnapshot(now);
+
+    const collected = await m.collector.collectLabOpportunities({
+      now: () => now,
+      candles: feed(candleSession(), now, 5),
+      snapshot: async () => snapshot,
+      provenanceOk: () => true,
+      existing: () => m.store.listPaperOpportunities(),
+      save: (o) => m.store.savePaperOpportunity(o),
+    });
+    assert.deepEqual(collected.errors, []);
+    assert.deepEqual(collected.blocked, []);
+    assert.equal(collected.created.length, 1);
+    const opp = m.store.getPaperOpportunity(collected.created[0]!)!;
+    assert.equal(opp.strategyProfile, "lab-candle-5m");
+    assert.equal(opp.labMeta?.patternName, "ORB_5M_BREAKOUT");
+    assert.equal(opp.labMeta?.volumeSource, "FUTURES");
+
+    m.openDeps.setOpenSnapshotProviderForTests(async () => snapshot, () => now);
+    const response = await m.flow.runOpenFlow(opp.id);
+    const body = (await response.json()) as { code: string; tradeId?: string };
+    assert.equal(response.status, 201, JSON.stringify(body));
+    const engine = m.paperStore.getPaperTradingEngine();
+    const tradeOf = () => engine.getTrades().find((t) => t.id === body.tradeId)!;
+    assert.equal(tradeOf().strategyProfile, "lab-candle-5m");
+    assert.equal(tradeOf().status, "OPEN");
+    assert.equal(tradeOf().stopLoss, opp.stop, "the premium stop is the opportunity's stop");
+
+    cycle(snapshot, plus(now, 24));
+    assert.equal(tradeOf().status, "OPEN", "still held at 24 minutes");
+    cycle(snapshot, plus(now, 25));
+    assert.equal(tradeOf().status, "CLOSED");
+    assert.equal(tradeOf().exitReason, "TIME_EXIT_25M");
+
+    m.sync.syncLinkedOpportunities();
+    assert.equal(m.store.getPaperOpportunity(opp.id)?.status, "TIME_EXIT_25M", "the opportunity keeps its own lab exit label");
+
+    const rows = m.comparison.labComparison(m.store.listPaperOpportunities(), engine.getTrades());
+    const candleRow = rows.find((r) => r.profile === "lab-candle-5m")!;
+    assert.equal(candleRow.signals, 1);
+    assert.equal(candleRow.openTrades, 0);
+    assert.equal(candleRow.closedTrades, 1);
+    assert.equal(rows.find((r) => r.profile === "lab-scalp-2m")!.signals, 0);
+    assert.equal(engine.getTrades().filter((t) => profileOf(t) === "exec-v1").length, 0, "no exec-v1 trade in a lab-only session");
+    assert.equal(m.risk.paperPortfolioRiskContext(engine.getTrades()).openPositionsCount, 0, "the closed lab trade holds no risk");
+  });
+
+  it("lab-scalp-2m: a momentum break becomes a 2-minute opportunity, an isolated paper trade, and a TIME_EXIT_8M close", async () => {
+    const now = at("09:30");
+    const snapshot = liveSnapshot(now);
+
+    const collected = await m.collector.collectLabOpportunities({
+      now: () => now,
+      candles: feed(scalpSession(), now, 2),
+      snapshot: async () => snapshot,
+      provenanceOk: () => true,
+      existing: () => m.store.listPaperOpportunities(),
+      save: (o) => m.store.savePaperOpportunity(o),
+    });
+    assert.deepEqual(collected.errors, []);
+    assert.deepEqual(collected.blocked, [], "the scalp spread gate must pass on this quote");
+    assert.equal(collected.created.length, 1);
+    const opp = m.store.getPaperOpportunity(collected.created[0]!)!;
+    assert.equal(opp.strategyProfile, "lab-scalp-2m");
+    assert.equal(opp.labMeta?.timeframe, "2m");
+    assert.equal(opp.labMeta?.patternName, "MOMENTUM_SWING_2M");
+
+    m.openDeps.setOpenSnapshotProviderForTests(async () => snapshot, () => now);
+    const response = await m.flow.runOpenFlow(opp.id);
+    const body = (await response.json()) as { code: string; tradeId?: string };
+    assert.equal(response.status, 201, JSON.stringify(body));
+    const engine = m.paperStore.getPaperTradingEngine();
+    const tradeOf = () => engine.getTrades().find((t) => t.id === body.tradeId)!;
+    assert.equal(tradeOf().strategyProfile, "lab-scalp-2m");
+    assert.equal(tradeOf().status, "OPEN");
+    assert.equal(tradeOf().stopLoss, opp.stop);
+
+    cycle(snapshot, plus(now, 7));
+    assert.equal(tradeOf().status, "OPEN", "still held at 7 minutes");
+    cycle(snapshot, plus(now, 8));
+    assert.equal(tradeOf().status, "CLOSED");
+    assert.equal(tradeOf().exitReason, "TIME_EXIT_8M");
+
+    m.sync.syncLinkedOpportunities();
+    assert.equal(m.store.getPaperOpportunity(opp.id)?.status, "TIME_EXIT_8M");
+
+    const rows = m.comparison.labComparison(m.store.listPaperOpportunities(), engine.getTrades());
+    const scalpRow = rows.find((r) => r.profile === "lab-scalp-2m")!;
+    assert.equal(scalpRow.signals, 1);
+    assert.equal(scalpRow.closedTrades, 1);
+    assert.equal(scalpRow.openTrades, 0);
+    assert.equal(rows.find((r) => r.profile === "lab-candle-5m")!.closedTrades, 1, "the candle trade from the previous test is untouched");
+  });
+});
+
+// The live entry point: outside market hours, or without a connected Upstox credential, it must record nothing.
+describe("runLabCollection gate (fail closed)", () => {
+  before(() => {
+    process.env.MARKET_DATA_PROVIDER = "upstox";
+  });
+  after(() => {
+    delete process.env.MARKET_DATA_PROVIDER;
+  });
+
+  it("collects nothing before the 09:15 open, even with the Upstox provider selected", async () => {
+    const { runLabCollection } = await import("./live.ts");
+    assert.deepEqual(await runLabCollection(at("08:30")), { created: [], errors: [], blocked: [] });
+  });
+
+  it("inside market hours with no connected Upstox credential, records nothing and reports the failure", async () => {
+    const { runLabCollection } = await import("./live.ts");
+    const result = await runLabCollection(at("09:37"));
+    assert.equal(result.created.length, 0);
+    assert.ok(result.errors.length >= 1, "the missing connection is reported, not swallowed");
+  });
+});

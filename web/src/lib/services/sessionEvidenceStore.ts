@@ -7,6 +7,7 @@ import type { PaperOpportunity } from "./paperOpportunityStore.ts";
 import { listPaperOpportunities, isFixture, isPricedExit, TERMINAL_STATES, sampleSizeLabel, type SampleSizeLabel } from "./paperOpportunityStore.ts";
 import type { CollectionResult } from "./liveOpportunityCollector.ts";
 import type { PaperMonitorRun } from "./paperTradeMonitorRunner.ts";
+import { profileOf } from "../lab/profiles.ts";
 
 export function isTestExecution(): boolean {
   return (
@@ -241,7 +242,7 @@ export function buildMultiSessionSummary(
   oppsInput?: PaperOpportunity[],
 ): MultiSessionSummary {
   const sessions = sessionInput ?? listSessionRecords();
-  const opps = (oppsInput ?? listPaperOpportunities()).filter((o) => !isFixture(o)); // statistics use genuine trades only
+  const opps = (oppsInput ?? listPaperOpportunities()).filter((o) => !isFixture(o) && profileOf(o) === "exec-v1"); // statistics use genuine trades only
 
   const sortedSessions = [...sessions].sort((a, b) => a.sessionDate.localeCompare(b.sessionDate));
 

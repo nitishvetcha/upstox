@@ -31,7 +31,7 @@ describe("risk lanes", () => {
     const exec = singleLegExec(snap);
     const leg = exec.plan!.legs[0]!;
     const engine = new PaperTradingEngine({ accountCapital: CAP });
-    const lab = buildLabAnalysis(snap, { direction: leg.type === "CE" ? "LONG" : "SHORT", strike: leg.strike, optionType: leg.type }, M);
+    const lab = buildLabAnalysis(snap, { profile: "lab-candle-5m", direction: leg.type === "CE" ? "LONG" : "SHORT", strike: leg.strike, optionType: leg.type }, M);
     const labResult = engine.processRecommendation(lab, M, undefined, { strategyProfile: "lab-candle-5m" });
     assert.equal(labResult.created, true, labResult.reason);
     const execResult = engine.processRecommendation(exec, M);
@@ -44,7 +44,7 @@ describe("risk lanes", () => {
     const leg = exec.plan!.legs[0]!;
     const engine = new PaperTradingEngine({ accountCapital: CAP });
     assert.equal(engine.processRecommendation(exec, M).created, true);
-    const lab = buildLabAnalysis(snap, { direction: leg.type === "CE" ? "LONG" : "SHORT", strike: leg.strike, optionType: leg.type }, M);
+    const lab = buildLabAnalysis(snap, { profile: "lab-candle-5m", direction: leg.type === "CE" ? "LONG" : "SHORT", strike: leg.strike, optionType: leg.type }, M);
     const labResult = engine.processRecommendation(lab, M, undefined, { strategyProfile: "lab-candle-5m" });
     assert.equal(labResult.created, true, labResult.reason);
     assert.equal(labResult.trade?.strategyProfile, "lab-candle-5m");
@@ -57,7 +57,7 @@ describe("risk lanes", () => {
     const exec = singleLegExec(snap);
     const engine = new PaperTradingEngine({ accountCapital: CAP });
     const execTrade = engine.processRecommendation(exec, M).trade!;
-    const labAnalysis = buildLabAnalysis(snap, { direction: "LONG", strike: atmRow(snap.chain, snap.spot)!.strike, optionType: "CE" }, M);
+    const labAnalysis = buildLabAnalysis(snap, { profile: "lab-candle-5m", direction: "LONG", strike: atmRow(snap.chain, snap.spot)!.strike, optionType: "CE" }, M);
     const labTrade = engine.processRecommendation(labAnalysis, M, undefined, { strategyProfile: "lab-candle-5m" }).trade!;
     const trades = [execTrade, labTrade];
     assert.equal(paperPortfolioRiskContext(trades).openPositionsCount, 1);
@@ -69,7 +69,7 @@ describe("risk lanes", () => {
     const snap = mockSnapshot("nifty", M);
     const strike = atmRow(snap.chain, snap.spot)!.strike;
     const engine = new PaperTradingEngine({ accountCapital: CAP });
-    const lab = buildLabAnalysis(snap, { direction: "LONG", strike, optionType: "CE" }, M);
+    const lab = buildLabAnalysis(snap, { profile: "lab-candle-5m", direction: "LONG", strike, optionType: "CE" }, M);
     const trade = engine.processRecommendation(lab, M, undefined, { strategyProfile: "lab-candle-5m" }).trade!;
     const originalStop = trade.stopLoss;
     // +1R above the fill: the stop should be lifted to entry.

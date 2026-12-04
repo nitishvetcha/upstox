@@ -1,9 +1,10 @@
-// lab-candle-5m: 5-minute candle signals for one IST session (pure).
-// Opening Range = the three 5-minute bars 09:15-09:30. A signal needs a close beyond it, or a VWAP-rejection engulfing
-// bar with at least 1.5x the average 5-minute volume. Index candles carry no volume, so the engulfing branch fails
-// closed there and only the breakout branch can fire.
+// lab-candle-5m: 5-minute signals for one IST session (pure). Three patterns, one signal per direction per session:
+//   ORB_5M_BREAKOUT         a 5m close beyond the 09:15-09:30 opening range
+//   VWAP_ENGULFING_5M       an engulfing bar that rejects session VWAP on >= 1.5x the 20-bar average volume
+//   INSIDE_BAR_5M_BREAKOUT  a close beyond an inside bar's range on >= 1.5x the 20-bar average volume
+// Index spot carries no volume, so the collector supplies futures volume. Without volume only the ORB branch can fire.
 import type { Candle } from "../types.ts";
-import { istDate, istMinute, SESSION_OPEN_MIN, SQUARE_OFF_MIN } from "./bars.ts";
+import { istDate, istMinute, runningVwap, SESSION_OPEN_MIN, SQUARE_OFF_MIN } from "./bars.ts";
 import type { LabSignal } from "./profiles.ts";
 
 const OR_END = SESSION_OPEN_MIN + 15; // 09:30
@@ -23,40 +24,46 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
   const date = istDate(session[0]!.timestamp);
   const opening = session.filter((c) => istMinute(c.timestamp) < OR_END);
   if (opening.length < 3) return [];
-  const orHigh = Math.max(...opening.map((c) => c.high));
-  const orLow = Math.min(...opening.map((c) => c.low));
+  const orbHigh = Math.max(...opening.map((c) => c.high));
+  const orbLow = Math.min(...opening.map((c) => c.low));
   const fired = { LONG: false, SHORT: false };
   const out: LabSignal[] = [];
-  let typicalVolume = 0;
-  let volumeSum = 0;
 
-  const fire = (direction: "LONG" | "SHORT", kind: LabSignal["kind"], bar: Candle, stop: number) => {
+  const fire = (direction: "LONG" | "SHORT", kind: LabSignal["kind"], patternName: LabSignal["patternName"], bar: Candle, i: number, stop: number) => {
     const risk = direction === "LONG" ? bar.close - stop : stop - bar.close;
     if (fired[direction] || !(risk > 0)) return;
     fired[direction] = true;
-    out.push({ profile: "lab-candle-5m", date, direction, kind, signalTime: bar.timestamp, entry: bar.close, stop });
+    out.push({
+      profile: "lab-candle-5m", date, direction, kind, patternName, signalTime: bar.timestamp,
+      entry: bar.close, stop, vwap: runningVwap(session, i), orbHigh, orbLow,
+    });
   };
 
   for (let i = 0; i < session.length; i++) {
     const bar = session[i]!;
-    if (bar.volume !== null) {
-      typicalVolume += ((bar.high + bar.low + bar.close) / 3) * bar.volume;
-      volumeSum += bar.volume;
-    }
     const m = istMinute(bar.timestamp);
     const prev = session[i - 1];
     if (m < OR_END || m >= SQUARE_OFF_MIN || !prev) continue;
 
-    if (bar.close > orHigh && prev.close <= orHigh) fire("LONG", "OR_BREAKOUT", bar, bar.low);
-    if (bar.close < orLow && prev.close >= orLow) fire("SHORT", "OR_BREAKOUT", bar, bar.high);
+    if (bar.close > orbHigh && prev.close <= orbHigh) fire("LONG", "OR_BREAKOUT", "ORB_5M_BREAKOUT", bar, i, bar.low);
+    if (bar.close < orbLow && prev.close >= orbLow) fire("SHORT", "OR_BREAKOUT", "ORB_5M_BREAKOUT", bar, i, bar.high);
 
-    const vwap = volumeSum > 0 ? typicalVolume / volumeSum : null;
     const avg = averageVolume(session, i);
-    if (vwap === null || avg === null || bar.volume === null || bar.volume < VOLUME_MULTIPLE * avg) continue;
+    const surge = avg !== null && bar.volume !== null && bar.volume >= VOLUME_MULTIPLE * avg;
+    const vwap = runningVwap(session, i);
+    if (!surge || vwap === null) continue;
+
     const bullishEngulf = prev.close < prev.open && bar.close > bar.open && bar.open <= prev.close && bar.close >= prev.open;
     const bearishEngulf = prev.close > prev.open && bar.close < bar.open && bar.open >= prev.close && bar.close <= prev.open;
-    if (bullishEngulf && bar.low <= vwap && bar.close > vwap) fire("LONG", "ENGULF_VWAP", bar, bar.low);
-    if (bearishEngulf && bar.high >= vwap && bar.close < vwap) fire("SHORT", "ENGULF_VWAP", bar, bar.high);
+    if (bullishEngulf && bar.low <= vwap && bar.close > vwap) fire("LONG", "ENGULF_VWAP", "VWAP_ENGULFING_5M", bar, i, bar.low);
+    if (bearishEngulf && bar.high >= vwap && bar.close < vwap) fire("SHORT", "ENGULF_VWAP", "VWAP_ENGULFING_5M", bar, i, bar.high);
+
+    // Inside bar: prev sits inside the bar before it, and this bar closes beyond prev's range.
+    const mother = session[i - 2];
+    if (mother && prev.high <= mother.high && prev.low >= mother.low) {
+      if (bar.close > prev.high) fire("LONG", "INSIDE_BAR_BREAK", "INSIDE_BAR_5M_BREAKOUT", bar, i, prev.low);
+      if (bar.close < prev.low) fire("SHORT", "INSIDE_BAR_BREAK", "INSIDE_BAR_5M_BREAKOUT", bar, i, prev.high);
+    }
   }
   return out;
 }

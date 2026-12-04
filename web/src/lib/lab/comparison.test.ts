@@ -23,7 +23,20 @@ describe("labComparison", () => {
   it("returns one row per lab profile, in profile order, empty when there are no lab records", () => {
     const rows = labComparison([], []);
     assert.deepEqual(rows.map((r) => r.profile), ["lab-candle-5m", "lab-scalp-2m"]);
-    for (const r of rows) assert.deepEqual(r, { profile: r.profile, costedTrades: 0, netR: 0, winRate: null, profitFactor: null, excluded: {} });
+    for (const r of rows) {
+      assert.deepEqual(
+        { signals: r.signals, openTrades: r.openTrades, closedTrades: r.closedTrades, costedTrades: r.costedTrades, netR: r.netR, winRate: r.winRate, profitFactor: r.profitFactor, excluded: r.excluded },
+        { signals: 0, openTrades: 0, closedTrades: 0, costedTrades: 0, netR: 0, winRate: null, profitFactor: null, excluded: {} },
+      );
+    }
+  });
+
+  it("carries the label and the active rule summary for each profile", () => {
+    const [candle, scalp] = labComparison([], []);
+    assert.equal(candle!.label, "5m Candle Lab");
+    assert.match(candle!.rules, /^5m bars · stop -25% · T1 \+37\.5% \(1\.5R\) · trail to entry at \+1R · time exit 25m$/);
+    assert.equal(scalp!.label, "2m Scalp Lab");
+    assert.match(scalp!.rules, /^2m bars · stop -18% · T1 \+22% \(1\.22R\) · no trail · time exit 8m · spread <= 0\.8% of LTP$/);
   });
 
   it("nets costed R per profile: win rate and profit factor come from the costed trades only", () => {
@@ -31,6 +44,9 @@ describe("labComparison", () => {
     const loss = closedLab("t-loss", -25); // -1R
     const [candle, scalp] = labComparison([win.opp, loss.opp], [win.trade, loss.trade]);
     assert.equal(candle!.costedTrades, 2);
+    assert.equal(candle!.signals, 2);
+    assert.equal(candle!.closedTrades, 2);
+    assert.equal(candle!.openTrades, 0);
     assert.equal(candle!.netR, 1);
     assert.equal(candle!.winRate, 0.5);
     assert.equal(candle!.profitFactor, 2);
@@ -41,6 +57,7 @@ describe("labComparison", () => {
     const [candle] = labComparison([], [trade("t-open", { strategyProfile: "lab-candle-5m" })]);
     assert.equal(candle!.costedTrades, 0);
     assert.deepEqual(candle!.excluded, { still_open: 1 });
+    assert.equal(candle!.openTrades, 1);
   });
 
   it("keeps exec-v1 records out of every lab row, costed or excluded", () => {

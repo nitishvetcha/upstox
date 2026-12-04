@@ -49,3 +49,23 @@ export function resampleSessions(bars: Candle[], minutes: number): Candle[][] {
   }
   return [...sessions.keys()].sort().map((date) => sessions.get(date)!);
 }
+
+// Index spot bars carry no volume. The futures bar at the same timestamp supplies it; a spot bar with no match keeps null,
+// so every volume rule fails closed on it.
+export function withVolume(bars: Candle[], volumeBars: Candle[]): Candle[] {
+  const volumeAt = new Map(volumeBars.map((c) => [c.timestamp, c.volume]));
+  return bars.map((c) => ({ ...c, volume: volumeAt.get(c.timestamp) ?? null }));
+}
+
+// Session VWAP through bar `index`, from the bars that carry volume. Null until the first volume bar.
+export function runningVwap(session: Candle[], index: number): number | null {
+  let typicalVolume = 0;
+  let volume = 0;
+  for (let i = 0; i <= index && i < session.length; i++) {
+    const c = session[i]!;
+    if (c.volume === null) continue;
+    typicalVolume += ((c.high + c.low + c.close) / 3) * c.volume;
+    volume += c.volume;
+  }
+  return volume > 0 ? typicalVolume / volume : null;
+}

@@ -359,6 +359,9 @@ export interface MarketDataProvider {
   getOptionChain(index: UnderlyingId, expiry?: string): Promise<OptionChain>;
   getTechnicals(index: UnderlyingId, timeframe?: Timeframe): Promise<Technicals>;
   getCandles(index: UnderlyingId, timeframe: Timeframe): Promise<CandleSeries>;
+  // Lab-only (Upstox): intraday bars at 1, 2 or 5 minutes for any instrument key, and the front-month futures key.
+  getMinuteCandles?(instrumentKey: string, minutes: number, index: UnderlyingId): Promise<Candle[]>;
+  getFuturesKey?(index: UnderlyingId): Promise<string | null>;
   getBreadth(index: UnderlyingId): Promise<MarketBreadth>;
 }
 
@@ -414,7 +417,7 @@ export type StrategyName =
   | "Bear Put Spread"
   | "ATM Straddle"
   | "Iron Condor"
-  | "Lab Candle 5m ORB";
+  | "Lab Candle 5m ORB" | "Lab Scalp 2m Momentum";
 
 import type { RiskAssessment } from "./services/risk/riskTypes.ts";
 

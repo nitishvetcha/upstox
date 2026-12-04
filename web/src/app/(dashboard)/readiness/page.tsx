@@ -66,8 +66,8 @@ export default function ReadinessPage() {
       <p className="mb-3 text-xs text-zinc-500">Paper-only research profiles. Kept out of the exec-v1 cards above. Not evidence for real-money trading.</p>
       <div className="overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-900 p-4">
         <table className="w-full text-left text-sm">
-          <thead className="text-xs text-zinc-500"><tr><th className="py-1">Profile</th><th>Costed trades</th><th>Net R</th><th>Win rate</th><th>PF</th><th>Excluded</th></tr></thead>
-          <tbody>{(data.labComparison ?? []).map((row) => <tr key={row.profile} className="border-t border-zinc-800"><td className="py-2 font-mono">{row.profile}</td><td>{row.costedTrades}</td><td>{row.netR.toFixed(2)}</td><td>{row.winRate === null ? "—" : `${Math.round(row.winRate * 100)}%`}</td><td>{row.profitFactor?.toFixed(2) ?? "—"}</td><td className="text-xs text-zinc-500">{Object.entries(row.excluded).map(([k, n]) => `${k} ${n}`).join(" · ") || "none"}</td></tr>)}</tbody>
+          <thead className="text-xs text-zinc-500"><tr><th className="py-1">Profile</th><th>Signals</th><th>Open</th><th>Closed</th><th>Costed</th><th>Net R</th><th>Win rate</th><th>PF</th><th>Rules</th><th>Excluded</th></tr></thead>
+          <tbody>{(data.labComparison ?? []).map((row) => <tr key={row.profile} className="border-t border-zinc-800"><td className="py-2 font-mono">{row.profile}</td><td>{row.signals}</td><td>{row.openTrades}</td><td>{row.closedTrades}</td><td>{row.costedTrades}</td><td>{row.netR.toFixed(2)}</td><td>{row.winRate === null ? "—" : `${Math.round(row.winRate * 100)}%`}</td><td>{row.profitFactor?.toFixed(2) ?? "—"}</td><td className="text-xs text-zinc-400">{row.rules}</td><td className="text-xs text-zinc-500">{Object.entries(row.excluded).map(([k, n]) => `${k} ${n}`).join(" · ") || "none"}</td></tr>)}</tbody>
         </table>
       </div>
     </section>

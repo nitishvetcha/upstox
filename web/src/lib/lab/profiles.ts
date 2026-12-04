@@ -1,23 +1,119 @@
 // Strategy Lab profiles. exec-v1 is the production strategy and the only profile a record without a `strategyProfile`
 // belongs to. Lab profiles are paper-only research and must never enter exec-v1 readiness.
+import type { Candle, StrategyName } from "../types.ts";
+
 export const LAB_PROFILES = ["lab-candle-5m", "lab-scalp-2m"] as const;
 export type LabProfile = (typeof LAB_PROFILES)[number];
 export type StrategyProfile = "exec-v1" | LabProfile;
 
+export type LabPatternName =
+  | "ORB_5M_BREAKOUT"
+  | "VWAP_ENGULFING_5M"
+  | "INSIDE_BAR_5M_BREAKOUT"
+  | "MOMENTUM_SWING_2M"
+  | "VWAP_RECLAIM_2M";
+
+// Every rule a lab profile runs on, in one place. Premium percentages apply to the option ask at entry.
+// `breakevenR` is the R multiple at which the premium stop moves to entry (null: no trail).
+export interface LabRules {
+  label: string;
+  timeframe: "5m" | "2m";
+  barMinutes: number;
+  stopPct: number;
+  targetPct: number;
+  breakevenR: number | null;
+  timeExitMinutes: number;
+  timeExitReason: "TIME_EXIT_25M" | "TIME_EXIT_8M";
+  maxSpreadOfLtp: number | null; // bid-ask gap as a fraction of LTP; null: only the shared execution filters apply
+  strategyName: StrategyName;
+}
+
+export const LAB_RULES: Record<LabProfile, LabRules> = {
+  "lab-candle-5m": {
+    label: "5m Candle Lab",
+    timeframe: "5m",
+    barMinutes: 5,
+    stopPct: 0.25,
+    targetPct: 0.375, // 1.5R on a 25% stop
+    breakevenR: 1,
+    timeExitMinutes: 25,
+    timeExitReason: "TIME_EXIT_25M",
+    maxSpreadOfLtp: null,
+    strategyName: "Lab Candle 5m ORB",
+  },
+  "lab-scalp-2m": {
+    label: "2m Scalp Lab",
+    timeframe: "2m",
+    barMinutes: 2,
+    stopPct: 0.18,
+    targetPct: 0.22,
+    breakevenR: null,
+    timeExitMinutes: 8,
+    timeExitReason: "TIME_EXIT_8M",
+    maxSpreadOfLtp: 0.008,
+    strategyName: "Lab Scalp 2m Momentum",
+  },
+};
+
 // Intraday time exits. Minutes are measured from the paper trade's entry timestamp.
 export const PROFILE_TIME_EXIT: Record<LabProfile, { minutes: number; reason: "TIME_EXIT_25M" | "TIME_EXIT_8M" }> = {
-  "lab-candle-5m": { minutes: 25, reason: "TIME_EXIT_25M" },
-  "lab-scalp-2m": { minutes: 8, reason: "TIME_EXIT_8M" },
+  "lab-candle-5m": { minutes: LAB_RULES["lab-candle-5m"].timeExitMinutes, reason: LAB_RULES["lab-candle-5m"].timeExitReason },
+  "lab-scalp-2m": { minutes: LAB_RULES["lab-scalp-2m"].timeExitMinutes, reason: LAB_RULES["lab-scalp-2m"].timeExitReason },
 };
+
+// Target 1 in R units of the premium stop.
+export function targetRFor(profile: LabProfile): number {
+  return LAB_RULES[profile].targetPct / LAB_RULES[profile].stopPct;
+}
+
+// A signal bar must have closed within this window: one bar plus a minute of slack for the cycle cadence.
+export function labSignalMaxAgeMs(profile: LabProfile): number {
+  return (LAB_RULES[profile].barMinutes + 1) * 60_000;
+}
+
+// One line a reader can scan on the readiness and journal screens.
+export function labRuleSummary(profile: LabProfile): string {
+  const r = LAB_RULES[profile];
+  const pct = (v: number) => `${Math.round(v * 1000) / 10}%`;
+  const parts = [
+    `${r.timeframe} bars`,
+    `stop -${pct(r.stopPct)}`,
+    `T1 +${pct(r.targetPct)} (${Math.round(targetRFor(profile) * 100) / 100}R)`,
+    r.breakevenR === null ? "no trail" : `trail to entry at +${r.breakevenR}R`,
+    `time exit ${r.timeExitMinutes}m`,
+  ];
+  if (r.maxSpreadOfLtp !== null) parts.push(`spread <= ${pct(r.maxSpreadOfLtp)} of LTP`);
+  return parts.join(" · ");
+}
 
 export interface LabSignal {
   profile: LabProfile;
   date: string;                       // IST session date, YYYY-MM-DD
   direction: "LONG" | "SHORT";
-  kind: "OR_BREAKOUT" | "ENGULF_VWAP" | "MICRO_SWING_BREAK";
+  kind: "OR_BREAKOUT" | "ENGULF_VWAP" | "INSIDE_BAR_BREAK" | "MICRO_SWING_BREAK" | "VWAP_RECLAIM";
+  patternName: LabPatternName;
   signalTime: string;                 // open time of the bar that produced the signal
-  entry: number;                      // bar close
-  stop: number;                       // structural stop: signal bar (or pair) low/high
+  entry: number;                      // bar close (underlying scale)
+  stop: number;                       // structural stop: signal bar (or pair) low/high (underlying scale)
+  vwap: number | null;                // session VWAP at the signal bar; null without volume
+  orbHigh: number | null;             // 5m opening range, 5m profile only
+  orbLow: number | null;
+}
+
+// Recorded on each lab opportunity so the journal can draw the signal. Every price is on the underlying scale, the same
+// scale as `bars`. The trade's own Entry, Stop and Target 1 are option premium (see the opportunity's entry/stop/target1).
+export interface LabOpportunityMeta {
+  timeframe: "5m" | "2m";
+  patternName: LabPatternName;
+  signalTime: string;
+  bars: Candle[];                     // completed bars up to and including the signal bar, oldest first, capped
+  vwap: number | null;
+  orbHigh: number | null;
+  orbLow: number | null;
+  underlyingEntry: number;
+  underlyingStop: number;
+  underlyingTarget: number;           // entry + targetR x risk on the underlying (1.5R candle, 1.22R scalp)
+  volumeSource: "FUTURES" | "NONE";   // index spot carries no volume: the futures contract supplies it
 }
 
 export function profileOf(record: { strategyProfile?: StrategyProfile | null }): StrategyProfile {

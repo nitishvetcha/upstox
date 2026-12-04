@@ -60,24 +60,65 @@ describe("scanCandle5m", () => {
     assert.equal(sig?.stop, 99.5);
     assert.deepEqual(scanCandle5m(build(120)), []);
   });
+
+  it("fires an inside-bar breakout on at least 1.5x the 20-bar average volume", () => {
+    // Closes stay inside the 101 opening-range high, so only the inside-bar branch can fire.
+    const build = (breakVolume: number) => {
+      const session: Candle[] = [bar(OPEN, 100, 101, 99, 100, 100), bar(OPEN + 5, 100, 101, 99, 100, 100), bar(OPEN + 10, 100, 101, 99, 100, 100)];
+      for (let i = 0; i < 8; i++) session.push(bar(OPEN + 15 + i * 5, 100, 100.5, 99.5, 100, 100));
+      session.push(bar(OPEN + 55, 100, 101.5, 98.5, 100.5, 100)); // mother bar
+      session.push(bar(OPEN + 60, 100.2, 100.8, 99.5, 100.4, 80)); // inside bar: inside the mother's range
+      session.push(bar(OPEN + 65, 100, 100.9, 99.9, 100.9, breakVolume)); // closes above the inside high
+      return session;
+    };
+    const [sig] = scanCandle5m(build(200));
+    assert.equal(sig?.kind, "INSIDE_BAR_BREAK");
+    assert.equal(sig?.patternName, "INSIDE_BAR_5M_BREAKOUT");
+    assert.equal(sig?.direction, "LONG");
+    assert.equal(sig?.stop, 99.5);
+    assert.equal(sig?.orbHigh, 101);
+    assert.deepEqual(scanCandle5m(build(120)), []);
+  });
 });
 
 describe("scanScalp2m", () => {
-  it("fires one long when two strong candles with rising volume close above the micro-swing high", () => {
+  it("fires one long when two strong candles close above the micro-swing high", () => {
     const session: Candle[] = [];
     for (let i = 0; i < 6; i++) session.push(bar(OPEN + i * 2, 100, 101, 99.5, 100.2, 100));
     session.push(bar(OPEN + 12, 100, 102, 99.9, 101.8, 100));
     session.push(bar(OPEN + 14, 101.8, 103.5, 101.7, 103.4, 150));
     const [sig] = scanScalp2m(session);
     assert.equal(sig?.kind, "MICRO_SWING_BREAK");
+    assert.equal(sig?.patternName, "MOMENTUM_SWING_2M");
     assert.equal(sig?.direction, "LONG");
     assert.equal(sig?.stop, 99.9);
   });
 
-  it("does not fire when tick volume does not rise (index candles carry none)", () => {
+  it("the momentum pattern needs no volume, so index spot bars can fire it", () => {
     const session: Candle[] = [];
     for (let i = 0; i < 6; i++) session.push(bar(OPEN + i * 2, 100, 101, 99.5, 100.2, null));
     session.push(bar(OPEN + 12, 100, 102, 99.9, 101.8, null), bar(OPEN + 14, 101.8, 103.5, 101.7, 103.4, null));
+    assert.equal(scanScalp2m(session)[0]?.kind, "MICRO_SWING_BREAK");
+  });
+
+  it("reclaims session VWAP from below on a strong candle with rising volume", () => {
+    const base = (i: number, close: number, volume: number) => bar(OPEN + i * 2, 100, 100.5, 99.5, close, volume);
+    const session: Candle[] = [];
+    for (let i = 0; i < 6; i++) session.push(base(i, 100, 100));
+    session.push(bar(OPEN + 12, 99.9, 100.3, 99.5, 99.8, 100)); // closes below VWAP, not a strong candle
+    session.push(bar(OPEN + 14, 99.8, 101.2, 99.7, 101.1, 150)); // strong, closes back above VWAP, volume rises
+    const [sig] = scanScalp2m(session);
+    assert.equal(sig?.kind, "VWAP_RECLAIM");
+    assert.equal(sig?.patternName, "VWAP_RECLAIM_2M");
+    assert.equal(sig?.direction, "LONG");
+    assert.equal(sig?.stop, 99.7);
+    assert.ok(sig?.vwap !== null && sig!.vwap! < sig!.entry);
+  });
+
+  it("does not reclaim VWAP without rising volume", () => {
+    const session: Candle[] = [];
+    for (let i = 0; i < 6; i++) session.push(bar(OPEN + i * 2, 100, 100.5, 99.5, 100, 100));
+    session.push(bar(OPEN + 12, 99.9, 100.3, 99.5, 99.8, 100), bar(OPEN + 14, 99.8, 101.2, 99.7, 101.1, 100));
     assert.deepEqual(scanScalp2m(session), []);
   });
 });
@@ -88,9 +129,13 @@ describe("simulateLabSignal", () => {
     date: "2026-12-03",
     direction: "LONG" as const,
     kind: "OR_BREAKOUT" as const,
+    patternName: "ORB_5M_BREAKOUT" as const,
     signalTime: ts(600),
     entry: 100,
     stop: 99,
+    vwap: null,
+    orbHigh: null,
+    orbLow: null,
   });
   const after = (bars: [number, number, number][], step: number): Candle[] =>
     [bar(600, 99.5, 100.2, 99.8, 100, 1), ...bars.map(([h, l, c], i) => bar(600 + (i + 1) * step, 100, h, l, c, 1))];

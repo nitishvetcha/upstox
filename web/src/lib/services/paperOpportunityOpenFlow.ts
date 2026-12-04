@@ -11,8 +11,7 @@ import { serverProvenance } from "./paperOpportunityProvenance.ts";
 import { decideOpen, publicEngineReason, type OpenDecision, type OpenFacts } from "./paperOpportunityOpen.ts";
 import { circuitBreaker, labCircuitBreaker } from "./portfolioCircuitBreaker.ts";
 import { buildLabAnalysis } from "../lab/premium.ts";
-import { isLabProfile, type LabProfile } from "../lab/profiles.ts";
-import { LAB_SIGNAL_MAX_AGE_MS } from "../lab/collector.ts";
+import { isLabProfile, labSignalMaxAgeMs, type LabProfile } from "../lab/profiles.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
 import { checkpointPaperValidationStateSerialized, paperPersistenceBlockedReason } from "./paperValidationPersistence.ts";
 import { paperPortfolioRiskContext } from "./paperPortfolioRiskContext.ts";
@@ -130,7 +129,7 @@ async function attemptCommodityOpen(id: string, opp: PaperOpportunity, earlyFact
 // contract the signal was recorded on. The exec-v1 analysis is never consulted.
 async function attemptLabOpen(id: string, opp: PaperOpportunity, earlyFacts: OpenFacts, profile: LabProfile) {
   const now = openDeps.now();
-  if (now.getTime() - Date.parse(opp.createdAt) > LAB_SIGNAL_MAX_AGE_MS) {
+  if (now.getTime() - Date.parse(opp.createdAt) > labSignalMaxAgeMs(profile)) {
     return finish(id, decideOpen({ ...earlyFacts, hasPlan: false, detail: ["lab signal is older than the freshness window"] }));
   }
   const index = (opp.underlying ?? "").toLowerCase();
@@ -147,7 +146,7 @@ async function attemptLabOpen(id: string, opp: PaperOpportunity, earlyFacts: Ope
   const provenance = serverProvenance({ ...snapshot.sources, breadth: { status: snapshot.breadth?.status ?? null, source: snapshot.sources.breadth } } as never);
   if (!provenance.ok) return finish(id, decideOpen({ ...earlyFacts, provenance }));
 
-  const analysis = buildLabAnalysis(snapshot, { direction: opp.direction === "BULLISH" ? "LONG" : "SHORT", strike: opp.strike, optionType: opp.optionType }, now);
+  const analysis = buildLabAnalysis(snapshot, { profile, direction: opp.direction === "BULLISH" ? "LONG" : "SHORT", strike: opp.strike, optionType: opp.optionType }, now);
   if (!analysis.plan) return finish(id, decideOpen({ ...earlyFacts, provenance, hasPlan: false, detail: analysis.blockers }));
 
   if (getPaperOpportunity(id)?.openedPaperTradeId) return finish(id, ALREADY_OPEN);

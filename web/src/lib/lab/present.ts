@@ -1,0 +1,81 @@
+// Strategy Lab presentation: labels, badges, the profile filter and the chart model. Pure, so server pages and the
+// client chart share one implementation. Chart prices are the underlying's; the option premium stays in text.
+import type { Candle } from "../types.ts";
+import { runningVwap } from "./bars.ts";
+import { isLabProfile, LAB_RULES, profileOf, type LabPatternName, type LabProfile, type StrategyProfile } from "./profiles.ts";
+
+export const PATTERN_LABEL: Record<LabPatternName, string> = {
+  ORB_5M_BREAKOUT: "ORB Breakout",
+  VWAP_ENGULFING_5M: "VWAP Engulfing",
+  INSIDE_BAR_5M_BREAKOUT: "Inside-Bar Breakout",
+  MOMENTUM_SWING_2M: "Momentum Breakout",
+  VWAP_RECLAIM_2M: "VWAP Reclaim",
+};
+
+const SHORT_PROFILE: Record<LabProfile, string> = { "lab-candle-5m": "5m Candle", "lab-scalp-2m": "2m Scalp" };
+
+export type ProfileFilter = "all" | StrategyProfile;
+
+export const PROFILE_FILTERS: ReadonlyArray<{ value: ProfileFilter; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "exec-v1", label: "Exec-V1" },
+  { value: "lab-candle-5m", label: LAB_RULES["lab-candle-5m"].label },
+  { value: "lab-scalp-2m", label: LAB_RULES["lab-scalp-2m"].label },
+];
+
+// exec-v1 is the default view: lab records appear only when asked for. Any unknown value falls back to it.
+export const DEFAULT_PROFILE_FILTER: ProfileFilter = "exec-v1";
+
+export function parseProfileFilter(raw: string | string[] | undefined): ProfileFilter {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return PROFILE_FILTERS.some((f) => f.value === value) ? (value as ProfileFilter) : DEFAULT_PROFILE_FILTER;
+}
+
+export function matchesProfileFilter(record: { strategyProfile?: StrategyProfile | null }, filter: ProfileFilter): boolean {
+  return filter === "all" || profileOf(record) === filter;
+}
+
+// "5m Candle · VWAP Engulfing" for a lab record; null for exec-v1, which carries no badge.
+export function recordBadge(record: {
+  strategyProfile?: StrategyProfile | null;
+  labMeta?: { patternName: LabPatternName } | null;
+}): string | null {
+  const profile = profileOf(record);
+  if (!isLabProfile(profile)) return null;
+  const pattern = record.labMeta?.patternName;
+  return pattern ? `${SHORT_PROFILE[profile]} · ${PATTERN_LABEL[pattern]}` : SHORT_PROFILE[profile];
+}
+
+export interface ChartModel {
+  candles: { time: number; open: number; high: number; low: number; close: number }[];
+  overlays: { name: string; color: string; data: { time: number; value: number }[] }[];
+  marks: { time: number; side: "LONG" | "SHORT"; kind: "ENTRY"; text: string }[];
+  levels: { price: number; color: string; title: string }[];
+}
+
+const COLORS = { vwap: "#f59e0b", orHigh: "#22c55e", orLow: "#ef4444", entry: "#60a5fa", stop: "#f87171", target: "#34d399" };
+const toSeconds = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+
+// `bars` are the record's own completed bars, oldest first. VWAP is drawn only when the bars carry volume.
+export function chartModel(
+  meta: { bars: Candle[]; signalTime: string; orbHigh: number | null; orbLow: number | null; underlyingEntry: number; underlyingStop: number; underlyingTarget: number },
+  side: "LONG" | "SHORT",
+  markText: string,
+): ChartModel {
+  const vwap = meta.bars.flatMap((c, i) => {
+    const v = runningVwap(meta.bars, i);
+    return v === null ? [] : [{ time: toSeconds(c.timestamp), value: v }];
+  });
+  return {
+    candles: meta.bars.map((c) => ({ time: toSeconds(c.timestamp), open: c.open, high: c.high, low: c.low, close: c.close })),
+    overlays: vwap.length > 0 ? [{ name: "VWAP", color: COLORS.vwap, data: vwap }] : [],
+    marks: [{ time: toSeconds(meta.signalTime), side, kind: "ENTRY", text: markText }],
+    levels: [
+      ...(meta.orbHigh === null ? [] : [{ price: meta.orbHigh, color: COLORS.orHigh, title: "OR high" }]),
+      ...(meta.orbLow === null ? [] : [{ price: meta.orbLow, color: COLORS.orLow, title: "OR low" }]),
+      { price: meta.underlyingEntry, color: COLORS.entry, title: "Entry (underlying)" },
+      { price: meta.underlyingStop, color: COLORS.stop, title: "Stop (underlying)" },
+      { price: meta.underlyingTarget, color: COLORS.target, title: "T1 (underlying)" },
+    ],
+  };
+}

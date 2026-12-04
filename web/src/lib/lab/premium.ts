@@ -1,37 +1,39 @@
-// lab-candle-5m premium rules and the adapter that turns a lab contract into the Analysis shape that
-// processRecommendation consumes (pure). Lab trades carry no factor score: the opening-range breakout is the setup.
+// Lab premium rules and the adapter that turns a lab contract into the Analysis shape processRecommendation consumes
+// (pure). Lab trades carry no factor score: the signal pattern is the setup. Every number comes from LAB_RULES.
 import type { Analysis, Leg, OptionRow, Quote, Snapshot, TradePlan } from "../types.ts";
 import { chainMetrics } from "../services/optionChainAnalytics.ts";
 import { executionBlockFor } from "../services/executionFilters.ts";
 import { r2 } from "../paperMath.ts";
+import { LAB_RULES, targetRFor, type LabProfile } from "./profiles.ts";
 
-// Decision 4: -25% premium stop, Target 1 at +1.5R, stop moved to entry at +1R (the breakeven trail).
-export const CANDLE_STOP_PCT = 0.25;
-export const CANDLE_TARGET_R = 1.5;
-export const CANDLE_BREAKEVEN_R = 1;
-
-export interface CandlePremiumLevels {
+export interface PremiumLevels {
   risk: number;
   stop: number;
   target1: number;
-  breakeven: number;
+  breakeven: number | null;
 }
 
-export function candlePremiumLevels(entry: number): CandlePremiumLevels {
-  const risk = r2(entry * CANDLE_STOP_PCT);
+// Entry is the option ask. The stop sits stopPct below it; Target 1 and the breakeven trail are R multiples of that risk.
+export function premiumLevels(profile: LabProfile, entry: number): PremiumLevels {
+  const rules = LAB_RULES[profile];
+  const risk = r2(entry * rules.stopPct);
   return {
     risk,
     stop: r2(entry - risk),
-    target1: r2(entry + CANDLE_TARGET_R * risk),
-    breakeven: r2(entry + CANDLE_BREAKEVEN_R * risk),
+    target1: r2(entry + targetRFor(profile) * risk),
+    breakeven: rules.breakevenR === null ? null : r2(entry + rules.breakevenR * risk),
   };
 }
 
-// Lab trades only: once the mark is +1R above entry the stop moves to entry. Returns the new stop, or null for no move.
-export function labBreakevenStop(trade: { entryPrice: number; stopLoss: number; currentPrice: number | null }): number | null {
+// Lab trades only: once the mark is breakevenR x risk above entry, the stop moves to entry. Null: no move (or no trail).
+export function labBreakevenStop(
+  trade: { entryPrice: number; stopLoss: number; currentPrice: number | null },
+  breakevenR: number | null,
+): number | null {
+  if (breakevenR === null) return null;
   const risk = trade.entryPrice - trade.stopLoss;
   if (!(risk > 0) || trade.currentPrice === null) return null;
-  return trade.currentPrice >= trade.entryPrice + risk ? trade.entryPrice : null;
+  return trade.currentPrice >= trade.entryPrice + breakevenR * risk ? trade.entryPrice : null;
 }
 
 // The chain row closest to spot. Ties go to the lower strike, so the choice is deterministic.
@@ -46,9 +48,19 @@ export function atmRow(chain: OptionRow[], spot: number): OptionRow | null {
 }
 
 export interface LabContract {
+  profile: LabProfile;
   direction: "LONG" | "SHORT";
   strike: number;
   optionType: "CE" | "PE";
+}
+
+// Scalp entries need a tight market: the bid-ask gap, as a share of LTP, must stay within the profile's limit.
+function spreadBlocker(profile: LabProfile, quote: Quote): string | null {
+  const limit = LAB_RULES[profile].maxSpreadOfLtp;
+  if (limit === null || !(quote.ltp > 0)) return null;
+  const gap = (quote.ask! - quote.bid!) / quote.ltp;
+  if (gap <= limit) return null;
+  return `bid-ask gap ${(gap * 100).toFixed(2)}% of LTP is above the ${(limit * 100).toFixed(1)}% limit`;
 }
 
 // Builds the Analysis for one lab contract from a fresh snapshot. Never throws: a contract without an executable
@@ -70,16 +82,17 @@ export function buildLabAnalysis(snapshot: Snapshot, contract: LabContract, now:
       expiry: snapshot.expiry,
       now,
     });
-    if (block) blocker = block.message;
+    blocker = block ? block.message : spreadBlocker(contract.profile, quote);
   }
 
   let plan: TradePlan | null = null;
   if (quote && !blocker) {
     const ask = quote.ask!;
-    const levels = candlePremiumLevels(ask);
+    const rules = LAB_RULES[contract.profile];
+    const levels = premiumLevels(contract.profile, ask);
     const leg: Leg = { side: "BUY", type: contract.optionType, strike: contract.strike, ltp: quote.ltp };
     plan = {
-      strategy: "Lab Candle 5m ORB",
+      strategy: rules.strategyName,
       legs: [leg],
       credit: false,
       entry: ask,
@@ -87,7 +100,7 @@ export function buildLabAnalysis(snapshot: Snapshot, contract: LabContract, now:
       stop: levels.stop,
       target1: levels.target1,
       target2: levels.target1, // one target only: lab exits at Target 1 or on the time stop
-      rr: CANDLE_TARGET_R,
+      rr: targetRFor(contract.profile),
       maxLoss: null, // premium paid
       maxProfit: null, // open-ended
       breakevens: [contract.optionType === "CE" ? contract.strike + ask : contract.strike - ask],

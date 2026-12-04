@@ -3,10 +3,7 @@
 // The breakeven stop arms only after a bar closes past +1R, so it never acts on the bar that armed it.
 import type { Candle } from "../types.ts";
 import { istDate, istMinute, SQUARE_OFF_MIN } from "./bars.ts";
-import { PROFILE_TIME_EXIT, type LabProfile, type LabSignal } from "./profiles.ts";
-
-const TARGET_R: Record<LabProfile, number> = { "lab-candle-5m": 1.5, "lab-scalp-2m": 1.2 };
-const BREAKEVEN_R: Record<LabProfile, number | null> = { "lab-candle-5m": 1.0, "lab-scalp-2m": null };
+import { LAB_RULES, PROFILE_TIME_EXIT, targetRFor, type LabSignal } from "./profiles.ts";
 
 export interface LabTradeResult extends LabSignal {
   exitTime: string;
@@ -29,8 +26,8 @@ export function simulateLabSignal(signal: LabSignal, session: Candle[], barMinut
   const priceAt = (r: number) => signal.entry + dir * r * risk;
   const minutesAt = (ts: string) => (Date.parse(ts) + barMs - entryMs) / 60_000;
   const { minutes: limit, reason: timeReason } = PROFILE_TIME_EXIT[signal.profile];
-  const targetR = TARGET_R[signal.profile];
-  const breakevenR = BREAKEVEN_R[signal.profile];
+  const targetR = targetRFor(signal.profile);
+  const breakevenR = LAB_RULES[signal.profile].breakevenR;
   let stopR = -1;
 
   const exit = (bar: Candle, price: number, reason: LabTradeResult["exitReason"], r: number): LabTradeResult => ({

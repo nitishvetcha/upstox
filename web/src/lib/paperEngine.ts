@@ -9,7 +9,7 @@ import type {
   PaperTradeStatus,
 } from "./paperTypes.ts";
 import { validateTransition } from "./paperStateMachine.ts";
-import { isLabProfile, PROFILE_TIME_EXIT, profileOf, type StrategyProfile } from "./lab/profiles.ts";
+import { isLabProfile, LAB_RULES, PROFILE_TIME_EXIT, profileOf, type StrategyProfile } from "./lab/profiles.ts";
 import { labBreakevenStop } from "./lab/premium.ts";
 import { evaluateTradeRisk } from "./services/risk/riskService.ts";
 import { getRiskConfig, type RiskConfig } from "./services/risk/riskConfig.ts";
@@ -1096,9 +1096,10 @@ export class PaperTradingEngine {
       trade.monitoring = { status: "OK", lastValidQuoteAt: now.toISOString(), reason: null };
       changed = true;
 
-      // Lab trades only: the stop moves to entry once the premium is +1R. exec-v1 never trails.
+      // Lab trades only: the stop moves to entry once the premium reaches the profile's breakeven R. exec-v1 never trails,
+      // and a profile with no trail (lab-scalp-2m) keeps its initial stop.
       if (isLabProfile(trade.strategyProfile)) {
-        const trailed = labBreakevenStop(trade);
+        const trailed = labBreakevenStop(trade, LAB_RULES[trade.strategyProfile].breakevenR);
         if (trailed !== null) trade.stopLoss = trailed;
       }
 

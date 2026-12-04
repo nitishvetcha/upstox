@@ -4,6 +4,7 @@ import { Card, SectionTitle, StatusPill } from "@/components/ui";
 import { intradayReplay, positionalV1, positionalV2Dev, type GroupLike } from "@/lib/research/frozenResults";
 import { evaluateIntraday, COSTS, NOTIONAL, EVAL_START, MIN_TRADES } from "@/lib/intradayEvaluation";
 import { listPaperOpportunities } from "@/lib/services/paperOpportunityStore";
+import { profileOf } from "@/lib/lab/profiles";
 import { DEFAULT_COSTS } from "@/lib/engine/positionalBacktest";
 
 const f = (v: number | null | undefined, d = 3) => (v === null || v === undefined ? <span className="text-zinc-500">—</span> : v.toFixed(d));
@@ -27,7 +28,7 @@ function GroupTable({ rows }: { rows: [string, GroupLike][] }) {
 
 export default function StrategyPerformancePage() {
   const replay = intradayReplay(), v1 = positionalV1(), v2 = positionalV2Dev();
-  const live = evaluateIntraday(listPaperOpportunities());
+  const live = evaluateIntraday(listPaperOpportunities().filter((o) => profileOf(o) === "exec-v1"));
   return (
     <div className="mx-auto max-w-7xl space-y-4">
       <div>

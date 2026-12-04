@@ -28,6 +28,10 @@ import { pickFromStock, pickFromContract } from "@/lib/savedPickMapping";
 import { selectBestRecommendation, type RecommendationCandidate } from "@/lib/bestRecommendation";
 import { TradingViewQuickBar } from "@/components/ui/TradingViewQuickBar";
 import { TodaySwingPickCard } from "@/components/research/TodaySwingPickCard";
+import { ProfileFilterBar } from "@/components/lab/ProfileFilterBar";
+import { LabOpportunitySection } from "@/components/lab/LabOpportunitySection";
+import { parseProfileFilter } from "@/lib/lab/present";
+import { profileOf } from "@/lib/lab/profiles";
 import { getTradingViewChartUrl } from "@/lib/tradingView";
 import { ExternalLink, BarChart3 } from "lucide-react";
 // ── Decision funnel: real engine counts only. Rejections are reported as one total; the engines do not split them into data-quality, strategy and risk categories. ──
@@ -1234,12 +1238,23 @@ function OutcomeRow({ r }: { r: OpportunityRecord }) {
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 
-export default async function OpportunitiesPage({ searchParams }: { searchParams: Promise<{ alt?: string; refresh?: string }> }) {
-  const { alt, refresh } = await searchParams;
+export default async function OpportunitiesPage({ searchParams }: { searchParams: Promise<{ alt?: string; refresh?: string; profile?: string | string[] }> }) {
+  const { alt, refresh, profile } = await searchParams;
+  const filter = parseProfileFilter(profile);
+  // A lab-only view skips the exec scanner and its market data load.
+  if (filter === "lab-candle-5m" || filter === "lab-scalp-2m") {
+    return (
+      <div className="mx-auto max-w-[90rem] space-y-8">
+        <ProfileFilterBar basePath="/opportunities" active={filter} />
+        <LabOpportunitySection filter={filter} />
+      </div>
+    );
+  }
   const result = await loadData(refresh && /^\d+$/.test(refresh) ? Number(refresh) : undefined);
   const altResult = alt ? await computeAlternativeScenario(alt).catch(() => null) : null;
   const outcomes: OpportunityRecord[] = listOpportunityRecords().slice(0, 5);
-  const scoreBands: ScoreBandStat[] = scoreBandAccuracy(listPaperOpportunities().filter((o) => !isFixture(o)));
+  // Exec-v1 score bands: lab records are excluded.
+  const scoreBands: ScoreBandStat[] = scoreBandAccuracy(listPaperOpportunities().filter((o) => !isFixture(o) && profileOf(o) === "exec-v1"));
 
   if ("error" in result) {
     return (
@@ -1325,6 +1340,8 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
 
   return (
     <div className="mx-auto max-w-[90rem] space-y-8">
+      <ProfileFilterBar basePath="/opportunities" active={filter} />
+      {filter === "all" && <LabOpportunitySection filter="all" />}
 
       {/* Header */}
       <div className="app-surface flex flex-wrap items-end justify-between gap-4 rounded-2xl p-5 sm:p-6">

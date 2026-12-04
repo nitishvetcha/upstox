@@ -1,22 +1,29 @@
-// lab-candle-5m collector (pure, dependencies injected). Finds fresh opening-range breakouts on index 5-minute candles
-// and records one lab opportunity per index, direction and IST session. Only LIVE, completed candles count.
+// Strategy Lab collector (pure, dependencies injected). For each live index it scans every lab profile's bars for fresh
+// signals and records one lab opportunity per index, profile, direction and IST session. Only LIVE, completed bars count.
 import type { Candle, Snapshot, UnderlyingId } from "../types.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { createPaperOpportunity } from "../services/paperOpportunityMonitor.ts";
 import { midSpreadPct } from "../services/executionFilters.ts";
+import { r2 } from "../paperMath.ts";
 import { istDate } from "./bars.ts";
 import { scanCandle5m } from "./candle5m.ts";
+import { scanScalp2m } from "./scalp2m.ts";
 import { atmRow, buildLabAnalysis } from "./premium.ts";
+import { LAB_PROFILES, LAB_RULES, labSignalMaxAgeMs, targetRFor, type LabOpportunityMeta, type LabProfile, type LabSignal } from "./profiles.ts";
 
 export const LAB_LIVE_INDEXES: UnderlyingId[] = ["nifty", "banknifty"];
-export const LAB_STRATEGY_VERSION = "lab-candle-5m/v1 (2026-12-04)";
-const FIVE_MINUTES_MS = 5 * 60_000;
-// A signal bar must have closed within this window. Covers the cycle cadence and a little slack, nothing older.
-export const LAB_SIGNAL_MAX_AGE_MS = 6 * 60_000;
+export const LAB_STRATEGY_VERSION = "lab/v2 (2026-12-05)";
+// Bars kept on each opportunity for the journal chart: one full session of 5-minute bars is 75.
+const CHART_BARS = 80;
+
+const SCANNERS: Record<LabProfile, (session: Candle[]) => LabSignal[]> = {
+  "lab-candle-5m": scanCandle5m,
+  "lab-scalp-2m": scanScalp2m,
+};
 
 export interface LabCollectDeps {
   now(): Date;
-  candles5m(index: UnderlyingId): Promise<Candle[]>; // completed 5-minute candles, oldest first
+  candles(index: UnderlyingId, barMinutes: number): Promise<Candle[]>; // completed bars, volume where available, oldest first
   snapshot(index: UnderlyingId): Promise<Snapshot>;
   provenanceOk(snapshot: Snapshot): boolean;
   existing(): Pick<PaperOpportunity, "strategyProfile" | "underlying" | "direction" | "createdAt">[];
@@ -25,96 +32,122 @@ export interface LabCollectDeps {
 
 export interface LabCollectResult {
   created: string[];
-  errors: string[];
+  errors: string[]; // operational faults: a provider failure, non-LIVE provenance, no ATM strike
+  blocked: string[]; // a signal a rule refused (spread gate, no executable quote): expected in a live market, not a fault
 }
 
 export async function collectLabOpportunities(deps: LabCollectDeps): Promise<LabCollectResult> {
   const now = deps.now();
   const created: string[] = [];
   const errors: string[] = [];
+  const blocked: string[] = [];
   const known = deps.existing();
 
   for (const index of LAB_LIVE_INDEXES) {
-    try {
-      const bars = await deps.candles5m(index);
-      if (!bars.length) continue;
-      // The session is the IST date of the newest completed bar.
-      const day = istDate(bars[bars.length - 1]!.timestamp);
-      const session = bars.filter((c) => istDate(c.timestamp) === day);
-      const fresh = scanCandle5m(session).filter((s) => {
-        const age = now.getTime() - (Date.parse(s.signalTime) + FIVE_MINUTES_MS);
-        return age >= 0 && age <= LAB_SIGNAL_MAX_AGE_MS;
-      });
-      if (!fresh.length) continue;
+    const underlying = index.toUpperCase();
+    let snapshot: Snapshot | null = null;
+    for (const profile of LAB_PROFILES) {
+      try {
+        const rules = LAB_RULES[profile];
+        const bars = await deps.candles(index, rules.barMinutes);
+        if (!bars.length) continue;
+        // The session is the IST date of the newest completed bar.
+        const day = istDate(bars[bars.length - 1]!.timestamp);
+        const session = bars.filter((c) => istDate(c.timestamp) === day);
+        const maxAge = labSignalMaxAgeMs(profile);
+        const fresh = SCANNERS[profile](session).filter((s) => {
+          const age = now.getTime() - (Date.parse(s.signalTime) + rules.barMinutes * 60_000);
+          return age >= 0 && age <= maxAge;
+        });
+        if (!fresh.length) continue;
 
-      const snapshot = await deps.snapshot(index);
-      if (!deps.provenanceOk(snapshot)) {
-        errors.push(`${index}: provenance not LIVE, lab signals skipped`);
-        continue;
-      }
-      const underlying = index.toUpperCase();
-
-      for (const signal of fresh) {
-        const direction = signal.direction === "LONG" ? "BULLISH" : "BEARISH";
-        // One lab opportunity per index, direction and session: the scanner fires at most once per direction per session.
-        const duplicate = known.some(
-          (o) => o.strategyProfile === signal.profile && o.underlying === underlying && o.direction === direction && istDate(o.createdAt) === signal.date,
-        );
-        if (duplicate) continue;
-
-        const row = atmRow(snapshot.chain, snapshot.spot);
-        if (!row) continue;
-        const optionType = signal.direction === "LONG" ? "CE" : "PE";
-        const analysis = buildLabAnalysis(snapshot, { direction: signal.direction, strike: row.strike, optionType }, now);
-        const plan = analysis.plan;
-        if (!plan) {
-          errors.push(`${index} ${row.strike} ${optionType}: ${analysis.blockers[0] ?? "no plan"}`);
+        snapshot ??= await deps.snapshot(index);
+        if (!deps.provenanceOk(snapshot)) {
+          errors.push(`${index} ${profile}: provenance not LIVE, lab signals skipped`);
           continue;
         }
-        const quote = optionType === "CE" ? row.call : row.put;
-        const spread = midSpreadPct(quote.bid, quote.ask);
-        const opportunity = createPaperOpportunity({
-          instrumentType: "OPTION",
-          underlying,
-          symbol: null,
-          instrumentKey: quote.instrumentKey ?? null,
-          optionType,
-          strike: row.strike,
-          expiry: snapshot.expiry,
-          strategyType: plan.strategy,
-          direction,
-          entry: plan.entry,
-          stop: plan.stop,
-          target1: plan.target1,
-          target2: plan.target2,
-          spotAtEntry: snapshot.spot,
-          iv: quote.iv,
-          delta: quote.delta,
-          oi: quote.oi,
-          volume: quote.volume,
-          spread: spread === null ? null : Math.round(spread * 10_000) / 100,
-          // Lab signals carry no score or grade: the breakout is the only evidence recorded.
-          score: 0,
-          confidence: 0,
-          grade: "UNGRADED",
-          signalAgreement: 0,
-          regime: direction,
-          eventRisk: null,
-          reasons: [`${signal.kind} ${signal.direction} on the 5-minute bar at ${signal.signalTime}`],
-          reasonCodes: [],
-          strategyVersion: LAB_STRATEGY_VERSION,
-          source: "LIVE",
-          provenance: "LIVE_COLLECTOR",
-          strategyProfile: signal.profile,
-        });
-        deps.save(opportunity);
-        known.push(opportunity);
-        created.push(opportunity.id);
+
+        for (const signal of fresh) {
+          const direction = signal.direction === "LONG" ? "BULLISH" : "BEARISH";
+          // One lab opportunity per index, profile, direction and session: the scanner fires at most once per direction.
+          const duplicate = known.some(
+            (o) => o.strategyProfile === profile && o.underlying === underlying && o.direction === direction && istDate(o.createdAt) === signal.date,
+          );
+          if (duplicate) continue;
+
+          const row = atmRow(snapshot.chain, snapshot.spot);
+          if (!row) {
+            errors.push(`${index} ${profile}: no ATM strike in the chain`);
+            continue;
+          }
+          const optionType = signal.direction === "LONG" ? "CE" : "PE";
+          const analysis = buildLabAnalysis(snapshot, { profile, direction: signal.direction, strike: row.strike, optionType }, now);
+          const plan = analysis.plan;
+          if (!plan) {
+            blocked.push(`${index} ${profile} ${row.strike} ${optionType}: ${analysis.blockers[0] ?? "no plan"}`);
+            continue;
+          }
+          const quote = optionType === "CE" ? row.call : row.put;
+          const spread = midSpreadPct(quote.bid, quote.ask);
+          const upTo = session.filter((c) => Date.parse(c.timestamp) <= Date.parse(signal.signalTime));
+          const risk = Math.abs(signal.entry - signal.stop);
+          const meta: LabOpportunityMeta = {
+            timeframe: rules.timeframe,
+            patternName: signal.patternName,
+            signalTime: signal.signalTime,
+            bars: upTo.slice(-CHART_BARS),
+            vwap: signal.vwap === null ? null : r2(signal.vwap),
+            orbHigh: signal.orbHigh,
+            orbLow: signal.orbLow,
+            underlyingEntry: signal.entry,
+            underlyingStop: signal.stop,
+            underlyingTarget: r2(signal.entry + (signal.direction === "LONG" ? 1 : -1) * targetRFor(profile) * risk),
+            volumeSource: upTo.some((c) => c.volume !== null) ? "FUTURES" : "NONE",
+          };
+          const opportunity = createPaperOpportunity({
+            instrumentType: "OPTION",
+            underlying,
+            symbol: null,
+            instrumentKey: quote.instrumentKey ?? null,
+            optionType,
+            strike: row.strike,
+            expiry: snapshot.expiry,
+            strategyType: plan.strategy,
+            direction,
+            entry: plan.entry,
+            stop: plan.stop,
+            target1: plan.target1,
+            target2: plan.target2,
+            spotAtEntry: snapshot.spot,
+            iv: quote.iv,
+            delta: quote.delta,
+            oi: quote.oi,
+            volume: quote.volume,
+            spread: spread === null ? null : Math.round(spread * 10_000) / 100,
+            // Lab signals carry no score or grade: the signal pattern is the only evidence recorded.
+            score: 0,
+            confidence: 0,
+            grade: "UNGRADED",
+            signalAgreement: 0,
+            regime: direction,
+            eventRisk: null,
+            reasons: [`${signal.patternName} ${signal.direction} on the ${rules.timeframe} bar at ${signal.signalTime}`],
+            reasonCodes: [],
+            strategyVersion: LAB_STRATEGY_VERSION,
+            source: "LIVE",
+            provenance: "LIVE_COLLECTOR",
+            strategyProfile: profile,
+            labMeta: meta,
+          });
+          deps.save(opportunity);
+          known.push(opportunity);
+          created.push(opportunity.id);
+        }
+      } catch (err) {
+        // One index or profile failing never stops the others or the cycle.
+        errors.push(`${index} ${profile}: ${err instanceof Error ? err.message : String(err)}`);
       }
-    } catch (err) {
-      // One index failing never stops the other index or the cycle.
-      errors.push(`${index}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  return { created, errors };
+  return { created, errors, blocked };
 }
