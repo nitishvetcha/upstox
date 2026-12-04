@@ -6,7 +6,7 @@ import { safeProbeFailure, PROBE_FAILURE_DETAIL } from "./probeSafety.ts";
 
 test("backtest and paper-trading routes are protected", () => {
   for (const p of ["/api/backtest/run", "/api/backtest/runs", "/api/backtest/runs/abc", "/api/backtest/walk-forward/x/trades",
-    "/api/paper-trading/portfolio", "/api/paper-trading/trades/1", "/api/paper-opportunities", "/api/paper-opportunities/collect",
+    "/api/paper-trades", "/api/paper-trading/portfolio", "/api/paper-trading/trades/1", "/api/paper-opportunities", "/api/paper-opportunities/collect",
     "/api/recommendations/42/paper-trade"]) {
     assert.equal(isProtectedApiPath(p), true, p);
   }

@@ -22,6 +22,7 @@ import {
 } from "./supabasePersistence.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { createHash } from "node:crypto";
 import { DEFAULT_SETTLEMENT_DIR } from "./settlementIngestion.ts";
 import { durableIo, type DurableIo } from "./durableState.ts";
 import { logEvent } from "../ops/structuredLog.ts";
@@ -68,10 +69,50 @@ export async function restoreSettlementEvidence(dir = DEFAULT_SETTLEMENT_DIR, io
   return written;
 }
 
+export const CHECKPOINT_HEARTBEAT_MS = 30 * 60 * 1000;
+export const HOT_OPPORTUNITY_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+const PRUNABLE_UNOPENED_STATUSES = new Set([
+  "EOD_UNPRICED",
+  "INVALIDATED",
+  "EXPIRED",
+  "TARGET1_HIT",
+  "STOP_HIT",
+]);
+
+export function pruneHotValidationOpportunities(
+  opportunities: PaperOpportunity[],
+  nowMs = Date.now(),
+): PaperOpportunity[] {
+  return opportunities.filter((opp) => {
+    if ((opp.openedPaperTradeId ?? null) !== null) return true;
+    if (!PRUNABLE_UNOPENED_STATUSES.has(opp.status)) return true;
+    const refMs = Date.parse(opp.closedAt ?? opp.updatedAt ?? opp.createdAt);
+    if (!Number.isFinite(refMs)) return true;
+    return nowMs - refMs <= HOT_OPPORTUNITY_MAX_AGE_MS;
+  });
+}
+
+export function computeValidationStateFingerprint(
+  trades: PaperTrade[],
+  events: PaperTradeEvent[],
+  opportunities: PaperOpportunity[],
+): string {
+  const sortedOpportunities = [...opportunities].sort((a, b) => a.id.localeCompare(b.id));
+  return createHash("sha256")
+    .update(JSON.stringify({ trades, events, opportunities: sortedOpportunities }))
+    .digest("hex");
+}
+
 // ── Persistence state for this process ─────────────────────────────────────────
 
 type RestoreStatus = "PENDING" | "RESTORED" | "FAILED";
-interface StoredCounts { trades: number; opportunities: number; updatedAtRaw: string | null }
+interface StoredCounts {
+  trades: number;
+  opportunities: number;
+  updatedAtRaw: string | null;
+  fingerprint: string | null;
+  lastWriteAtMs: number;
+}
 let persistence: { status: RestoreStatus; known: StoredCounts | null; reason: string | null } = {
   status: "PENDING",
   known: null,
@@ -87,7 +128,7 @@ export function paperPersistenceBlockedReason(): string | null {
 
 export function _resetPaperPersistenceForTesting(): void {
   persistence = { status: "PENDING", known: null, reason: null };
-  checkpointQueue = Promise.resolve(true);
+  checkpointQueue = Promise.resolve({ ok: true });
 }
 
 export type PaperValidationPersistenceResult = {
@@ -133,7 +174,11 @@ export async function restorePaperValidationState(): Promise<PaperValidationPers
     const snapshot = loaded.snapshot;
     if (!snapshot) {
       // No cloud row yet: the first checkpoint creates it from whatever this process holds.
-      persistence = { status: "RESTORED", known: { trades: 0, opportunities: 0, updatedAtRaw: null }, reason: null };
+      persistence = {
+        status: "RESTORED",
+        known: { trades: 0, opportunities: 0, updatedAtRaw: null, fingerprint: null, lastWriteAtMs: 0 },
+        reason: null,
+      };
       return { enabled: true, status: "RESTORED", restoredTrades: 0, restoredOpportunities: 0 };
     }
 
@@ -158,9 +203,17 @@ export async function restorePaperValidationState(): Promise<PaperValidationPers
       }
     }
 
+    const nowMs = Date.now();
+    const updatedAtMs = Date.parse(snapshot.updatedAt);
     persistence = {
       status: "RESTORED",
-      known: { trades: snapshot.trades.length, opportunities: snapshot.opportunities.length, updatedAtRaw: snapshot.updatedAtRaw },
+      known: {
+        trades: snapshot.trades.length,
+        opportunities: pruneHotValidationOpportunities(snapshot.opportunities, nowMs).length,
+        updatedAtRaw: snapshot.updatedAtRaw,
+        fingerprint: computeValidationStateFingerprint(snapshot.trades, snapshot.events, snapshot.opportunities),
+        lastWriteAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : nowMs,
+      },
       reason: null,
     };
     return {
@@ -185,18 +238,45 @@ function refuse(reason: string): false {
   return false;
 }
 
-export async function checkpointPaperValidationState(options: CheckpointOptions = {}): Promise<boolean> {
-  if (!supabaseEnabled()) return false;
-  if (persistence.status !== "RESTORED" || !persistence.known) return refuse(`not restored (${persistence.status})`);
+export interface CheckpointResult {
+  ok: boolean;
+  skippedUnchanged?: boolean;
+  prunedOpportunities?: number;
+  reason?: string;
+}
+
+export async function checkpointValidationState(
+  options: CheckpointOptions = {},
+  nowMs = Date.now(),
+): Promise<CheckpointResult> {
+  if (!supabaseEnabled()) return { ok: false, reason: "supabase_disabled" };
+  if (persistence.status !== "RESTORED" || !persistence.known) {
+    const reason = `not restored (${persistence.status})`;
+    refuse(reason);
+    return { ok: false, reason };
+  }
 
   const engine = getPaperTradingEngine();
-  if (engine.ledgerBlockedReason) return refuse("local ledger is blocked");
+  if (engine.ledgerBlockedReason) {
+    refuse("local ledger is blocked");
+    return { ok: false, reason: "local_ledger_blocked" };
+  }
   const trades = engine.getTrades();
   const events = engine.getEvents();
-  const opportunities = listPaperOpportunities();
+  const allOpportunities = listPaperOpportunities();
+  const opportunities = pruneHotValidationOpportunities(allOpportunities, nowMs);
+  const prunedOpportunities = allOpportunities.length - opportunities.length;
   const known = persistence.known;
   if (!options.forceReset && (trades.length < known.trades || opportunities.length < known.opportunities)) {
-    return refuse(`would lower stored counts: trades ${known.trades} to ${trades.length}, opportunities ${known.opportunities} to ${opportunities.length}`);
+    const reason = `would lower stored counts: trades ${known.trades} to ${trades.length}, opportunities ${known.opportunities} to ${opportunities.length}`;
+    refuse(reason);
+    return { ok: false, reason };
+  }
+
+  const fingerprint = computeValidationStateFingerprint(trades, events, opportunities);
+  const unchanged = known.fingerprint !== null && fingerprint === known.fingerprint;
+  if (!options.forceReset && unchanged && nowMs - known.lastWriteAtMs < CHECKPOINT_HEARTBEAT_MS) {
+    return { ok: true, skippedUnchanged: true, prunedOpportunities };
   }
 
   const saved = await savePaperValidationSnapshot(trades, events, opportunities, known.updatedAtRaw);
@@ -206,21 +286,36 @@ export async function checkpointPaperValidationState(options: CheckpointOptions 
       persistence = { status: "PENDING", known: null, reason: "write_conflict" };
       logEvent("warn", "paper_state_write_conflict", {});
     }
-    return false;
+    return { ok: false, reason: saved.reason };
   }
-  persistence.known = { trades: trades.length, opportunities: opportunities.length, updatedAtRaw: saved.updatedAtRaw };
-  return checkpointSettlementEvidence().catch(() => false);
+  persistence.known = {
+    trades: trades.length,
+    opportunities: opportunities.length,
+    updatedAtRaw: saved.updatedAtRaw,
+    fingerprint,
+    lastWriteAtMs: nowMs,
+  };
+  const settlementOk = await checkpointSettlementEvidence().catch(() => false);
+  return { ok: settlementOk, skippedUnchanged: false, prunedOpportunities };
+}
+
+export async function checkpointPaperValidationState(options: CheckpointOptions = {}): Promise<boolean> {
+  return (await checkpointValidationState(options)).ok;
 }
 
 // Checkpoints run one at a time. Each snapshot is read when its turn comes, so an older snapshot can never land after
 // a newer one when an open, a sweep and the cycle checkpoint overlap. A checkpoint that takes too long resolves false
 // (the cycle reports it as unavailable), while its write still finishes in order behind the queue.
 const CHECKPOINT_DEADLINE_MS = 25_000;
-let checkpointQueue: Promise<boolean> = Promise.resolve(true);
-export function checkpointPaperValidationStateSerialized(options?: CheckpointOptions): Promise<boolean> {
-  const run = checkpointQueue.then(() => checkpointPaperValidationState(options)).catch(() => false);
+let checkpointQueue: Promise<CheckpointResult> = Promise.resolve({ ok: true });
+export function checkpointValidationStateSerialized(options?: CheckpointOptions): Promise<CheckpointResult> {
+  const run = checkpointQueue.then(() => checkpointValidationState(options)).catch((): CheckpointResult => ({ ok: false, reason: "checkpoint_exception" }));
   checkpointQueue = run;
-  return withDeadline(run, CHECKPOINT_DEADLINE_MS, false);
+  return withDeadline(run, CHECKPOINT_DEADLINE_MS, { ok: false, reason: "checkpoint_timeout" });
+}
+
+export async function checkpointPaperValidationStateSerialized(options?: CheckpointOptions): Promise<boolean> {
+  return (await checkpointValidationStateSerialized(options)).ok;
 }
 
 function withDeadline<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {

@@ -3,6 +3,7 @@
 const PROTECTED: RegExp[] = [
   /^\/api\/backtest(\/|$)/,
   /^\/api\/paper-opportunities(\/|$)/,
+  /^\/api\/paper-trades(\/|$)/,
   /^\/api\/paper-trading(\/|$)/,
   /^\/api\/recommendations\/[^/]+\/paper-trade(\/|$)/,
   /^\/api\/bot(\/|$)/,

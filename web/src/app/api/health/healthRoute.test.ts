@@ -6,7 +6,7 @@ import {
   generateHealthReport,
   FROZEN_STRATEGY_114_SHA256,
 } from "./healthChecker.ts";
-import { GET } from "./route.ts";
+import { GET, HEAD } from "./route.ts";
 import { recordBotHeartbeat, clearBotHeartbeat } from "../../../lib/services/botHeartbeat.ts";
 
 describe("Production Health & Reliability Route (/api/health)", () => {
@@ -146,5 +146,18 @@ describe("Production Health & Reliability Route (/api/health)", () => {
       if (prevEnabled === undefined) delete process.env.NOTIFICATION_ENABLED;
       else process.env.NOTIFICATION_ENABLED = prevEnabled;
     }
+  });
+
+  it("8. GET /api/health?probe=keepalive and HEAD /api/health return minimal zero-cache responses", async () => {
+    const keepaliveRes = await GET(new Request("http://localhost:3123/api/health?probe=keepalive"));
+    assert.equal(keepaliveRes.status, 200);
+    assert.equal(keepaliveRes.headers.get("content-type"), "application/json");
+    assert.equal(keepaliveRes.headers.get("cache-control"), "no-store");
+    assert.equal(await keepaliveRes.text(), '{"ok":true}');
+
+    const headRes = await HEAD();
+    assert.equal(headRes.status, 200);
+    assert.equal(headRes.headers.get("cache-control"), "no-store");
+    assert.equal(await headRes.text(), "");
   });
 });

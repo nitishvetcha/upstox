@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { _resetPoolForTesting, _setPoolForTesting } from "./supabasePersistence.ts";
 import {
   _resetPaperPersistenceForTesting,
+  CHECKPOINT_HEARTBEAT_MS,
   checkpointPaperValidationState,
+  checkpointValidationState,
   paperPersistenceBlockedReason,
+  pruneHotValidationOpportunities,
   restorePaperValidationState,
 } from "./paperValidationPersistence.ts";
+import { savePaperOpportunity, type PaperOpportunity } from "./paperOpportunityStore.ts";
 
 // Keep the ledger and the opportunity store out of the repository's data directories.
 process.env.DATABASE_URL = "postgres://paper-test.invalid/validation";
@@ -88,4 +92,160 @@ test("a write that loses the compare-and-swap blocks further writes until a late
   assert.equal((await restorePaperValidationState()).status, "RESTORED");
   assert.equal(await checkpointPaperValidationState(), false);
   assert.notEqual(paperPersistenceBlockedReason(), null);
+});
+
+function makeOpp(overrides: Partial<PaperOpportunity>): PaperOpportunity {
+  return {
+    id: overrides.id ?? "opp-1",
+    createdAt: "2026-12-01T09:30:00.000Z",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+    closedAt: "2026-12-01T10:00:00.000Z",
+    source: "LIVE",
+    provenance: "LIVE_COLLECTOR",
+    instrumentType: "OPTION",
+    underlying: "NIFTY",
+    symbol: null,
+    instrumentKey: "NSE_FO|1",
+    optionType: "CE",
+    strike: 24000,
+    expiry: "2026-12-03",
+    strategyType: "Long Call",
+    direction: "BULLISH",
+    entry: 100,
+    stop: 80,
+    target1: 130,
+    target2: 150,
+    riskPerUnit: 20,
+    rr1: 1.5,
+    rr2: 2.5,
+    spotAtEntry: 24000,
+    iv: null,
+    delta: null,
+    oi: null,
+    volume: null,
+    spread: null,
+    score: 70,
+    confidence: 70,
+    grade: "A",
+    signalAgreement: 3,
+    regime: "BULLISH",
+    eventRisk: null,
+    reasons: ["test"],
+    reasonCodes: [],
+    strategyVersion: "11.4",
+    status: "EXPIRED",
+    openedAt: "2026-12-01T09:30:00.000Z",
+    openedPaperTradeId: null,
+    exitPrice: null,
+    exitReason: null,
+    realizedPnl: null,
+    realizedR: null,
+    mfe: 0,
+    mae: 0,
+    mfeR: 0,
+    maeR: 0,
+    underlyingEntry: 24000,
+    underlyingExit: null,
+    underlyingMfe: 0,
+    underlyingMae: 0,
+    durationSeconds: 1800,
+    events: [],
+    ...overrides,
+  } as PaperOpportunity;
+}
+
+test("dirty-state fingerprint skips unchanged checkpoints within 30m, writes on change, and writes 30m heartbeat", async () => {
+  resetPersistence();
+  const oppsDir = mkdtempSync(path.join(tmpdir(), "paper-opps-dirty-"));
+  const prevOppDir = process.env.PAPER_OPPORTUNITY_DIR;
+  process.env.PAPER_OPPORTUNITY_DIR = oppsDir;
+  try {
+    const baseMs = Date.parse("2026-12-04T10:00:00.000Z");
+    const freshOpp = makeOpp({
+      id: "opp-fresh",
+      status: "OPEN",
+      createdAt: new Date(baseMs - 10 * 60_000).toISOString(),
+      updatedAt: new Date(baseMs - 10 * 60_000).toISOString(),
+      closedAt: null,
+    });
+    const client = fakeDb({
+      select: {
+        updated_at: new Date(baseMs),
+        updated_at_raw: "2026-12-04 10:00:00+00",
+        trades: [],
+        events: [],
+        opportunities: [freshOpp],
+      },
+    });
+    _setPoolForTesting(client);
+
+    const origNow = Date.now;
+    Date.now = () => baseMs + 60_000;
+    try {
+      const restored = await restorePaperValidationState();
+      assert.equal(restored.status, "RESTORED");
+
+      // 3 minutes later, unchanged -> SQL UPDATE skipped
+      const skip1 = await checkpointValidationState({}, baseMs + 3 * 60_000);
+      assert.equal(skip1.ok, true);
+      assert.equal(skip1.skippedUnchanged, true);
+      assert.equal(client.writes.length, 0);
+
+      // Mutation occurs -> writes immediately
+      savePaperOpportunity(makeOpp({
+        id: "opp-new",
+        status: "OPEN",
+        createdAt: new Date(baseMs + 4 * 60_000).toISOString(),
+        updatedAt: new Date(baseMs + 4 * 60_000).toISOString(),
+        closedAt: null,
+      }));
+      const dirtyWrite = await checkpointValidationState({}, baseMs + 4 * 60_000);
+      assert.equal(dirtyWrite.ok, true);
+      assert.equal(dirtyWrite.skippedUnchanged, false);
+      assert.equal(client.writes.length, 1);
+
+      // Unchanged 10 minutes after last write -> still skipped
+      const skip2 = await checkpointValidationState({}, baseMs + 14 * 60_000);
+      assert.equal(skip2.ok, true);
+      assert.equal(skip2.skippedUnchanged, true);
+      assert.equal(client.writes.length, 1);
+
+      // >= 30 minutes elapsed -> heartbeat write runs
+      const heartbeat = await checkpointValidationState({}, baseMs + 4 * 60_000 + CHECKPOINT_HEARTBEAT_MS);
+      assert.equal(heartbeat.ok, true);
+      assert.equal(heartbeat.skippedUnchanged, false);
+      assert.equal(client.writes.length, 2);
+    } finally {
+      Date.now = origNow;
+    }
+  } finally {
+    process.env.PAPER_OPPORTUNITY_DIR = prevOppDir;
+    rmSync(oppsDir, { recursive: true, force: true });
+  }
+});
+
+test("pruneHotValidationOpportunities drops >48h terminal unopened opportunities while keeping linked and recent records", () => {
+  const nowMs = Date.parse("2026-12-04T12:00:00.000Z");
+  const oldIso = new Date(nowMs - 49 * 60 * 60 * 1000).toISOString();
+  const recentIso = new Date(nowMs - 12 * 60 * 60 * 1000).toISOString();
+
+  const pruned = pruneHotValidationOpportunities(
+    [
+      makeOpp({ id: "old-expired-unopened", status: "EXPIRED", closedAt: oldIso, updatedAt: oldIso, openedPaperTradeId: null }),
+      makeOpp({ id: "old-unpriced-unopened", status: "EOD_UNPRICED", closedAt: oldIso, updatedAt: oldIso, openedPaperTradeId: null }),
+      makeOpp({ id: "old-invalidated-unopened", status: "INVALIDATED", closedAt: oldIso, updatedAt: oldIso, openedPaperTradeId: null }),
+      makeOpp({ id: "old-t1-unopened", status: "TARGET1_HIT", closedAt: oldIso, updatedAt: oldIso, openedPaperTradeId: null }),
+      makeOpp({ id: "old-stop-unopened", status: "STOP_HIT", closedAt: oldIso, updatedAt: oldIso, openedPaperTradeId: null }),
+      makeOpp({ id: "old-linked-keep", status: "STOP_HIT", closedAt: oldIso, updatedAt: oldIso, openedPaperTradeId: "pt_1" }),
+      makeOpp({ id: "old-priced-exit-keep", status: "TIME_EXIT_25M", closedAt: oldIso, updatedAt: oldIso, openedPaperTradeId: null }),
+      makeOpp({ id: "old-open-keep", status: "OPEN", closedAt: null, updatedAt: oldIso, openedPaperTradeId: null }),
+      makeOpp({ id: "recent-expired-keep", status: "EXPIRED", closedAt: recentIso, updatedAt: recentIso, openedPaperTradeId: null }),
+    ],
+    nowMs,
+  );
+
+  assert.deepEqual(
+    pruned.map((o) => o.id),
+    ["old-linked-keep", "old-priced-exit-keep", "old-open-keep", "recent-expired-keep"],
+  );
 });

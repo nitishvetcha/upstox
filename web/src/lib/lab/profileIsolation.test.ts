@@ -25,6 +25,7 @@ describe("Strategy Lab API & session-monitor profile isolation", () => {
   let prevOperator: string | undefined;
 
   let tradesRoute: typeof import("../../app/api/paper-trading/trades/route.ts");
+  let paperTradesAliasRoute: typeof import("../../app/api/paper-trades/route.ts");
   let portfolioRoute: typeof import("../../app/api/paper-trading/portfolio/route.ts");
   let oppsRoute: typeof import("../../app/api/paper-opportunities/route.ts");
   let paperStore: typeof import("../services/paperStore.ts");
@@ -47,6 +48,7 @@ describe("Strategy Lab API & session-monitor profile isolation", () => {
     delete g.__upstoxPaperEngine;
 
     tradesRoute = await import("../../app/api/paper-trading/trades/route.ts");
+    paperTradesAliasRoute = await import("../../app/api/paper-trades/route.ts");
     portfolioRoute = await import("../../app/api/paper-trading/portfolio/route.ts");
     oppsRoute = await import("../../app/api/paper-opportunities/route.ts");
     paperStore = await import("../services/paperStore.ts");
@@ -145,6 +147,16 @@ describe("Strategy Lab API & session-monitor profile isolation", () => {
     const allBody = await allRes.json() as { profile: string; data: unknown[] };
     assert.equal(allBody.profile, "all");
     assert.equal(allBody.data.length, 3);
+
+    const aliasDef = await paperTradesAliasRoute.GET(authReq("http://localhost/api/paper-trades"));
+    const aliasDefBody = await aliasDef.json() as { profile: string; data: unknown[] };
+    assert.equal(aliasDefBody.profile, "exec-v1");
+    assert.equal(aliasDefBody.data.length, 1);
+
+    const aliasAll = await paperTradesAliasRoute.GET(authReq("http://localhost/api/paper-trades?profile=all"));
+    const aliasAllBody = await aliasAll.json() as { profile: string; data: unknown[] };
+    assert.equal(aliasAllBody.profile, "all");
+    assert.equal(aliasAllBody.data.length, 3);
   });
 
   it("GET /api/paper-trading/portfolio defaults to exec-v1 (₹1,00,000) and scopes lab views to ₹5,00,000", async () => {

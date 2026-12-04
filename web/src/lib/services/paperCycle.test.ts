@@ -169,6 +169,17 @@ test("one failing open does not stop the other opportunities from opening", asyn
   if (outcome.kind === "DONE") assert.deepEqual(outcome.body.failedStages, ["open"]);
 });
 
+test("a cycle whose cloud checkpoint skips unchanged state still reports DONE and skippedUnchanged detail", async () => {
+  const { deps } = makeDeps({ checkpoint: async () => ({ ok: true, skippedUnchanged: true, prunedOpportunities: 4 }) });
+  const outcome = await runPaperCycle(NOW, deps);
+  assert.equal(outcome.kind, "DONE");
+  if (outcome.kind !== "DONE") return;
+  const cp = (outcome.body.stages as Record<string, { ok: boolean; detail?: { skippedUnchanged?: boolean; prunedOpportunities?: number } }>).checkpoint;
+  assert.equal(cp?.ok, true);
+  assert.equal(cp?.detail?.skippedUnchanged, true);
+  assert.equal(cp?.detail?.prunedOpportunities, 4);
+});
+
 test("a cycle whose cloud checkpoint fails is reported as CHECKPOINT_FAILED", async () => {
   const { deps, calls } = makeDeps({ checkpoint: async () => false, persistenceIssue: () => "CONNECTION_FAILED" });
   const outcome = await runPaperCycle(NOW, deps);

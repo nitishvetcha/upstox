@@ -20,8 +20,9 @@ import { getPaperTradingEngine } from "./paperStore.ts";
 import { evaluateOpenSwingPositions, runDailySwingPaperHook } from "./swingPaperEodRunner.ts";
 import { recordAutomationRun, supabasePersistenceIssue } from "./supabasePersistence.ts";
 import {
-  checkpointPaperValidationStateSerialized,
+  checkpointValidationStateSerialized,
   restorePaperValidationState,
+  type CheckpointResult,
   type PaperValidationPersistenceResult,
 } from "./paperValidationPersistence.ts";
 
@@ -46,7 +47,7 @@ export interface PaperCycleDeps {
   swingEod(now: Date): Promise<unknown>;
   syncLinked(): number;
   reconcileOptions(now: Date): number;
-  checkpoint(): Promise<boolean>;
+  checkpoint(): Promise<boolean | CheckpointResult>;
   persistenceIssue(): unknown;
   record(id: string, status: CycleStatus, payload: Record<string, unknown>): Promise<void>;
 }
@@ -74,11 +75,12 @@ async function runStage<T>(
   return result;
 }
 
-async function checkpointNow(deps: PaperCycleDeps): Promise<boolean> {
+async function checkpointNow(deps: PaperCycleDeps): Promise<CheckpointResult> {
   try {
-    return await deps.checkpoint();
+    const res = await deps.checkpoint();
+    return typeof res === "boolean" ? { ok: res } : res;
   } catch {
-    return false;
+    return { ok: false };
   }
 }
 
@@ -173,8 +175,20 @@ async function executeCycle(now: Date, deps: PaperCycleDeps): Promise<PaperCycle
       await runStage(stages, "reconcile", () => ({ ok: true, detail: { closed: deps.reconcileOptions(now) } }));
     }
 
-    const checkpointed = await checkpointNow(deps);
-    stages.checkpoint = { ok: checkpointed, error: checkpointed ? undefined : "CHECKPOINT_UNAVAILABLE" };
+    const checkpointResult = await checkpointNow(deps);
+    const checkpointed = checkpointResult.ok;
+    stages.checkpoint = {
+      ok: checkpointed,
+      ...(checkpointResult.skippedUnchanged !== undefined || checkpointResult.prunedOpportunities !== undefined
+        ? {
+            detail: {
+              ...(checkpointResult.skippedUnchanged !== undefined ? { skippedUnchanged: checkpointResult.skippedUnchanged } : {}),
+              ...(checkpointResult.prunedOpportunities !== undefined ? { prunedOpportunities: checkpointResult.prunedOpportunities } : {}),
+            },
+          }
+        : {}),
+      error: checkpointed ? undefined : "CHECKPOINT_UNAVAILABLE",
+    };
     const failedStages = Object.keys(stages).filter((name) => !stages[name]!.ok);
     const body = {
       collect: stages.collect?.detail,
@@ -262,7 +276,7 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
     swingEod: (now) => runDailySwingPaperHook(now),
     syncLinked: () => syncLinkedOpportunities(),
     reconcileOptions: (now) => reconcileOptionOpportunities(now),
-    checkpoint: () => checkpointPaperValidationStateSerialized(),
+    checkpoint: () => checkpointValidationStateSerialized(),
     persistenceIssue: () => supabasePersistenceIssue(),
     record: (id, status, payload) => recordAutomationRun(id, "PAPER_CYCLE", status, payload),
   };
