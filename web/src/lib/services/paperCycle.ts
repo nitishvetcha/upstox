@@ -120,14 +120,26 @@ async function executeCycle(now: Date, deps: PaperCycleDeps): Promise<PaperCycle
 
       await runStage(stages, "open", async () => {
         const failed: string[] = [];
-        for (const oppId of [...createdIds, ...labIds]) {
+        const labFailed: string[] = [];
+        for (const oppId of createdIds) {
           try {
             await deps.open(oppId);
           } catch {
             failed.push(oppId);
           }
         }
-        return { ok: failed.length === 0, error: failed.length > 0 ? "OPEN_THREW" : undefined, detail: { attempted: createdIds.length, failed } };
+        for (const oppId of labIds) {
+          try {
+            await deps.open(oppId);
+          } catch {
+            labFailed.push(oppId);
+          }
+        }
+        return {
+          ok: failed.length === 0 && labFailed.length === 0,
+          error: failed.length > 0 || labFailed.length > 0 ? "OPEN_THREW" : undefined,
+          detail: { attempted: createdIds.length, failed, labAttempted: labIds.length, labFailed },
+        };
       });
 
       await runStage(stages, "evaluate", async () => {

@@ -93,8 +93,8 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     // testIsolation.ts does not cover PAPER_TRADES_DIR, so it is set here explicitly.
     fs.mkdirSync(root, { recursive: true });
     process.env.APP_DATA_DIR = root;
-    // Sized so one NIFTY lot fits the 1%-per-trade risk limit at the -25% lab stop. The default 1,00,000 account rejects it.
-    process.env.ACCOUNT_CAPITAL = "500000";
+    // Default production config leaves ACCOUNT_CAPITAL unset (exec-v1 stays on ₹1,00,000 / 1%; lab uses ₹5,00,000 / 1%).
+    delete process.env.ACCOUNT_CAPITAL;
     // No live token for any test, so the live gate fails closed instead of reaching Upstox (as `npm test` does).
     process.env.UPSTOX_TOKEN_FILE = path.join(root, "no-upstox-token.json");
     delete process.env.UPSTOX_ANALYTICS_TOKEN;
@@ -212,6 +212,63 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     assert.equal(scalpRow.closedTrades, 1);
     assert.equal(scalpRow.openTrades, 0);
     assert.equal(rows.find((r) => r.profile === "lab-candle-5m")!.closedTrades, 1, "the candle trade from the previous test is untouched");
+  });
+
+  it("default production config opens a 1-lot NIFTY ATM lab trade while exec-v1 stays strictly at ₹1,00,000 / 1%", async () => {
+    const prevCapital = process.env.ACCOUNT_CAPITAL;
+    delete process.env.ACCOUNT_CAPITAL;
+    try {
+      const now = at("09:37");
+      const baseSnap = liveSnapshot(now);
+      const atmStrike = Math.round(baseSnap.spot / 50) * 50;
+      const snapshot: Snapshot = {
+        ...baseSnap,
+        lotSize: 65,
+        chain: baseSnap.chain.map((r) =>
+          r.strike === atmStrike
+            ? { ...r, call: { ...r.call, ltp: 150, bid: 149.5, ask: 150, instrumentKey: r.call.instrumentKey ?? "NSE_FO|TEST_ATM_CE" } }
+            : r,
+        ),
+      };
+      const { buildLabAnalysis } = await import("./premium.ts");
+      const labAnalysis = buildLabAnalysis(snapshot, { profile: "lab-candle-5m", direction: "LONG", strike: atmStrike, optionType: "CE" }, now);
+      assert.ok(labAnalysis.plan, "lab analysis produces a plan for NIFTY ATM 1-lot CE");
+
+      const engine = m.paperStore.getPaperTradingEngine();
+      // Close or keep clear: open a fresh 1-lot lab trade with ACCOUNT_CAPITAL unset
+      const labRes = engine.processRecommendation(labAnalysis, now, undefined, { strategyProfile: "lab-candle-5m" });
+      assert.equal(labRes.created, true, labRes.reason);
+      assert.equal(labRes.trade?.lots, 1, "1 lot of NIFTY (65 qty) fits within ₹5,00,000 / 1% (₹5,000) risk cap");
+      assert.equal(labRes.trade?.quantity, 65);
+      assert.equal(labRes.trade?.riskConfigSnapshot?.accountCapital, 500_000);
+      assert.equal(labRes.trade?.riskConfigSnapshot?.riskPerTradePercent, 1);
+
+      // exec-v1 portfolio summary and risk ceiling remain strictly ₹1,00,000 / 1% (₹1,000)
+      assert.equal(engine.getPortfolioSummary("exec-v1").startingCapital, 100_000);
+      assert.equal(engine.getPortfolioSummary("lab-candle-5m").startingCapital, 500_000);
+
+      process.env.ACCOUNT_CAPITAL = "100000";
+      const execPlan = {
+        ...labAnalysis,
+        plan: {
+          ...labAnalysis.plan!,
+          strategy: "Long Call" as const,
+          credit: false,
+          entry: 150,
+          stop: 112.5,
+          target1: 206.25,
+          target2: 243.75,
+          rr: 1.5,
+          legs: [{ side: "BUY" as const, type: "CE" as const, strike: atmStrike, ltp: 150 }],
+        },
+      };
+      const execRejected = engine.processRecommendation(execPlan, now);
+      assert.equal(execRejected.created, false, "exec-v1 rejects the identical 1-lot NIFTY ATM risk under ₹1,00,000 / 1%");
+      assert.match(execRejected.reason, /RISK_REJECTED/);
+    } finally {
+      if (prevCapital === undefined) delete process.env.ACCOUNT_CAPITAL;
+      else process.env.ACCOUNT_CAPITAL = prevCapital;
+    }
   });
 });
 

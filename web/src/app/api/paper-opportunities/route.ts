@@ -6,12 +6,14 @@ import { createPaperOpportunity } from "../../../lib/services/paperOpportunityMo
 import type { DataSourceState } from "../../../lib/services/paperOpportunityStore.ts";
 import { OPPORTUNITY_ENGINE_VERSION } from "../../../lib/engine/opportunityEngine.ts";
 import type { OpportunityGrade } from "../../../lib/engine/opportunityEngine.ts";
+import { matchesProfileFilter, parseProfileFilter } from "../../../lib/lab/present.ts";
 
 export async function GET(req: Request) {
   const refused = requireOperator(req);
   if (refused) return refused;
-  const records = listPaperOpportunities();
-  return Response.json({ total: records.length, records });
+  const filter = parseProfileFilter(new URL(req.url).searchParams.get("profile") ?? undefined);
+  const records = listPaperOpportunities().filter((o) => matchesProfileFilter(o, filter));
+  return Response.json({ total: records.length, profile: filter, records });
 }
 
 export async function POST(req: Request) {

@@ -12,6 +12,7 @@ import { evaluatePaperOpportunity, applyEndOfDay, isMultiDaySwingStrategy } from
 import type { EvalInput } from "./paperOpportunityMonitor.ts";
 import type { PaperOpportunity } from "./paperOpportunityStore.ts";
 import { pruneRunFiles } from "./runLogRetention.ts";
+import { profileOf } from "../lab/profiles.ts";
 
 // ── Monitor audit ─────────────────────────────────────────────────────────────
 
@@ -103,7 +104,8 @@ export async function runOnce(
     run.skippedReasons![reason] = (run.skippedReasons![reason] ?? 0) + 1;
   };
 
-  const allOpen = listPaperOpportunities().filter((o) => o.status === "OPEN");
+  // Lab opportunities are managed exclusively by the Strategy Lab engine lane and kept out of exec-v1 session counts.
+  const allOpen = listPaperOpportunities().filter((o) => o.status === "OPEN" && profileOf(o) === "exec-v1");
   run.openBefore = allOpen.length;
 
   // Decision 3: Exclude seed/test fixtures from monitoring

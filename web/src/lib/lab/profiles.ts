@@ -1,6 +1,11 @@
 // Strategy Lab profiles. exec-v1 is the production strategy and the only profile a record without a `strategyProfile`
 // belongs to. Lab profiles are paper-only research and must never enter exec-v1 readiness.
 import type { Candle, StrategyName } from "../types.ts";
+import type { RiskConfig } from "../services/risk/riskConfig.ts";
+
+// Lab profiles use an isolated ₹5,00,000 paper equity baseline (1% = ₹5,000 max risk per trade) so 1-lot
+// NIFTY (65 qty) and BANKNIFTY (30 qty) ATM entries open cleanly without relaxing exec-v1's ₹1,00,000 / 1% cap.
+export const LAB_ACCOUNT_CAPITAL = 500_000;
 
 export const LAB_PROFILES = ["lab-candle-5m", "lab-scalp-2m"] as const;
 export type LabProfile = (typeof LAB_PROFILES)[number];
@@ -118,6 +123,17 @@ export interface LabOpportunityMeta {
 
 export function profileOf(record: { strategyProfile?: StrategyProfile | null }): StrategyProfile {
   return record.strategyProfile ?? "exec-v1";
+}
+
+export function labRiskOverride(
+  profile: StrategyProfile | null | undefined,
+  baseOverride?: Partial<RiskConfig>,
+): Partial<RiskConfig> | undefined {
+  if (!isLabProfile(profile)) return baseOverride;
+  return {
+    ...baseOverride,
+    accountCapital: LAB_ACCOUNT_CAPITAL,
+  };
 }
 
 export function isLabProfile(value: unknown): value is LabProfile {

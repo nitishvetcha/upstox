@@ -8,16 +8,21 @@ import { SectionError } from "@/components/AnalysisPanels";
 import { loadSection } from "@/lib/sectionLoad";
 import { BacktestRunsView, MarketOverview, NewsView, OptionChainView, RecommendationView, SettingsView, StrategiesView, SystemHealthView } from "@/components/SectionViews";
 import { WalkForwardView } from "@/components/WalkForwardView";
+import { ProfileFilterBar } from "@/components/lab/ProfileFilterBar";
+import { matchesProfileFilter, parseProfileFilter } from "@/lib/lab/present";
+import { isLabProfile, LAB_RULES, profileOf } from "@/lib/lab/profiles";
 
 export default async function SectionPage({ params, searchParams }: PageProps<"/[section]">) {
   const { section } = await params;
+  const resolvedSearchParams = await searchParams;
   const s = SECTIONS.find((x) => x.slug === section && x.slug !== "");
   if (!s) notFound();
 
   if (section === "paper-trading") {
+    const filter = parseProfileFilter(resolvedSearchParams.profile);
     const engine = getPaperTradingEngine();
-    const summary = engine.getPortfolioSummary();
-    const trades = engine.getTrades();
+    const summary = engine.getPortfolioSummary(filter);
+    const trades = engine.getTrades().filter((t) => matchesProfileFilter(t, filter));
     const openTrades = trades.filter((t) => t.status === "OPEN");
     const closedTrades = trades.filter((t) => t.status !== "OPEN" && t.status !== "PENDING");
 
@@ -34,6 +39,8 @@ export default async function SectionPage({ params, searchParams }: PageProps<"/
             READ ONLY TOWARD UPSTOX
           </div>
         </div>
+
+        <ProfileFilterBar basePath="/paper-trading" active={filter} />
 
         {/* Portfolio KPI Cards */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -84,7 +91,14 @@ export default async function SectionPage({ params, searchParams }: PageProps<"/
                     <tr key={t.id} className="border-b border-zinc-800/50 hover:bg-zinc-800/30">
                       <td className="p-2 text-zinc-300">{t.id}</td>
                       <td className="p-2 uppercase font-semibold text-zinc-100">{t.index}</td>
-                      <td className="p-2 text-zinc-200">{t.strategy}</td>
+                      <td className="p-2 text-zinc-200">
+                        {t.strategy}
+                        {isLabProfile(profileOf(t)) && (
+                          <span className="ml-1.5 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300 border border-sky-500/30">
+                            {LAB_RULES[profileOf(t) as keyof typeof LAB_RULES].label}
+                          </span>
+                        )}
+                      </td>
                       <td className="p-2">{t.entryPrice}</td>
                       <td className="p-2">{t.currentPrice}</td>
                       <td className="p-2 text-red-400">{t.stopLoss}</td>
@@ -131,7 +145,14 @@ export default async function SectionPage({ params, searchParams }: PageProps<"/
                     <tr key={t.id} className="border-b border-zinc-800/50 hover:bg-zinc-800/30">
                       <td className="p-2 text-zinc-400">{t.id}</td>
                       <td className="p-2 uppercase font-semibold text-zinc-200">{t.index}</td>
-                      <td className="p-2 text-zinc-300">{t.strategy}</td>
+                      <td className="p-2 text-zinc-300">
+                        {t.strategy}
+                        {isLabProfile(profileOf(t)) && (
+                          <span className="ml-1.5 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300 border border-sky-500/30">
+                            {LAB_RULES[profileOf(t) as keyof typeof LAB_RULES].label}
+                          </span>
+                        )}
+                      </td>
                       <td className="p-2">{t.entryPrice}</td>
                       <td className="p-2">{t.exitPrice}</td>
                       <td className={`p-2 font-semibold ${(t.realizedPnL ?? 0) >= 0 ? "text-emerald-400" : "text-red-400"}`}>
@@ -160,7 +181,7 @@ export default async function SectionPage({ params, searchParams }: PageProps<"/
     );
   }
 
-  const rawIndex = (String((await searchParams).index ?? "nifty")).toLowerCase();
+  const rawIndex = (String(resolvedSearchParams.index ?? "nifty")).toLowerCase();
   const index: UnderlyingId = isUnderlyingId(rawIndex) ? rawIndex : "nifty";
   const views: Record<string, () => Promise<React.ReactNode>> = {
     market: () => MarketOverview(),

@@ -87,14 +87,24 @@ test("a failing lab stage is recorded and never stops exec-v1 opening", async ()
   assert.equal(outcome.kind === "DONE" ? outcome.status : null, "PARTIAL");
 });
 
-test("lab opportunities open in the same stage as exec-v1 opportunities", async () => {
+test("lab opportunities open in the same stage as exec-v1 opportunities with separate counts", async () => {
   const { deps, calls } = makeDeps({
     collect: async () => Response.json({ createdOpenableOpportunityIds: ["exec-1"] }),
-    labCollect: async () => ({ created: ["lab-1"], errors: [] }),
+    labCollect: async () => ({ created: ["lab-1", "lab-2"], errors: [] }),
+    open: async (id) => {
+      calls.push(`open:${id}`);
+      if (id === "lab-2") throw new Error("lab open failed");
+    },
   });
   const outcome = await runPaperCycle(NOW, deps);
-  assert.ok(calls.includes("open:exec-1") && calls.includes("open:lab-1"));
-  assert.equal(outcome.kind === "DONE" ? outcome.status : null, "SUCCESS");
+  assert.ok(calls.includes("open:exec-1") && calls.includes("open:lab-1") && calls.includes("open:lab-2"));
+  assert.equal(outcome.kind, "DONE");
+  if (outcome.kind !== "DONE") return;
+  const openStage = (outcome.body.stages as Record<string, { detail?: { attempted: number; failed: string[]; labAttempted: number; labFailed: string[] } }>).open;
+  assert.equal(openStage?.detail?.attempted, 1);
+  assert.deepEqual(openStage?.detail?.failed, []);
+  assert.equal(openStage?.detail?.labAttempted, 2);
+  assert.deepEqual(openStage?.detail?.labFailed, ["lab-2"]);
 });
 
 test("a failed restore blocks every mutating stage and the checkpoint", async () => {

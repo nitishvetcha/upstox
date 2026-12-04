@@ -5,7 +5,8 @@
 // 3. Max Concurrent Positions Cap (max 2 active options trades).
 // 4. Directional Correlation Guard.
 
-import { getRiskConfig } from "./risk/riskConfig.ts";
+import { getRiskConfig, type RiskConfig } from "./risk/riskConfig.ts";
+import { LAB_ACCOUNT_CAPITAL } from "../lab/profiles.ts";
 
 export type CircuitBreakerStatus = "NORMAL" | "HEAT_STOP" | "DAILY_HALT" | "POSITION_CAP" | "CORRELATED_LIMIT";
 
@@ -39,8 +40,10 @@ class PortfolioCircuitBreaker {
   private realizedDailyLoss = 0;
   private currentSessionDate: string = new Date().toISOString().slice(0, 10);
   private recentExits: TradeExitSummary[] = [];
+  private readonly overrideConfig?: Partial<RiskConfig>;
 
-  constructor() {
+  constructor(overrideConfig?: Partial<RiskConfig>) {
+    this.overrideConfig = overrideConfig;
     this.checkSessionReset();
   }
 
@@ -69,7 +72,7 @@ class PortfolioCircuitBreaker {
     unrealizedMtmLoss = 0
   ): CircuitBreakerState {
     this.checkSessionReset(now);
-    const config = getRiskConfig();
+    const config = getRiskConfig(this.overrideConfig);
     const capital = config.accountCapital > 0 ? config.accountCapital : 100_000;
     const maxDailyLossAllowed = capital * (config.maxDailyLossPercent / 100);
     const maxConcurrent = config.maxConcurrentPositions > 0 ? config.maxConcurrentPositions : 2;
@@ -246,4 +249,4 @@ class PortfolioCircuitBreaker {
 // Global singleton instance
 export const circuitBreaker = new PortfolioCircuitBreaker();
 // Lab lanes keep separate breaker state so experimental results never trip the exec-v1 breaker.
-export const labCircuitBreaker = new PortfolioCircuitBreaker();
+export const labCircuitBreaker = new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL });

@@ -9,7 +9,7 @@ import type {
   PaperTradeStatus,
 } from "./paperTypes.ts";
 import { validateTransition } from "./paperStateMachine.ts";
-import { isLabProfile, LAB_RULES, PROFILE_TIME_EXIT, profileOf, type StrategyProfile } from "./lab/profiles.ts";
+import { isLabProfile, LAB_RULES, labRiskOverride, PROFILE_TIME_EXIT, profileOf, type StrategyProfile } from "./lab/profiles.ts";
 import { labBreakevenStop } from "./lab/premium.ts";
 import { evaluateTradeRisk } from "./services/risk/riskService.ts";
 import { getRiskConfig, type RiskConfig } from "./services/risk/riskConfig.ts";
@@ -425,7 +425,8 @@ export class PaperTradingEngine {
       overrideInputs?.realizedDailyLoss ??
       Math.abs(closedToday.filter((t) => (t.realizedPnL ?? 0) < 0).reduce((acc, t) => acc + (t.realizedPnL ?? 0), 0));
 
-    const riskConfig = getRiskConfig(this.overrideConfig);
+    const effectiveOverride = labRiskOverride(lane, this.overrideConfig);
+    const riskConfig = getRiskConfig(effectiveOverride);
     const riskAssessment = evaluateTradeRisk(
       plan,
       snapshot,
@@ -434,7 +435,7 @@ export class PaperTradingEngine {
         existingOpenRisk,
         realizedDailyLoss,
       },
-      this.overrideConfig,
+      effectiveOverride,
       now,
     );
 
@@ -1602,13 +1603,15 @@ export class PaperTradingEngine {
    * Calculates summary statistics for the paper portfolio. Derived from the same ledger report the API and the
    * reconciliation use, so the dashboard cannot disagree with the ledger.
    */
-  public getPortfolioSummary(): PaperPortfolioSummary {
-    const cfg = getRiskConfig(this.overrideConfig);
-    const rep = buildPaperLedgerReport(this.trades);
+  public getPortfolioSummary(profile: "all" | StrategyProfile = "exec-v1"): PaperPortfolioSummary {
+    const effectiveOverride = isLabProfile(profile) ? labRiskOverride(profile, this.overrideConfig) : this.overrideConfig;
+    const cfg = getRiskConfig(effectiveOverride);
+    const scopedTrades = profile === "all" ? this.trades : this.trades.filter((t) => profileOf(t) === profile);
+    const rep = buildPaperLedgerReport(scopedTrades);
     const startingCapital = cfg.accountCapital;
     const totalPnL = r2(rep.netPnL + rep.unrealizedPnL);
     const maxRiskCap = r2(startingCapital * (cfg.maxOpenRiskPercent / 100));
-    const closed = this.trades.filter((t) => (CLOSED_STATUSES as readonly string[]).includes(t.status));
+    const closed = scopedTrades.filter((t) => (CLOSED_STATUSES as readonly string[]).includes(t.status));
 
     return {
       startingCapital,
