@@ -19,10 +19,11 @@
     "start:render": "NODE_OPTIONS='--max-old-space-size=352' node scripts/start-render.mjs",
     "data:ingest": "node --import tsx scripts/ingest-underlying-history.ts",
     "backtest:replay": "node --import tsx scripts/run-contract-replay.ts",
+    "lab:backtest": "node --import tsx scripts/lab-backtest.ts",
     "validate:walk-forward": "node --import tsx scripts/run-walk-forward-validation.ts",
     "typecheck": "tsc --noEmit",
     "preflight": "tsc --noEmit && npm test && npm run build",
-    "test:dom": "node --import tsx --test src/app/saved-picks/savedPicks.dom.test.tsx",
+    "test:dom": "node --import tsx --test src/app/saved-picks/savedPicks.dom.test.tsx \"src/app/(dashboard)/readiness/readiness.dom.test.tsx\"",
     "test:integration": "node --import tsx --test src/lib/integration/openRoute.integration.ts src/lib/integration/openRouteSuccess.integration.ts src/lib/integration/openRouteLedgerFailure.integration.ts src/lib/integration/openRouteParallel.integration.ts src/lib/integration/securityRegression.integration.ts"
   },
   "engines": {

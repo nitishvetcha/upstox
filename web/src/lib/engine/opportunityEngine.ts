@@ -55,7 +55,8 @@ export type StrategyType = "LONG_CALL" | "LONG_PUT" | "BULL_CALL_SPREAD" | "BEAR
 // Derived after scoring. Serves as a single actionability signal.
 // Rules: A+ = exceptional (score>=80, rr>=2.0, conf>=70), A = strong (>=70/1.5/60),
 //        B = tradable (>=60/1.2/50), C = watch-only (>=40/1.0), REJECT = fails filters.
-export type OpportunityGrade = "A+" | "A" | "B" | "C" | "REJECT";
+// UNGRADED: lab opportunities carry no grade (they are not scored by this engine).
+export type OpportunityGrade = "A+" | "A" | "B" | "C" | "REJECT" | "UNGRADED";
 export type ContractRole = "ATM" | "ITM_1" | "OTM_1" | "EXTENDED";
 
 export function gradeOpportunity(

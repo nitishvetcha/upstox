@@ -14,6 +14,7 @@ import type { UnderlyingId } from "../types.ts";
 import { getSnapshot } from "./market.ts";
 import { isUnderlyingId } from "./instrumentRegistry.ts";
 import { runOpenFlow } from "./paperOpportunityOpenFlow.ts";
+import { runLabCollection } from "../lab/live.ts";
 import { reconcileOptionOpportunities, syncLinkedOpportunities } from "./paperOpportunitySync.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
 import { evaluateOpenSwingPositions, runDailySwingPaperHook } from "./swingPaperEodRunner.ts";
@@ -36,6 +37,7 @@ export type PaperCycleOutcome =
 export interface PaperCycleDeps {
   restore(): Promise<PaperValidationPersistenceResult>;
   collect(): Promise<Response>;
+  labCollect?(now: Date): Promise<{ created: string[]; errors: string[] }>;
   monitor(): Promise<Response>;
   open(opportunityId: string): Promise<unknown>;
   evaluateOptions(now: Date): Promise<{ evaluated: number; errors: string[] }>;
@@ -107,9 +109,18 @@ async function executeCycle(now: Date, deps: PaperCycleDeps): Promise<PaperCycle
         return { ok: response.ok, error: response.ok ? undefined : `HTTP ${response.status}`, detail: body };
       });
 
+      // Lab signals are a separate stage: a failure here is recorded and never stops exec-v1 collection or opening.
+      let labIds: string[] = [];
+      await runStage<{ created: string[]; errors: string[] }>(stages, "labCollect", async () => {
+        if (!deps.labCollect) return { ok: true, detail: { created: [], errors: [] } };
+        const lab = await deps.labCollect(now);
+        labIds = lab.created;
+        return { ok: lab.errors.length === 0, error: lab.errors.length > 0 ? "LAB_COLLECT_FAILED" : undefined, detail: lab };
+      });
+
       await runStage(stages, "open", async () => {
         const failed: string[] = [];
-        for (const oppId of createdIds) {
+        for (const oppId of [...createdIds, ...labIds]) {
           try {
             await deps.open(oppId);
           } catch {
@@ -206,6 +217,7 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
       return POST(new Request("http://internal/api/paper-opportunities/monitor", { method: "POST", headers: operator }));
     },
     open: (opportunityId) => runOpenFlow(opportunityId),
+    labCollect: (now) => runLabCollection(now),
     evaluateOptions: async (now) => {
       const engine = getPaperTradingEngine();
       const underlyings = Array.from(

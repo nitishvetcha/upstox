@@ -70,6 +70,33 @@ function makeDeps(overrides: Partial<PaperCycleDeps> = {}) {
   return { deps, calls };
 }
 
+test("a failing lab stage is recorded and never stops exec-v1 opening", async () => {
+  const { deps, calls } = makeDeps({
+    collect: async () => {
+      calls.push("collect");
+      return Response.json({ createdOpenableOpportunityIds: ["exec-1"] });
+    },
+    labCollect: async () => {
+      calls.push("labCollect");
+      throw new Error("provider down");
+    },
+  });
+  const outcome = await runPaperCycle(NOW, deps);
+  assert.equal(outcome.kind, "DONE");
+  assert.ok(calls.includes("open:exec-1"));
+  assert.equal(outcome.kind === "DONE" ? outcome.status : null, "PARTIAL");
+});
+
+test("lab opportunities open in the same stage as exec-v1 opportunities", async () => {
+  const { deps, calls } = makeDeps({
+    collect: async () => Response.json({ createdOpenableOpportunityIds: ["exec-1"] }),
+    labCollect: async () => ({ created: ["lab-1"], errors: [] }),
+  });
+  const outcome = await runPaperCycle(NOW, deps);
+  assert.ok(calls.includes("open:exec-1") && calls.includes("open:lab-1"));
+  assert.equal(outcome.kind === "DONE" ? outcome.status : null, "SUCCESS");
+});
+
 test("a failed restore blocks every mutating stage and the checkpoint", async () => {
   const { deps, calls } = makeDeps({
     restore: async () => {

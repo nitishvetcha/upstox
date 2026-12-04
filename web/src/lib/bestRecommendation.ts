@@ -17,7 +17,7 @@ export type BestRecommendation<T = unknown> =
 // Grade A+, A, and B are eligible only when net R:R >= 1.5x. Below 1.5x is strictly watch-only.
 const ACTIONABLE_GRADES = new Set<OpportunityGrade>(["A+", "A", "B"]);
 export const MIN_ACTIONABLE_NET_RR = 1.5;
-const GRADE_RANK: Record<OpportunityGrade, number> = { "A+": 4, A: 3, B: 2, C: 1, REJECT: 0 };
+const GRADE_RANK: Record<OpportunityGrade, number> = { "A+": 4, A: 3, B: 2, C: 1, REJECT: 0, UNGRADED: 0 };
 
 /** One authoritative cross-engine policy. C, REJECT, and candidates with Net R:R < 1.5x are watch-only. */
 export function selectBestRecommendation<T>(candidates: RecommendationCandidate<T>[]): BestRecommendation<T> {

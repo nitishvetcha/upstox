@@ -2,6 +2,7 @@ import type { IndexId, UnderlyingId, StrategyName } from "./types.ts";
 import type { RiskAssessment } from "./services/risk/riskTypes.ts";
 import type { RiskConfig } from "./services/risk/riskConfig.ts";
 import type { TradeCosts } from "./services/transactionCosts.ts";
+import type { StrategyProfile } from "./lab/profiles.ts";
 
 export type PaperTradeStatus =
   | "PENDING"
@@ -25,7 +26,7 @@ export const PAPER_TRADE_STATUSES = Object.keys(PAPER_TRADE_STATUS_KEYS) as Pape
 
 export type FillPriceSource = "ASK" | "BID" | "LTP_FALLBACK" | "EXCHANGE_SETTLEMENT" | "MARKET_QUOTE";
 
-export type ExitReason = "TARGET" | "STOP_LOSS" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT" | "TIME_EXIT_45M" | "EOD_SQUARE_OFF";
+export type ExitReason = "TARGET" | "STOP_LOSS" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT" | "TIME_EXIT_45M" | "TIME_EXIT_25M" | "TIME_EXIT_8M" | "EOD_SQUARE_OFF";
 
 export interface PaperTradeLeg {
   side: "BUY" | "SELL";
@@ -159,6 +160,8 @@ export interface PaperTrade {
   // The opportunity this trade was opened from. Readiness joins on it; the opportunity keeps the reverse link in
   // openedPaperTradeId. Absent on trades opened without an opportunity (manual entry).
   opportunityId?: string | null;
+  // Absent means exec-v1. Lab profiles are paper-only research and are excluded from exec-v1 readiness.
+  strategyProfile?: StrategyProfile;
 
   riskConfigSnapshot: RiskConfig;
   riskAssessmentSnapshot: RiskAssessment;

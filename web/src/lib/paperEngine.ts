@@ -9,6 +9,8 @@ import type {
   PaperTradeStatus,
 } from "./paperTypes.ts";
 import { validateTransition } from "./paperStateMachine.ts";
+import { isLabProfile, PROFILE_TIME_EXIT, profileOf, type StrategyProfile } from "./lab/profiles.ts";
+import { labBreakevenStop } from "./lab/premium.ts";
 import { evaluateTradeRisk } from "./services/risk/riskService.ts";
 import { getRiskConfig, type RiskConfig } from "./services/risk/riskConfig.ts";
 import { configForAsset, costsFor, DEFAULT_TRANSACTION_COSTS, type TransactionCostConfig } from "./services/transactionCosts.ts";
@@ -95,12 +97,17 @@ export const THETA_TIME_EXIT_MS = 45 * 60_000;
  * Intraday option exits decided on time alone: the 45-minute theta stop, and the hard session square-off.
  * NSE/BSE index options square off at 15:15 IST; MCX options at 23:15 IST. Any later IST date also squares off.
  */
-export function intradayTimeExit(trade: { index: string; entryTimestamp: string | null }, now: Date): ExitReason | null {
+export function intradayTimeExit(
+  trade: { index: string; entryTimestamp: string | null; strategyProfile?: StrategyProfile | null },
+  now: Date,
+): ExitReason | null {
   if (!trade.entryTimestamp) return null;
   const entry = new Date(trade.entryTimestamp);
   const squareOffMinute = isCommodityId(String(trade.index).toLowerCase()) ? 23 * 60 + 15 : 15 * 60 + 15;
   if (istToday(entry) !== istToday(now) || istMinutes(now).minutes >= squareOffMinute) return "EOD_SQUARE_OFF";
-  if (now.getTime() - entry.getTime() >= THETA_TIME_EXIT_MS) return "TIME_EXIT_45M";
+  // Lab profiles carry their own hold limit. A trade with no profile is exec-v1 and keeps the 45-minute theta exit.
+  const lab = isLabProfile(trade.strategyProfile) ? PROFILE_TIME_EXIT[trade.strategyProfile] : null;
+  if (now.getTime() - entry.getTime() >= (lab ? lab.minutes * 60_000 : THETA_TIME_EXIT_MS)) return lab ? lab.reason : "TIME_EXIT_45M";
   return null;
 }
 
@@ -286,10 +293,14 @@ export class PaperTradingEngine {
     analysis: Analysis,
     now: Date = new Date(),
     overrideInputs?: { existingOpenRisk?: number; realizedDailyLoss?: number },
-    link: { opportunityId?: string | null } = {},
+    link: { opportunityId?: string | null; strategyProfile?: StrategyProfile } = {},
   ): { created: boolean; trade: PaperTrade | null; reason: string } {
     const snapshot = analysis.snapshot;
     const plan = analysis.plan;
+    // Risk lane: duplicates, open risk, open positions and realized loss count only this lane's trades.
+    // A lab trade therefore never blocks an exec-v1 trade, and the reverse holds too.
+    const lane: StrategyProfile = link.strategyProfile ?? "exec-v1";
+    const laneTrades = this.trades.filter((t) => profileOf(t) === lane);
 
     if (this.blocked) {
       return { created: false, trade: null, reason: `LEDGER_UNAVAILABLE: ${this.blocked}` };
@@ -357,7 +368,7 @@ export class PaperTradingEngine {
     // 3. Duplicate check (idempotency): one active position per index + strategy, however old it is.
     //    The previous 5-minute window let the same signal open a second identical position 6 minutes later,
     //    and let a restart or a retry re-enter an existing position.
-    const duplicate = this.trades.find(
+    const duplicate = laneTrades.find(
       (t) =>
         t.index === snapshot.index &&
         t.strategy === plan.strategy &&
@@ -376,7 +387,7 @@ export class PaperTradingEngine {
     const legSignature = (legs: ReadonlyArray<{ side: string; type: string; strike: number }>) =>
       legs.map((l) => `${l.side}:${l.type}:${l.strike}`).sort().join("|");
     const planSignature = legSignature(plan.legs);
-    const sameContract = this.trades.find(
+    const sameContract = laneTrades.find(
       (t) =>
         t.index === snapshot.index &&
         t.expiry === snapshot.expiry &&
@@ -388,7 +399,7 @@ export class PaperTradingEngine {
     }
 
     // 4. Position limits & Risk Engine re-evaluation
-    const openTrades = this.trades.filter(
+    const openTrades = laneTrades.filter(
       (t) =>
         t.status === "OPEN" ||
         t.status === "PENDING" ||
@@ -400,7 +411,7 @@ export class PaperTradingEngine {
 
     // Realized loss today (IST day), counting every terminal status incl. SETTLED_VERIFIED. Net of costs.
     const today = istDay(now);
-    const closedToday = this.trades.filter(
+    const closedToday = laneTrades.filter(
       (t) =>
         (t.status === "CLOSED" ||
           t.status === "TARGET_HIT" ||
@@ -548,6 +559,8 @@ export class PaperTradingEngine {
       // Truthful provenance: genuine UPSTOX provider and LIVE source required for UPSTOX_LIVE
       marketDataSource: determineMarketDataSource(snapshot),
       opportunityId: link.opportunityId ?? null,
+      // Absent for exec-v1 so existing trade records keep their exact shape.
+      ...(lane === "exec-v1" ? {} : { strategyProfile: lane }),
       executionMode: "PAPER",
       monitoring: { status: "OK", lastValidQuoteAt: now.toISOString(), reason: null },
       riskConfigSnapshot: riskConfig,
@@ -1082,6 +1095,12 @@ export class PaperTradingEngine {
       trade.marketDataTimestamp = snapshot.sources.market.lastTradeTime ?? snapshot.sources.market.fetchedAt ?? now.toISOString();
       trade.monitoring = { status: "OK", lastValidQuoteAt: now.toISOString(), reason: null };
       changed = true;
+
+      // Lab trades only: the stop moves to entry once the premium is +1R. exec-v1 never trails.
+      if (isLabProfile(trade.strategyProfile)) {
+        const trailed = labBreakevenStop(trade);
+        if (trailed !== null) trade.stopLoss = trailed;
+      }
 
       // Check Stop Loss
       // For Long / Debit: currentNet <= stopLoss

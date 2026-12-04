@@ -1,0 +1,66 @@
+// Replays both lab profiles over one instrument's 1-minute bars and summarises the result (pure).
+// Basis: the underlying price series. No option premium history is stored, so R is measured on price and Net R is
+// not computed (see netR below).
+import type { Candle } from "../types.ts";
+import { resampleSessions } from "./bars.ts";
+import { scanCandle5m } from "./candle5m.ts";
+import { scanScalp2m } from "./scalp2m.ts";
+import { simulateLabSignal, type LabTradeResult } from "./simulate.ts";
+import type { LabProfile, LabSignal } from "./profiles.ts";
+
+export const BACKTEST_BASIS = "UNDERLYING_PRICE_PROXY";
+export const NET_R_NOTE = "not computed: no option premium history is stored, so costs cannot be applied";
+
+const PLAN: Record<LabProfile, { barMinutes: number; scan: (session: Candle[]) => LabSignal[] }> = {
+  "lab-candle-5m": { barMinutes: 5, scan: scanCandle5m },
+  "lab-scalp-2m": { barMinutes: 2, scan: scanScalp2m },
+};
+
+export function replayLabProfile(profile: LabProfile, minuteBars: Candle[]): LabTradeResult[] {
+  const { barMinutes, scan } = PLAN[profile];
+  const results: LabTradeResult[] = [];
+  for (const session of resampleSessions(minuteBars, barMinutes)) {
+    for (const signal of scan(session)) {
+      const result = simulateLabSignal(signal, session, barMinutes);
+      if (result) results.push(result);
+    }
+  }
+  return results;
+}
+
+export interface LabBacktestSummary {
+  profile: LabProfile;
+  basis: typeof BACKTEST_BASIS;
+  trades: number;
+  wins: number;
+  losses: number;
+  winRate: number | null;
+  grossR: number;
+  avgGrossR: number | null;
+  profitFactor: number | null;
+  netR: null;
+  netRNote: typeof NET_R_NOTE;
+}
+
+const round = (n: number) => Math.round(n * 1000) / 1000;
+
+export function summarizeReplay(profile: LabProfile, results: LabTradeResult[]): LabBacktestSummary {
+  const rs = results.map((r) => r.grossR);
+  const wins = rs.filter((r) => r > 0);
+  const losses = rs.filter((r) => r < 0);
+  const grossR = rs.reduce((sum, r) => sum + r, 0);
+  const lossSum = Math.abs(losses.reduce((sum, r) => sum + r, 0));
+  return {
+    profile,
+    basis: BACKTEST_BASIS,
+    trades: rs.length,
+    wins: wins.length,
+    losses: losses.length,
+    winRate: rs.length ? round(wins.length / rs.length) : null,
+    grossR: round(grossR),
+    avgGrossR: rs.length ? round(grossR / rs.length) : null,
+    profitFactor: lossSum > 0 ? round(wins.reduce((sum, r) => sum + r, 0) / lossSum) : null,
+    netR: null,
+    netRNote: NET_R_NOTE,
+  };
+}

@@ -1,0 +1,172 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import type { Candle } from "../types.ts";
+import { resampleSessions } from "./bars.ts";
+import { scanCandle5m } from "./candle5m.ts";
+import { scanScalp2m } from "./scalp2m.ts";
+import { simulateLabSignal } from "./simulate.ts";
+import { profileOf } from "./profiles.ts";
+import { replayLabProfile, summarizeReplay } from "./backtest.ts";
+import type { LabTradeResult } from "./simulate.ts";
+import { intradayTimeExit } from "../paperEngine.ts";
+
+const ts = (minute: number) => `2026-12-03T${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}:00+05:30`;
+const bar = (minute: number, o: number, h: number, l: number, c: number, volume: number | null): Candle => ({ timestamp: ts(minute), open: o, high: h, low: l, close: c, volume });
+const OPEN = 9 * 60 + 15;
+
+describe("resampleSessions", () => {
+  it("aligns N-minute buckets to 09:15, sums volume, and keeps null volume null", () => {
+    const minutes: Candle[] = [];
+    for (let m = OPEN - 1; m < OPEN + 6; m++) minutes.push(bar(m, 100, 101 + (m - OPEN) * 0.1, 99, 100.5, m === OPEN - 1 ? 9 : 10));
+    minutes.push(bar(15 * 60 + 30, 1, 1, 1, 1, 1)); // outside the session
+    const [session] = resampleSessions(minutes, 5);
+    assert.equal(session!.length, 2);
+    assert.equal(session![0]!.timestamp, ts(OPEN));
+    assert.equal(session![0]!.volume, 50); // 09:15-09:19 only, the 09:14 bar is excluded
+    assert.equal(session![1]!.timestamp, ts(OPEN + 5));
+    const index = resampleSessions([bar(OPEN, 100, 101, 99, 100, null)], 5);
+    assert.equal(index[0]![0]!.volume, null);
+  });
+});
+
+describe("scanCandle5m", () => {
+  it("fires one long on the first 5-minute close above the 09:15-09:30 opening range", () => {
+    const session = [bar(OPEN, 100, 101, 99, 100, 1), bar(OPEN + 5, 100, 101, 99.5, 100, 1), bar(OPEN + 10, 100, 101, 99, 100, 1), bar(OPEN + 15, 100, 102, 99.8, 101.5, 1)];
+    const [sig] = scanCandle5m(session);
+    assert.equal(sig?.kind, "OR_BREAKOUT");
+    assert.equal(sig?.direction, "LONG");
+    assert.equal(sig?.stop, 99.8);
+    assert.equal(profileOf({ strategyProfile: sig?.profile }), "lab-candle-5m");
+  });
+
+  it("does not fire on index candles with no volume when only the engulfing rule could apply", () => {
+    const session: Candle[] = [];
+    for (let m = OPEN; m < OPEN + 90; m += 5) session.push(bar(m, 100, 101, 99, 100, null));
+    session.push(bar(OPEN + 90, 100.5, 101, 99.5, 100, null), bar(OPEN + 95, 99.9, 101, 99.5, 100.8, null));
+    assert.deepEqual(scanCandle5m(session), []);
+  });
+
+  it("fires a VWAP-rejection bullish engulfing only with at least 1.5x average volume", () => {
+    const build = (engulfVolume: number) => {
+      const session: Candle[] = [];
+      for (let i = 0; i < 18; i++) session.push(bar(OPEN + i * 5, 100, 101, 99, 100, 100));
+      session.push(bar(OPEN + 90, 100.5, 101, 99, 100, 100)); // red bar
+      session.push(bar(OPEN + 95, 99.9, 101, 99.5, 100.8, engulfVolume)); // green engulfing bar, low under VWAP
+      return session;
+    };
+    const [sig] = scanCandle5m(build(200));
+    assert.equal(sig?.kind, "ENGULF_VWAP");
+    assert.equal(sig?.direction, "LONG");
+    assert.equal(sig?.stop, 99.5);
+    assert.deepEqual(scanCandle5m(build(120)), []);
+  });
+});
+
+describe("scanScalp2m", () => {
+  it("fires one long when two strong candles with rising volume close above the micro-swing high", () => {
+    const session: Candle[] = [];
+    for (let i = 0; i < 6; i++) session.push(bar(OPEN + i * 2, 100, 101, 99.5, 100.2, 100));
+    session.push(bar(OPEN + 12, 100, 102, 99.9, 101.8, 100));
+    session.push(bar(OPEN + 14, 101.8, 103.5, 101.7, 103.4, 150));
+    const [sig] = scanScalp2m(session);
+    assert.equal(sig?.kind, "MICRO_SWING_BREAK");
+    assert.equal(sig?.direction, "LONG");
+    assert.equal(sig?.stop, 99.9);
+  });
+
+  it("does not fire when tick volume does not rise (index candles carry none)", () => {
+    const session: Candle[] = [];
+    for (let i = 0; i < 6; i++) session.push(bar(OPEN + i * 2, 100, 101, 99.5, 100.2, null));
+    session.push(bar(OPEN + 12, 100, 102, 99.9, 101.8, null), bar(OPEN + 14, 101.8, 103.5, 101.7, 103.4, null));
+    assert.deepEqual(scanScalp2m(session), []);
+  });
+});
+
+describe("simulateLabSignal", () => {
+  const signal = (profile: "lab-candle-5m" | "lab-scalp-2m") => ({
+    profile,
+    date: "2026-12-03",
+    direction: "LONG" as const,
+    kind: "OR_BREAKOUT" as const,
+    signalTime: ts(600),
+    entry: 100,
+    stop: 99,
+  });
+  const after = (bars: [number, number, number][], step: number): Candle[] =>
+    [bar(600, 99.5, 100.2, 99.8, 100, 1), ...bars.map(([h, l, c], i) => bar(600 + (i + 1) * step, 100, h, l, c, 1))];
+
+  it("exits at the 1R breakeven stop after the stop arms", () => {
+    const session = after([[100.5, 99.8, 100.2], [101.2, 100.1, 101], [101, 99.9, 100.5]], 5);
+    const result = simulateLabSignal(signal("lab-candle-5m"), session, 5);
+    assert.equal(result?.exitReason, "BREAKEVEN_STOP");
+    assert.equal(result?.grossR, 0);
+  });
+
+  it("books the stop before the target when one bar touches both", () => {
+    const session = after([[101.8, 98.9, 100]], 5);
+    const result = simulateLabSignal(signal("lab-candle-5m"), session, 5);
+    assert.equal(result?.exitReason, "STOP_LOSS");
+    assert.equal(result?.grossR, -1);
+  });
+
+  it("hits Target 1 at +1.5R", () => {
+    const session = after([[101.6, 100, 101.5]], 5);
+    const result = simulateLabSignal(signal("lab-candle-5m"), session, 5);
+    assert.equal(result?.exitReason, "TARGET");
+    assert.equal(result?.grossR, 1.5);
+  });
+
+  it("time-exits the 5-minute profile at 25 minutes and the 2-minute profile at 8 minutes", () => {
+    const flat = (n: number, step: number) => after(Array.from({ length: n }, () => [100.5, 99.5, 100.3] as [number, number, number]), step);
+    const candle = simulateLabSignal(signal("lab-candle-5m"), flat(6, 5), 5);
+    assert.equal(candle?.exitReason, "TIME_EXIT_25M");
+    assert.equal(candle?.minutesHeld, 25);
+    const scalp = simulateLabSignal(signal("lab-scalp-2m"), flat(6, 2), 2);
+    assert.equal(scalp?.exitReason, "TIME_EXIT_8M");
+    assert.equal(scalp?.minutesHeld, 8);
+  });
+});
+
+describe("intradayTimeExit by profile", () => {
+  const entry = "2026-12-03T10:00:00+05:30";
+  const at = (minutes: number) => new Date(Date.parse(entry) + minutes * 60_000);
+  it("gives lab profiles their own hold limit and keeps exec-v1 at 45 minutes", () => {
+    const lab = (strategyProfile: "lab-candle-5m" | "lab-scalp-2m") => ({ index: "NIFTY", entryTimestamp: entry, strategyProfile });
+    assert.equal(intradayTimeExit(lab("lab-candle-5m"), at(24)), null);
+    assert.equal(intradayTimeExit(lab("lab-candle-5m"), at(25)), "TIME_EXIT_25M");
+    assert.equal(intradayTimeExit(lab("lab-scalp-2m"), at(8)), "TIME_EXIT_8M");
+    assert.equal(intradayTimeExit({ index: "NIFTY", entryTimestamp: entry }, at(25)), null);
+    assert.equal(intradayTimeExit({ index: "NIFTY", entryTimestamp: entry }, at(45)), "TIME_EXIT_45M");
+  });
+});
+
+describe("replayLabProfile and summarizeReplay", () => {
+  it("summarises gross R, win rate and profit factor, and leaves Net R unset", () => {
+    const results = [1.5, -1, -1, 0.5].map((grossR) => ({ grossR }) as LabTradeResult);
+    const s = summarizeReplay("lab-candle-5m", results);
+    assert.equal(s.trades, 4);
+    assert.equal(s.winRate, 0.5);
+    assert.equal(s.grossR, 0);
+    assert.equal(s.profitFactor, 1);
+    assert.equal(s.netR, null);
+  });
+
+  it("replays an opening-range breakout on 1-minute bars through the 25-minute exit", () => {
+    const bars: Candle[] = [];
+    for (let m = 9 * 60 + 15; m < 10 * 60 + 10; m++) {
+      const row = m < 9 * 60 + 30
+        ? { o: 100, h: 101, l: 99, c: 100 }
+        : m === 9 * 60 + 34
+          ? { o: 100, h: 101.6, l: 100.9, c: 101.5 }
+          : m >= 9 * 60 + 35
+            ? { o: 101.5, h: 102, l: 101.2, c: 101.8 }
+            : { o: 100, h: 101, l: 99, c: 100 };
+      bars.push(bar(m, row.o, row.h, row.l, row.c, null));
+    }
+    const results = replayLabProfile("lab-candle-5m", bars);
+    assert.equal(results.length, 1);
+    assert.equal(results[0]?.kind, "OR_BREAKOUT");
+    assert.equal(results[0]?.direction, "LONG");
+    assert.equal(results[0]?.exitReason, "TIME_EXIT_25M");
+  });
+});

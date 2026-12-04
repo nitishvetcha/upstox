@@ -3,12 +3,14 @@
 import { useEffect, useState } from "react";
 import type { StrategyReadinessReport } from "@/lib/services/strategyReadiness";
 import type { McxContractHealth } from "@/lib/services/mcxContractHealth";
+import type { LabComparisonRow } from "@/lib/lab/comparison";
 import { UpstoxTokenBanner } from "@/components/UpstoxTokenBanner";
 
 type Payload = {
   generatedAt: string;
   requirements: { minimumCompletedTrades: number; minimumProfitFactor: number; maximumDrawdownR: number };
   strategies: StrategyReadinessReport[];
+  labComparison?: LabComparisonRow[];
   mcxContractHealth: McxContractHealth[];
   disclaimer: string;
   collectorFilterVersion?: string;
@@ -58,6 +60,16 @@ export default function ReadinessPage() {
         {strategy.setups.length > 0 && <div className="mt-3 overflow-x-auto"><table className="w-full text-left text-xs"><thead className="text-zinc-500"><tr><th className="py-1">Setup</th><th>Trades</th><th>Net R</th><th>PF</th><th>Status</th></tr></thead><tbody>{strategy.setups.map((setup) => <tr key={setup.setup} className="border-t border-zinc-800"><td className="py-1.5">{setup.setup}</td><td>{setup.completedTrades}</td><td>{setup.netR.toFixed(2)}</td><td>{setup.profitFactor?.toFixed(2) ?? "—"}</td><td>{setup.status.replace(/_/g, " ")}</td></tr>)}</tbody></table></div>}
         <p className="mt-3 text-xs text-zinc-400">{strategy.nextRequirement}</p>
       </article>)}
+    </section>
+    <section>
+      <h2 className="mb-1 text-lg font-semibold text-zinc-100">Strategy Lab Comparison</h2>
+      <p className="mb-3 text-xs text-zinc-500">Paper-only research profiles. Kept out of the exec-v1 cards above. Not evidence for real-money trading.</p>
+      <div className="overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-900 p-4">
+        <table className="w-full text-left text-sm">
+          <thead className="text-xs text-zinc-500"><tr><th className="py-1">Profile</th><th>Costed trades</th><th>Net R</th><th>Win rate</th><th>PF</th><th>Excluded</th></tr></thead>
+          <tbody>{(data.labComparison ?? []).map((row) => <tr key={row.profile} className="border-t border-zinc-800"><td className="py-2 font-mono">{row.profile}</td><td>{row.costedTrades}</td><td>{row.netR.toFixed(2)}</td><td>{row.winRate === null ? "—" : `${Math.round(row.winRate * 100)}%`}</td><td>{row.profitFactor?.toFixed(2) ?? "—"}</td><td className="text-xs text-zinc-500">{Object.entries(row.excluded).map(([k, n]) => `${k} ${n}`).join(" · ") || "none"}</td></tr>)}</tbody>
+        </table>
+      </div>
     </section>
     <section><h2 className="mb-3 text-lg font-semibold text-zinc-100">MCX Contract Health</h2><div className="grid gap-3 md:grid-cols-2">{data.mcxContractHealth.map((contract) => <article key={contract.underlying} className="rounded-xl border border-zinc-800 bg-zinc-900 p-4"><div className="flex justify-between gap-2"><h3 className="font-semibold">{contract.underlying.toUpperCase()}</h3><span className={`rounded border px-2 py-1 text-xs ${tone(contract.status)}`}>{contract.status.replace(/_/g, " ")}</span></div><p className="mt-2 font-mono text-xs text-zinc-400">{contract.instrumentKey}{contract.configuredExpiry ? ` · Exp: ${contract.configuredExpiry}` : ""}</p><p className="mt-2 text-sm text-zinc-300">{contract.message}</p></article>)}</div></section>
   </div>;

@@ -413,7 +413,8 @@ export type StrategyName =
   | "Bull Call Spread"
   | "Bear Put Spread"
   | "ATM Straddle"
-  | "Iron Condor";
+  | "Iron Condor"
+  | "Lab Candle 5m ORB";
 
 import type { RiskAssessment } from "./services/risk/riskTypes.ts";
 

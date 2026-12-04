@@ -18,6 +18,7 @@ import {
 } from "./paperOpportunityStore.ts";
 import { expiryInstant } from "../paperMath.ts";
 import { notifyTradeExit } from "./notificationService.ts";
+import type { StrategyProfile } from "../lab/profiles.ts";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -364,6 +365,7 @@ interface CreatePaperOpportunityInput {
   isMultiLeg?: boolean;
   netDebit?: number | null;
   legs?: PaperOpportunityLeg[];
+  strategyProfile?: StrategyProfile;
 }
 
 export function createPaperOpportunity(
@@ -421,6 +423,7 @@ export function createPaperOpportunity(
     reasons: input.reasons,
     reasonCodes: input.reasonCodes ?? [],
     strategyVersion: input.strategyVersion,
+    ...(input.strategyProfile ? { strategyProfile: input.strategyProfile } : {}),
     status: "OPEN",
     openedAt: now,
     closedAt: null,

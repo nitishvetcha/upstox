@@ -1,0 +1,69 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
+import type { PaperTrade } from "../paperTypes.ts";
+import { execV1Records, labComparison } from "./comparison.ts";
+
+const T = "2026-10-05T04:00:00.000Z";
+const liveOpp = (id: string, over: Record<string, unknown> = {}) =>
+  ({ id, provenance: "LIVE_COLLECTOR", source: "LIVE", instrumentType: "INDEX", underlying: "NIFTY", createdAt: T, status: "OPEN", ...over }) as unknown as PaperOpportunity;
+const trade = (id: string, over: Record<string, unknown> = {}) =>
+  ({ id, index: "NIFTY", instrumentType: "OPTION", strategy: "Lab Candle 5m ORB", status: "OPEN", marketDataSource: "UPSTOX_LIVE", entryTimestamp: T, exitTimestamp: null, realizedPnL: null, riskAmount: 25, transactionCosts: null, legs: [], opportunityId: null, ...over }) as unknown as PaperTrade;
+
+// A closed, costed lab trade with its live signal. realizedR = pnl / riskAmount (25).
+function closedLab(id: string, realizedPnL: number) {
+  const oppId = `o-${id}`;
+  return {
+    opp: liveOpp(oppId, { strategyProfile: "lab-candle-5m", openedPaperTradeId: id }),
+    trade: trade(id, { opportunityId: oppId, strategyProfile: "lab-candle-5m", status: "TARGET_HIT", exitTimestamp: T, realizedPnL, transactionCosts: 2 }),
+  };
+}
+
+describe("labComparison", () => {
+  it("returns one row per lab profile, in profile order, empty when there are no lab records", () => {
+    const rows = labComparison([], []);
+    assert.deepEqual(rows.map((r) => r.profile), ["lab-candle-5m", "lab-scalp-2m"]);
+    for (const r of rows) assert.deepEqual(r, { profile: r.profile, costedTrades: 0, netR: 0, winRate: null, profitFactor: null, excluded: {} });
+  });
+
+  it("nets costed R per profile: win rate and profit factor come from the costed trades only", () => {
+    const win = closedLab("t-win", 50); // +2R
+    const loss = closedLab("t-loss", -25); // -1R
+    const [candle, scalp] = labComparison([win.opp, loss.opp], [win.trade, loss.trade]);
+    assert.equal(candle!.costedTrades, 2);
+    assert.equal(candle!.netR, 1);
+    assert.equal(candle!.winRate, 0.5);
+    assert.equal(candle!.profitFactor, 2);
+    assert.equal(scalp!.costedTrades, 0);
+  });
+
+  it("reports an open lab trade with no signal as still_open, not as costed evidence", () => {
+    const [candle] = labComparison([], [trade("t-open", { strategyProfile: "lab-candle-5m" })]);
+    assert.equal(candle!.costedTrades, 0);
+    assert.deepEqual(candle!.excluded, { still_open: 1 });
+  });
+
+  it("keeps exec-v1 records out of every lab row, costed or excluded", () => {
+    const lab = closedLab("t-lab", 50);
+    const execWin = {
+      opp: liveOpp("o-exec", { openedPaperTradeId: "t-exec" }),
+      trade: trade("t-exec", { opportunityId: "o-exec", status: "TARGET_HIT", exitTimestamp: T, realizedPnL: 100, transactionCosts: 2 }),
+    };
+    const execOpen = trade("t-exec-open", { status: "OPEN" });
+    const [candle] = labComparison([lab.opp, execWin.opp], [lab.trade, execWin.trade, execOpen]);
+    assert.equal(candle!.costedTrades, 1);
+    assert.equal(candle!.netR, 2);
+    assert.deepEqual(candle!.excluded, {});
+  });
+});
+
+describe("execV1Records", () => {
+  it("keeps records with no profile or the exec-v1 profile, and drops lab records from both lists", () => {
+    const out = execV1Records(
+      [liveOpp("o-lab", { strategyProfile: "lab-candle-5m" }), liveOpp("o-exec")],
+      [trade("t-lab", { strategyProfile: "lab-candle-5m" }), trade("t-exec", { strategyProfile: "exec-v1" })],
+    );
+    assert.deepEqual(out.opportunities.map((o) => o.id), ["o-exec"]);
+    assert.deepEqual(out.trades.map((t) => t.id), ["t-exec"]);
+  });
+});

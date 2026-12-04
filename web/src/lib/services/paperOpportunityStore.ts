@@ -16,6 +16,7 @@ import { TERMINAL_STATES } from "./paperStatus.ts";
 import { classifyPopulation, inWindow, istDayWindow } from "./readinessPopulation.ts";
 import { EXEC_V1_EFFECTIVE_FROM } from "./executionFilters.ts";
 import type { PaperTrade } from "../paperTypes.ts";
+import type { StrategyProfile } from "../lab/profiles.ts";
 
 export { TERMINAL_STATES };
 
@@ -150,6 +151,8 @@ export interface PaperOpportunity {
   reasonCodes: string[];
 
   strategyVersion: string;
+  // Absent means exec-v1 (see lab/profiles.ts).
+  strategyProfile?: StrategyProfile;
 
   // Lifecycle
   status: PaperStatus;

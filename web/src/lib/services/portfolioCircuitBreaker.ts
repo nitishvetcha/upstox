@@ -245,3 +245,5 @@ class PortfolioCircuitBreaker {
 
 // Global singleton instance
 export const circuitBreaker = new PortfolioCircuitBreaker();
+// Lab lanes keep separate breaker state so experimental results never trip the exec-v1 breaker.
+export const labCircuitBreaker = new PortfolioCircuitBreaker();

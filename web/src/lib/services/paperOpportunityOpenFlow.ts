@@ -9,7 +9,10 @@ import { openDeps } from "./paperOpenDeps.ts";
 import { isIndexId } from "./instrumentRegistry.ts";
 import { serverProvenance } from "./paperOpportunityProvenance.ts";
 import { decideOpen, publicEngineReason, type OpenDecision, type OpenFacts } from "./paperOpportunityOpen.ts";
-import { circuitBreaker } from "./portfolioCircuitBreaker.ts";
+import { circuitBreaker, labCircuitBreaker } from "./portfolioCircuitBreaker.ts";
+import { buildLabAnalysis } from "../lab/premium.ts";
+import { isLabProfile, type LabProfile } from "../lab/profiles.ts";
+import { LAB_SIGNAL_MAX_AGE_MS } from "../lab/collector.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
 import { checkpointPaperValidationStateSerialized, paperPersistenceBlockedReason } from "./paperValidationPersistence.ts";
 import { paperPortfolioRiskContext } from "./paperPortfolioRiskContext.ts";
@@ -43,6 +46,7 @@ export async function runOpenFlow(id: string): Promise<Response> {
 }
 
 async function attemptOpen(id: string, opp: PaperOpportunity, earlyFacts: OpenFacts) {
+  if (isLabProfile(opp.strategyProfile)) return attemptLabOpen(id, opp, earlyFacts, opp.strategyProfile);
   const commodity = commodityFor(opp.underlying ?? "");
   if (commodity) return attemptCommodityOpen(id, opp, earlyFacts, commodity);
   const index = (opp.underlying ?? "").toLowerCase();
@@ -112,6 +116,42 @@ async function attemptCommodityOpen(id: string, opp: PaperOpportunity, earlyFact
 
   if (getPaperOpportunity(id)?.openedPaperTradeId) return finish(id, ALREADY_OPEN);
   const result = ledger.processRecommendation(analysis, now, undefined, { opportunityId: id });
+  const facts: OpenFacts = {
+    opp,
+    provenance,
+    hasPlan: true,
+    planRejected: null,
+    engine: { created: result.created, reason: publicEngineReason(result.reason), tradeId: result.trade?.id ?? null },
+  };
+  return finish(id, decideOpen(facts), result.trade?.id ?? null);
+}
+
+// Lab profiles (paper-only research): their own breaker and risk lane, and a plan rebuilt from a fresh quote for the
+// contract the signal was recorded on. The exec-v1 analysis is never consulted.
+async function attemptLabOpen(id: string, opp: PaperOpportunity, earlyFacts: OpenFacts, profile: LabProfile) {
+  const now = openDeps.now();
+  if (now.getTime() - Date.parse(opp.createdAt) > LAB_SIGNAL_MAX_AGE_MS) {
+    return finish(id, decideOpen({ ...earlyFacts, hasPlan: false, detail: ["lab signal is older than the freshness window"] }));
+  }
+  const index = (opp.underlying ?? "").toLowerCase();
+  if (!isIndexId(index) || opp.strike == null || !opp.optionType) {
+    return finish(id, decideOpen({ ...earlyFacts, opp: { ...opp, instrumentType: "UNSUPPORTED" } }));
+  }
+
+  const ledger = getPaperTradingEngine();
+  const portfolio = paperPortfolioRiskContext(ledger.getTrades(), profile);
+  const cb = labCircuitBreaker.canOpenTrade(portfolio.openPositionsCount, now, portfolio.unrealizedMtmLoss, index, portfolio.openUnderlyingSymbols);
+  if (!cb.allowed) return finish(id, decideOpen({ ...earlyFacts, circuitBreakerRejected: cb.reason }));
+
+  const snapshot = await openDeps.getSnapshot(index);
+  const provenance = serverProvenance({ ...snapshot.sources, breadth: { status: snapshot.breadth?.status ?? null, source: snapshot.sources.breadth } } as never);
+  if (!provenance.ok) return finish(id, decideOpen({ ...earlyFacts, provenance }));
+
+  const analysis = buildLabAnalysis(snapshot, { direction: opp.direction === "BULLISH" ? "LONG" : "SHORT", strike: opp.strike, optionType: opp.optionType }, now);
+  if (!analysis.plan) return finish(id, decideOpen({ ...earlyFacts, provenance, hasPlan: false, detail: analysis.blockers }));
+
+  if (getPaperOpportunity(id)?.openedPaperTradeId) return finish(id, ALREADY_OPEN);
+  const result = ledger.processRecommendation(analysis, now, undefined, { opportunityId: id, strategyProfile: profile });
   const facts: OpenFacts = {
     opp,
     provenance,

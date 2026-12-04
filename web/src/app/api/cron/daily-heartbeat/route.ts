@@ -6,6 +6,7 @@ import { runDailyHeartbeat, type ReadinessLine, type OpenSwingLine } from "../..
 import { sendTelegramMessage } from "../../../../lib/services/notificationService.ts";
 import { listPaperOpportunities } from "../../../../lib/services/paperOpportunityStore.ts";
 import { currentPaperReadiness } from "../../../../lib/services/strategyReadiness.ts";
+import { execV1Records } from "../../../../lib/lab/comparison.ts";
 import { getPaperTradingEngine } from "../../../../lib/services/paperStore.ts";
 import { SWING_PAPER_STRATEGY_KEY } from "../../../../lib/services/swingPaperEodRunner.ts";
 import { tokenStatus } from "../../../../lib/services/upstoxAuth.ts";
@@ -22,8 +23,9 @@ export async function POST(request: Request) {
   const now = new Date();
   const result = await runDailyHeartbeat(now, {
     tokenStatus: async () => (await tokenStatus(now)).status,
-    readiness: async (): Promise<ReadinessLine[]> =>
-      currentPaperReadiness(listPaperOpportunities(), getPaperTradingEngine().getTrades()).strategies.map((r) => ({
+    readiness: async (): Promise<ReadinessLine[]> => {
+      const exec = execV1Records(listPaperOpportunities(), getPaperTradingEngine().getTrades());
+      return currentPaperReadiness(exec.opportunities, exec.trades).strategies.map((r) => ({
         strategy: r.strategy,
         completedTrades: r.completedTrades,
         wins: r.wins,
@@ -31,7 +33,8 @@ export async function POST(request: Request) {
         netR: r.netR,
         profitFactor: r.profitFactor,
         verdict: r.verdict,
-      })),
+      }));
+    },
     openSwing: async (): Promise<OpenSwingLine[]> =>
       getPaperTradingEngine()
         .getTrades()
