@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { calculatePositionSize, type PositionSizeParams } from "@/lib/positionSizing";
+import { calculatePositionSize } from "@/lib/positionSizing";
 
 interface PositionSizeCalculatorProps {
   type: "OPTION" | "STOCK";

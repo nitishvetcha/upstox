@@ -23,7 +23,7 @@ import {
   createAuthState,
   consumeAuthState,
 } from "./services/upstoxAuth.ts";
-import { createRecommendationStore, PROD_STORE_DIR } from "./services/recommendationStore.ts";
+import { createRecommendationStore } from "./services/recommendationStore.ts";
 
 // ─── Test Helpers ─────────────────────────────────────────────────────────────
 

@@ -9,7 +9,6 @@ import {
   saveOpportunityToSqlite,
   getOpportunityFromSqlite,
   listOpportunitiesFromSqlite,
-  deleteOpportunityFromSqlite,
   syncFlatFilesToSqlite,
 } from "./sqliteLedger.ts";
 import { TERMINAL_STATES } from "./paperStatus.ts";

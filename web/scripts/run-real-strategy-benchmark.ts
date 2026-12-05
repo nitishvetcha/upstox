@@ -17,7 +17,7 @@ const ASSETS = [
   { symbol: "TCS", key: "NSE_EQ|INE467B01029", index: "nifty" as const },
 ];
 
-async function fetchRealCandles(token: string, instrumentKey: string, indexId: "nifty" | "banknifty" | "finnifty", days = 60): Promise<Candle[]> {
+async function fetchRealCandles(token: string, instrumentKey: string, indexId: "nifty" | "banknifty" | "finnifty"): Promise<Candle[]> {
   const chunks = [
     { to: "2026-11-20", from: "2026-10-25" },
     { to: "2026-10-24", from: "2026-09-28" },
@@ -99,7 +99,6 @@ async function main() {
 
   let totalSimTrades = 0;
   let totalWins = 0;
-  let totalLosses = 0;
   let totalNetR = 0;
   let sumWinRate = 0;
   let sumProfitFactor = 0;
@@ -108,7 +107,6 @@ async function main() {
     const m = report.metrics;
     totalSimTrades += m.totalTrades;
     totalWins += m.winningTrades;
-    totalLosses += m.losingTrades;
     totalNetR += m.netR;
     sumWinRate += m.winRatePct;
     sumProfitFactor += m.profitFactor;

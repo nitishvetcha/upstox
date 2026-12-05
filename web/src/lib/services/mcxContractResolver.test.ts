@@ -9,7 +9,6 @@ import {
   daysUntilExpiry,
   selectActiveContract,
   resolveMcxContract,
-  ROLLOVER_THRESHOLD_DAYS,
   RESOLVER_TTL_MS,
   getCachedMcxContract,
 } from "./mcxContractResolver.ts";

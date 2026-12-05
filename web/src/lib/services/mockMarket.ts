@@ -1,5 +1,5 @@
 // MOCK provider: slices the mock snapshot into the provider contract. Always labelled source: MOCK.
-import type { IndexId, UnderlyingId, Indicators, MarketDataProvider, TechnicalAnalysis, Timeframe } from "../types.ts";
+import type { UnderlyingId, Indicators, MarketDataProvider, TechnicalAnalysis, Timeframe } from "../types.ts";
 import { mockSnapshot } from "./mock.ts";
 import { InvalidRequestError } from "./errors.ts";
 

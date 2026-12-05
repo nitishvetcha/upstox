@@ -16,7 +16,6 @@ interface TestResult {
 
 export function NotificationControl() {
   const [status, setStatus] = useState<NotificationStatus | null>(null);
-  const [loading, setLoading] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestResult | null>(null);
   const [isOpen, setIsOpen] = useState(false);

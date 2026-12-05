@@ -1,7 +1,7 @@
 // Phase 29 — Fix recommendation pipeline & stock recommendations
 // Tests: no-HTTP-self-fetch, all-stocks surfaced, EVENT RISK messaging, no duplicate paper trades, no real orders
 
-import { test, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";

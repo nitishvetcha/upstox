@@ -8,7 +8,6 @@ import {
   computeEvaluation,
   classifySampleAdequacy,
   checkEligibility,
-  type EvaluationFilters,
 } from "./evaluationEngine.ts";
 import { STRATEGY_VERSION } from "./journalTypes.ts";
 import { createRecommendationStore, PROD_STORE_DIR } from "./services/recommendationStore.ts";

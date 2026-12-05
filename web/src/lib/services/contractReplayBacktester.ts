@@ -20,7 +20,7 @@ import {
 export type AssetCosts = TradeCosts & { exchange: ExchangeId; taxType: StatutoryTaxType };
 import { isCandleWithinSession, assessDataQuality } from "./historicalDataQuality.ts";
 import { greeks, type OptionType } from "../options/greeks.ts";
-import { istMinutes, istToday } from "../time.ts";
+import { istMinutes } from "../time.ts";
 import * as crypto from "node:crypto";
 
 export interface ReplayBacktestConfig {
@@ -101,7 +101,7 @@ function roundToTick(price: number, tickSize: number): number {
  */
 export function isEiaInventoryShockWindow(d: Date, underlying: UnderlyingId): boolean {
   if (underlying !== "crudeoil" && underlying !== "naturalgas") return false;
-  const dayOfWeek = d.getUTCDay(); // note: in IST, Wednesday 8pm is UTC Wednesday 14:30
+  // note: in IST, Wednesday 8pm is UTC Wednesday 14:30
   const { minutes } = istMinutes(d);
   const istDay = new Date(d.getTime() + 5.5 * 3600_000).getUTCDay();
 
@@ -213,7 +213,6 @@ export function runContractReplayBacktest(
 
   for (let i = 21; i < candles.length; i++) {
     const c = candles[i];
-    const prevC = candles[i - 1];
     const d = new Date(c.timestamp);
     const { minutes } = istMinutes(d);
 
@@ -224,7 +223,6 @@ export function runContractReplayBacktest(
 
     // 1. Manage Active Position (Check Target, Stop Loss, or Session Cutoff)
     if (activePos) {
-      const isCall = activePos.optionType === "CE";
       // Reprice current option value using Black-Scholes at current spot
       const g = greeks({
         spot: c.close,

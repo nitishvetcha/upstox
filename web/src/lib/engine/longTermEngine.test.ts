@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   scanLongTerm,
   NO_FUNDAMENTAL_PROVIDER,
-  VERIFIED_BLUECHIP_PROVIDER,
   calculateFundamentalScore,
 } from "./longTermEngine.ts";
 

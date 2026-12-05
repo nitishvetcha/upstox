@@ -14,7 +14,6 @@ import {
   updateTrackedPickQuote,
   archiveIntradayPicks,
   markAdviceAlerted,
-  type TrackedPick,
 } from "./trackedPicksStore.ts";
 import { quoteManager } from "./streamingQuoteManager.ts";
 import { sendTelegramMessage, notifyOpportunitySignal } from "./notificationService.ts";

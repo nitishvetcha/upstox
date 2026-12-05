@@ -1,4 +1,4 @@
-import test, { describe, it } from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   scoreIntradayQuote,
@@ -8,7 +8,6 @@ import {
   calculateRvol,
   getValidOpeningRangeLevels,
   computeSectorMatrix,
-  STOCK_SECTOR_MAP,
 } from "./engine/stockOpportunityEngine.ts";
 import {
   evaluateOptionsOpportunity,

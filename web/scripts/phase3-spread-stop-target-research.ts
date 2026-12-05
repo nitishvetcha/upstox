@@ -16,8 +16,6 @@ const LOT = 65, BROKER_PER_ORDER = 20;
 const SLIP = { base: 0.0, adverse: 0.02, stress: 0.04 }; // per leg, per side, fraction of mid
 const COST_MULT = { base: 1.0, adverse: 1.5, stress: 2.0 };
 
-// Spread value (net of mid) for a given underlying, IV and remaining time: long K1 minus short K2.
-const spreadMid = (S: number, v: number, T: number) => price(S, K1, T, R, v) - price(S, K2, T, R, v);
 // Entry debit with adverse execution: pay mid + slippage on the long leg, receive mid - slippage on the short leg.
 function entryDebit(scn: "base" | "adverse" | "stress") {
   const L = price(S0, K1, T0, R, V0), Sh = price(S0, K2, T0, R, V0);
@@ -25,7 +23,6 @@ function entryDebit(scn: "base" | "adverse" | "stress") {
 }
 // Exit value per unit after slippage on both legs (sell long at bid, buy back short at ask).
 function exitValue(S: number, v: number, T: number, scn: "base" | "adverse" | "stress") {
-  const m = spreadMid(S, v, T);
   const L = price(S, K1, T, R, v), Sh = price(S, K2, T, R, v);
   return L * (1 - SLIP[scn]) - Sh * (1 + SLIP[scn]);
 }
@@ -44,7 +41,7 @@ const current = (debit: number, maxProfit: number) => ({
 });
 // Candidate alternatives (research only):
 const candidates = {
-  "S0 current: 50% of debit": (d: number, _m: number, _s: SpreadScenarioValues) => 0.5 * d,
+  "S0 current: 50% of debit": (d: number) => 0.5 * d,
   "S1 fixed 30% of debit": (d: number) => 0.3 * d,
   "S2 fixed 70% of debit": (d: number) => 0.7 * d,
   "S3 scenario: value at underlying -1 ATR (IV, time held)": (d: number, _m: number, s: SpreadScenarioValues) => s.stop3,

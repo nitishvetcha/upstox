@@ -3,8 +3,7 @@
 import { ema, sessionVwap, type Bar } from "./indicators.ts";
 import { adverse, roundTripCharges, SCENARIOS, sizePosition, type CostScenario, type Side } from "./risk.ts";
 import type { HistoricalDataset } from "./dataset.ts";
-import { summarize, groupBy } from "./metrics.ts";
-import type { StrategyId } from "./signal.ts";
+import { summarize } from "./metrics.ts";
 import type { Trade } from "./simulate.ts";
 
 export const V3_CONFIG = {
@@ -164,7 +163,8 @@ export function runStockV3Simulation(
 
     // Simulate selected trades
     for (const cand of selected) {
-      const sess = symbolSessions.get(cand.symbol)?.get(cand.date)!;
+      const sess = symbolSessions.get(cand.symbol)?.get(cand.date);
+      if (!sess) continue;
       const k = cand.barIdx;
       const b = sess[k];
       const entryBar = sess[k + 1];

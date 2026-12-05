@@ -1,4 +1,4 @@
-import type { IndexId, UnderlyingId } from "../../types.ts";
+import type { UnderlyingId } from "../../types.ts";
 
 export type RiskStatus = "APPROVED" | "REJECTED" | "WARNING";
 

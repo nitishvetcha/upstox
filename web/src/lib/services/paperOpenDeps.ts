@@ -1,7 +1,7 @@
 // Injection point for the opening route's server-side snapshot. Production uses the real market service.
 // Only tests replace it, through setOpenSnapshotProviderForTests, which production code never calls.
 import { getSnapshot } from "./market.ts";
-import type { IndexId, Snapshot, UnderlyingId } from "../types.ts";
+import type { Snapshot, UnderlyingId } from "../types.ts";
 
 export const openDeps: { getSnapshot: (index: UnderlyingId) => Promise<Snapshot>; now: () => Date } = {
   getSnapshot: (index) => getSnapshot(index),

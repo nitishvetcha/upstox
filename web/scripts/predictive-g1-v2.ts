@@ -285,7 +285,7 @@ for (const [p, range] of Object.entries(PERIODS)) {
         const arr = occ.filter((o) => o.k === k).map((o) => o.x);
         if (arr.length) stocks[pr.key.split("|")[1]] = { n: arr.length, meanBps: round(toBps(mean(arr))) };
       });
-      const baselineFwdMean = mean(preps.flatMap((pr, k) => { const out: number[] = []; for (let i = 0; i < pr.n; i++) if (inRange(pr.date[i], range) && pr.elig[hz][i]) out.push(pr.fwd[hz][i]); return out; }));
+      const baselineFwdMean = mean(preps.flatMap((pr) => { const out: number[] = []; for (let i = 0; i < pr.n; i++) if (inRange(pr.date[i], range) && pr.elig[hz][i]) out.push(pr.fwd[hz][i]); return out; }));
       cells[cellKey(p, sig, hz)] = {
         period: p, signal: sig, horizon: hz, n: N, distinctDates: byDate.size,
         forwardReturnBps: round(toBps(mean(occ.map((o) => o.fwd)))),

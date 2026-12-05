@@ -14,7 +14,6 @@ import {
 } from "./historicalOptionDataAudit.ts";
 import {
   OPTIONS_HISTORY_FINDING,
-  NEWS_HISTORY_FINDING,
   lookAheadViolations,
   datasetHash,
   fnv,
@@ -29,7 +28,6 @@ import {
 import {
   planChunks,
   mergeAndValidate,
-  tradingDays,
 } from "./services/historicalCandles.ts";
 import type { Candle } from "./types.ts";
 

@@ -75,7 +75,7 @@ export default function ReadinessPage() {
           <summary className="cursor-pointer hover:text-zinc-300">Ledger detail</summary>
           <p className="mt-2">Drawdown {numText(strategy.maxDrawdownR)}R · regimes {strategy.distinctRegimes.join(", ") || "none"} · costed ledger trades {plain(strategy.costedLedgerRecords)} · quarantined outcomes {plain(strategy.quarantinedTrades)} · excluded records {plain(strategy.excludedRecords)}</p>
           <p className="mt-1">Excluded: {Object.entries(strategy.exclusionReasons ?? {}).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(" · ") || "none"}</p>
-          {strategy.setups.length > 0 && <div className="mt-3 overflow-x-auto"><table className="w-full text-left text-xs"><thead className="text-zinc-500"><tr><th className="py-1">Setup</th><th>Trades</th><th>Net R</th><th>PF</th><th>Status</th></tr></thead><tbody>{strategy.setups.map((setup) => <tr key={setup.setup} className="border-t border-zinc-800"><td className="py-1.5">{setup.setup}</td><td>{plain(setup.completedTrades)}</td><td>{numText(setup.netR)}</td><td>{numText(setup.profitFactor)}</td><td>{setup.status.replace(/_/g, " ")}</td></tr>)}</tbody></table></div>}
+          {strategy.setups.length > 0 && <div className="mt-3 overflow-x-auto"><table className="w-full text-left text-xs tabular-nums"><thead className="text-zinc-500"><tr><th className="py-1">Setup</th><th>Trades</th><th>Net R</th><th>PF</th><th>Status</th></tr></thead><tbody>{strategy.setups.map((setup) => <tr key={setup.setup} className="border-t border-zinc-800"><td className="py-1.5">{setup.setup}</td><td>{plain(setup.completedTrades)}</td><td>{numText(setup.netR)}</td><td>{numText(setup.profitFactor)}</td><td>{setup.status.replace(/_/g, " ")}</td></tr>)}</tbody></table></div>}
         </details>
       </article>)}
     </section>
@@ -83,9 +83,9 @@ export default function ReadinessPage() {
     <section>
       <h2 className="mb-1 text-lg font-semibold text-zinc-100">Strategy Lab Comparison</h2>
       <p className="mb-3 text-xs text-zinc-500">Paper-only research profiles, kept out of the exec-v1 cards above. Not evidence for real-money trading.</p>
-      <div className="overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-900 p-4">
-        <table className="w-full min-w-180 text-left text-sm">
-          <thead className="text-xs text-zinc-500"><tr><th className="py-1">Profile</th><th>Signals</th><th>Open</th><th>Closed</th><th>Costed</th><th>Net R</th><th>Win rate</th><th>PF</th><th>Rules</th><th>Excluded</th></tr></thead>
+      <div className="max-h-[70vh] overflow-auto rounded-xl border border-zinc-800 bg-zinc-900 p-4">
+        <table className="w-full min-w-180 text-left text-sm tabular-nums">
+          <thead className="sticky top-0 z-10 bg-zinc-900 text-xs text-zinc-500"><tr><th className="py-1">Profile</th><th>Signals</th><th>Open</th><th>Closed</th><th>Costed</th><th>Net R</th><th>Win rate</th><th>PF</th><th>Rules</th><th>Excluded</th></tr></thead>
           <tbody>{(data.labComparison ?? []).map((row) => <tr key={row.profile} className="border-t border-zinc-800 align-top"><td className="py-2 font-medium text-zinc-100">{row.label}</td><td>{plain(row.signals)}</td><td>{plain(row.openTrades)}</td><td>{plain(row.closedTrades)}</td><td>{plain(row.costedTrades)}</td><td className="font-mono">{numText(row.netR)}</td><td>{pct(row.winRate)}</td><td className="font-mono">{numText(row.profitFactor)}</td><td className="text-xs text-zinc-400">{row.rules}</td><td className="text-xs text-zinc-500">{Object.entries(row.excluded).map(([k, n]) => `${k} ${n}`).join(" · ") || "none"}</td></tr>)}</tbody>
         </table>
       </div>

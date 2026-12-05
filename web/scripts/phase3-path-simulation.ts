@@ -62,7 +62,6 @@ function ivPath(regime: IvRegime, u: () => number): number[] {
 function spreadDef(w: number) { return { K1: S0, K2: S0 + w, w }; }
 
 // Spread value at a point, mid. Long K1 minus short K2 (per unit, before execution).
-const midSpread = (S: number, K1: number, K2: number, T: number, v: number) => call(S, K1, T, v) - call(S, K2, T, v);
 
 // Execution: slippage applied once per leg per side on mid. Entry: buy long at mid*(1+s), sell short at mid*(1-s).
 // Exit: sell long at mid*(1-s), buy short at mid*(1+s). Brokerage and statutory charges are added separately.

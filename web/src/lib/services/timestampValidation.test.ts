@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { tradeFreshnessOf, MIN_LTT_EPOCH_MS, FUTURE_TIMESTAMP_TOLERANCE_MS } from "../time.ts";
+import { tradeFreshnessOf, MIN_LTT_EPOCH_MS } from "../time.ts";
 import { normalizeQuote } from "./upstoxMarket.ts";
 import { parseLTT } from "./optionContractLTT.ts";
 

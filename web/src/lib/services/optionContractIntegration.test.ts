@@ -5,7 +5,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { INSTRUMENTS, isIndexId } from "./instrumentRegistry.ts";
 import { normalizeOptionContracts, normalizeExpiries, validateCanonicalOptionRows, resolveLotSize, reasonFor } from "./upstoxMarket.ts";
-import type { CanonicalOptionContract } from "./upstoxMarket.ts";
 import { UpstoxError } from "./errors.ts";
 import type { OptionRow, Quote } from "../types.ts";
 

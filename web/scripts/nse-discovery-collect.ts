@@ -78,12 +78,12 @@ async function main() {
     const target = path.join(OUT, "bhavcopy", `${day}.zip`);
     if (fs.existsSync(target)) { skipped++; continue; }
     if (freeBytes(OUT) < FLOOR_BYTES) { console.log(JSON.stringify({ stop: "disk floor", freeGiB: (freeBytes(OUT) / 1024 ** 3).toFixed(2) })); return; }
-    let got: Buffer | null = null, used = "";
+    let got: Buffer | null = null;
     for (const url of bhavUrls(day)) {
       const r = await get(url);
       await sleep(THROTTLE_MS);
       fs.appendFileSync(manifest, JSON.stringify({ kind: "bhavcopy", day, url, httpStatus: r.status, bytes: r.body.length, sha256: r.status === 200 ? sha(r.body) : null }) + "\n");
-      if (r.status === 200 && r.body.length > 1000) { got = r.body; used = url; break; }
+      if (r.status === 200 && r.body.length > 1000) { got = r.body; break; }
       if (r.status === 403 || r.status === 429) { console.log(JSON.stringify({ stop: "access refused", day, status: r.status })); return; }
     }
     if (got) {

@@ -72,6 +72,8 @@ export function SwingCheckCard() {
   };
 
   useEffect(() => {
+    // Initial fetch on mount only; the state update lands after the await.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadSavedSwingPicks();
   }, []);
 

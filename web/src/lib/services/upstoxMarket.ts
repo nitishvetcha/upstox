@@ -1,8 +1,8 @@
 // READ-ONLY Upstox market data: quotes, option contracts (expiries) and option chains.
 // No order endpoints exist in this codebase. Raw Upstox shapes stop here; callers get normalized types.
 import { UPSTOX_API_BASE } from "./upstoxEndpoints.ts";
-import type { Candle, CandleSeries, ConstituentQuote, DataSource, FallbackReason, FuturesVwap, IndexId, UnderlyingId, IndexQuote, Indicators, MarketBreadth, MarketDataProvider, OptionChain, OptionRow, Quote, SourceInfo, TechnicalAnalysis, Technicals, Timeframe } from "../types.ts";
-import { INSTRUMENTS, COMMODITIES, getUnderlyingInstrument, isCommodityId } from "./instrumentRegistry.ts";
+import type { Candle, CandleSeries, ConstituentQuote, DataSource, FallbackReason, FuturesVwap, IndexId, UnderlyingId, IndexQuote, MarketBreadth, MarketDataProvider, OptionChain, OptionRow, Quote, SourceInfo, Technicals, Timeframe } from "../types.ts";
+import { COMMODITIES, getUnderlyingInstrument, isCommodityId } from "./instrumentRegistry.ts";
 import { getCachedMcxContract, resolveMcxContract } from "./mcxContractResolver.ts";
 import { strikeStep, validExpiries } from "./optionChainAnalytics.ts";
 import { InvalidRequestError, UpstoxError } from "./errors.ts";

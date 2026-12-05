@@ -220,7 +220,7 @@ describe("falling-knife guard", () => {
   });
 
   it("a golden cross is required for CORE: 50 DMA below 200 DMA is not core even with a rising price", () => {
-    const r = input(bars(200, 100, 260).map((b, i, a) => ({ ...b, close: i < 200 ? 200 : 120 + i * 0.1 })), strong());
+    const r = input(bars(200, 100, 260).map((b, i) => ({ ...b, close: i < 200 ? 200 : 120 + i * 0.1 })), strong());
     assert.notEqual(r.verdict, "CORE_ACCUMULATE");
   });
 });

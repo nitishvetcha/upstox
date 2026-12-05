@@ -122,7 +122,6 @@ describe("TP22 — Options trade plan market-derived", () => {
     for (const c of r.topOpportunities) {
       if (c.optionType !== "CE") continue;
       // target is entry + delta * room * 0.45 — verify it's NOT simply entry + risk * k
-      const risk = c.entry - c.stop;
       const reward = c.target1 - c.entry;
       // If forced: reward = risk * 1.5 always. Market-derived: reward varies with delta and room.
       // We just verify reward is positive and derived from delta * room (not pure risk multiple)

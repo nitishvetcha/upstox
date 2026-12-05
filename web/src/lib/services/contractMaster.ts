@@ -6,7 +6,6 @@ import type { UnderlyingId } from "../types.ts";
 import {
   INSTRUMENTS,
   COMMODITIES,
-  isIndexId,
   isCommodityId,
 } from "./instrumentRegistry.ts";
 import {
@@ -14,7 +13,7 @@ import {
   type ExchangeId,
   type ExchangeProfile,
 } from "./transactionCosts.ts";
-import { isRegularSession, commodityMarketStatus, marketStatus } from "../time.ts";
+import { commodityMarketStatus, marketStatus } from "../time.ts";
 
 export interface ContractSpec {
   underlying: UnderlyingId;

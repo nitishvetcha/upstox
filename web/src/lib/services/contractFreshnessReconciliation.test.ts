@@ -11,7 +11,6 @@ import {
   OPTION_QUOTE_LTT_ENABLED,
   buildChainLTTAudit,
   extractEvaluationKeys,
-  parseLTT,
 } from "./optionContractLTT.ts";
 import {
   tradeFreshnessOf,
@@ -234,7 +233,6 @@ describe("Phase 2.2 — Contract Freshness Reconciliation Unit Tests", () => {
       assert.equal(norm.lastTradeTime, null);
 
       // Now suppose candidate 22700 CE receives an independent verified fresh quote
-      const candidateKey = "NSE_FO|53794";
       const candidateLtt = new Date(OPEN_NOW.getTime() - 4_000).toISOString(); // 4s ago -> LIVE
 
       // Candidate contract gets verified LTT

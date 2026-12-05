@@ -5,7 +5,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { COLLECTOR_FILTER_VERSION, executionBlockFor } from "./executionFilters.ts";
-import { isMarketOpen, marketStatus } from "./liveSessionController.ts";
+import { marketStatus } from "./liveSessionController.ts";
 import { notifyOpportunitySignal } from "./notificationService.ts";
 import {
   listPaperOpportunities,
@@ -16,7 +16,6 @@ import {
   createPaperOpportunity,
 } from "./paperOpportunityMonitor.ts";
 import {
-  evaluateOptionsOpportunity,
   validateSpreadIntegrity,
   OPPORTUNITY_ENGINE_VERSION,
   type ContractOpportunity,

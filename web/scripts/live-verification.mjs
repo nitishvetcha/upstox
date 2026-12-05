@@ -4,9 +4,7 @@
 
 import { readFileSync } from "node:fs";
 import { clearUpstoxCache, upstoxProvider } from "../src/lib/services/upstoxMarket.ts";
-import { calculateBreadth } from "../src/lib/services/breadthService.ts";
 import { evaluateTradeRisk } from "../src/lib/services/risk/riskService.ts";
-import { analyze } from "../src/lib/engine/strategy.ts";
 
 const tokenData = JSON.parse(readFileSync(new URL("../.data/upstox-token.json", import.meta.url), "utf8"));
 const token = tokenData.accessToken; // stored field is accessToken (access_token was undefined → "Bearer undefined" → HTTP 401)
@@ -103,8 +101,6 @@ const riskConfig = { accountCapital: 200_000, riskPerTradePercent: 1.0, maxPosit
 const assessment = evaluateTradeRisk(testPlan, fullSnap, undefined, riskConfig);
 
 // Manual math calculation
-const rawRiskPerUnit = 100 - 80; // 20
-const slippageMult = 1 + 1.0 / 100; // 1.01
 const effectiveRiskPerUnit = 20 * 1.01; // 20.2
 const lotSize = fullSnap.lotSize ?? 65;
 const manualRiskPerLot = Math.round(effectiveRiskPerUnit * lotSize * 100) / 100; // 1313

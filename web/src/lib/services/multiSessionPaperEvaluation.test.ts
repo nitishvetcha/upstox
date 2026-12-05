@@ -658,7 +658,6 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       // 10:00 IST: a position opened while the session is valid.
       const engine = startSession();
       const t = open(engine, strategyApproval("nifty", T.s1Open), T.s1Open);
-      const verified = { currentPrice: t.currentPrice, unrealizedPnL: t.unrealizedPnL, lastValidQuoteAt: t.monitoring?.lastValidQuoteAt };
 
       // 11:00 IST: Upstox rejects the token on a market-data request (synthetic HTTP 401).
       const t401 = new Date("2026-10-26T05:30:00Z");

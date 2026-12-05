@@ -1,14 +1,14 @@
 // Phase 28 — Genuine Live Market Observation & Operational Verification Tests.
-import { test, describe, it, beforeEach, afterEach } from "node:test";
+import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { marketStatus, isMarketOpen } from "./services/liveSessionController.ts";
 import { runLiveOpportunityCollection } from "./services/liveOpportunityCollector.ts";
 import { evaluatePaperOpportunity, createPaperOpportunity } from "./services/paperOpportunityMonitor.ts";
-import { savePaperOpportunity, getPaperOpportunity, listPaperOpportunities } from "./services/paperOpportunityStore.ts";
+import { savePaperOpportunity, getPaperOpportunity } from "./services/paperOpportunityStore.ts";
 import { runOnce } from "./services/paperTradeMonitorRunner.ts";
-import { recordCollectionCycle, getSessionRecord, buildMultiSessionSummary } from "./services/sessionEvidenceStore.ts";
+import { recordCollectionCycle, getSessionRecord } from "./services/sessionEvidenceStore.ts";
 import type { OptionsOpportunityResult } from "./engine/opportunityEngine.ts";
 import type { StockOpportunityResult } from "./engine/stockOpportunityEngine.ts";
 import { OPPORTUNITY_ENGINE_VERSION } from "./engine/opportunityEngine.ts";

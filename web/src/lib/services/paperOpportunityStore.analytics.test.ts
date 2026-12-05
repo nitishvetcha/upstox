@@ -4,7 +4,6 @@ import {
   buildInstrumentSummaries,
   scoreBandAccuracy,
   type PaperOpportunity,
-  type InstrumentSummary,
 } from "./paperOpportunityStore.ts";
 
 function makeOpp(overrides: Partial<PaperOpportunity>): PaperOpportunity {

@@ -1236,14 +1236,16 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   // A lab-only view skips the exec scanner and its market data load.
   if (filter === "lab-candle-5m" || filter === "lab-scalp-2m") {
     return (
-      <div className="mx-auto max-w-360 space-y-8">
+      <div className="mx-auto max-w-360 space-y-8 tabular-nums">
         <ProfileFilterBar basePath="/opportunities" active={filter} />
         <LabOpportunitySection filter={filter} />
       </div>
     );
   }
-  const result = await loadData(refresh && /^\d+$/.test(refresh) ? Number(refresh) : undefined);
-  const altResult = alt ? await computeAlternativeScenario(alt).catch(() => null) : null;
+  const [result, altResult] = await Promise.all([
+    loadData(refresh && /^\d+$/.test(refresh) ? Number(refresh) : undefined),
+    alt ? computeAlternativeScenario(alt).catch(() => null) : null,
+  ]);
   const outcomes: OpportunityRecord[] = listOpportunityRecords().slice(0, 5);
   // Exec-v1 score bands: lab records are excluded.
   const scoreBands: ScoreBandStat[] = scoreBandAccuracy(listPaperOpportunities().filter((o) => !isFixture(o) && profileOf(o) === "exec-v1"));
@@ -1331,7 +1333,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   });
 
   return (
-    <div className="mx-auto max-w-360 space-y-8">
+    <div className="mx-auto max-w-360 space-y-8 tabular-nums">
       <ProfileFilterBar basePath="/opportunities" active={filter} />
       {filter === "all" && <LabOpportunitySection filter="all" />}
 

@@ -3,7 +3,6 @@
 // Implements strict bid/ask executable pricing, single-leg and multi-leg combined payoffs,
 // and separates observed market values from calculated and estimated values.
 
-import type { Quote } from "./types.ts";
 import { bs } from "./services/mock.ts";
 import { tradeFreshnessOf } from "./time.ts";
 import { costsFor, DEFAULT_TRANSACTION_COSTS, type TradeCosts, type TransactionCostConfig } from "./services/transactionCosts.ts";
@@ -1236,7 +1235,6 @@ export function calculateIronCondorPayoff(params: IronCondorPayoffParams): {
     };
   }
 
-  const minWing = Math.min(callWing, putWing);
   const maxWing = Math.max(callWing, putWing);
 
   // Maximum theoretical profit is the net credit received

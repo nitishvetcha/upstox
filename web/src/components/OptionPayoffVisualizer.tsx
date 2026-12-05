@@ -23,15 +23,11 @@ interface OptionPayoffVisualizerProps {
 
 export function OptionPayoffVisualizer({
   strategyType,
-  underlying,
-  strike,
   entry,
-  stop,
   target1,
   target2,
   breakeven,
   maxLoss,
-  maxProfit,
   lotSize = 65,
   delta,
   theta,

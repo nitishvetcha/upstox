@@ -10,11 +10,9 @@ import {
   FROZEN_STRATEGY_VERSION,
   FROZEN_RISK_CONFIG,
   type StrategyEvidenceReport,
-  type BacktestSummary,
 } from "./strategyEvidenceEngine.ts";
 import type { BacktestResult } from "./backtestTypes.ts";
 import type { RecommendationJournalEntry } from "./journalTypes.ts";
-import type { WalkForwardResult } from "./walkForwardEngine.ts";
 
 // ── Fixture helpers ────────────────────────────────────────────────────────────
 

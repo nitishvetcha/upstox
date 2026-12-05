@@ -3,14 +3,12 @@
 // Ingests and certifies historical underlying candles (Nifty, BankNifty, Sensex, Crude Oil, Natural Gas)
 // using Upstox free tier / historical archives, computing SHA-256 manifest and quality certification.
 
-import { ALL_UNDERLYINGS, getUnderlyingInstrument, isCommodityId } from "../src/lib/services/instrumentRegistry.ts";
+import { getUnderlyingInstrument, isCommodityId } from "../src/lib/services/instrumentRegistry.ts";
 import { saveHistoricalCandles, loadManifest } from "../src/lib/services/historicalDataPipeline.ts";
-import { getContractSpec } from "../src/lib/services/contractMaster.ts";
 import { commoditySessionWindow, sessionWindow } from "../src/lib/time.ts";
 import type { Candle, Timeframe, UnderlyingId } from "../src/lib/types.ts";
 
 function generateBaselineCandles(underlying: UnderlyingId, count = 120): Candle[] {
-  const spec = getContractSpec(underlying);
   const basePrice = underlying === "crudeoil" ? 6800 : underlying === "naturalgas" ? 220 : underlying === "sensex" ? 82000 : 25000;
   const candles: Candle[] = [];
   const tradingDays = ["2026-11-18", "2026-11-19", "2026-11-20", "2026-11-23", "2026-11-25"];

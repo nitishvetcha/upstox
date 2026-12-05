@@ -119,11 +119,11 @@ export function PaperTradingView({ title, filter }: { title: string; filter: Pro
       <Card className="p-4">
         <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-zinc-200">{`Open Positions (${openTrades.length})`}</h2>
         {openTrades.length === 0 ? (
-          <p className="py-4 text-center text-sm text-zinc-500">No open paper positions. A LIVE recommendation opens one here.</p>
+          <p className="rounded-lg border border-dashed border-zinc-800 p-6 text-center text-sm text-zinc-500">No open paper positions. A LIVE recommendation opens one here.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-160 text-xs">
-              <thead className="border-b border-zinc-800">
+          <div className="max-h-[70vh] overflow-auto">
+            <table className="w-full min-w-160 text-xs tabular-nums">
+              <thead className="sticky top-0 z-10 border-b border-zinc-800 bg-zinc-900">
                 <tr>
                   <th className={TH}>Instrument</th>
                   <th className={`${TH} text-right`}>Entry</th>
@@ -158,11 +158,11 @@ export function PaperTradingView({ title, filter }: { title: string; filter: Pro
       <Card className="p-4">
         <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-zinc-200">{`Closed Trade History (${closedTrades.length})`}</h2>
         {closedTrades.length === 0 ? (
-          <p className="py-4 text-center text-sm text-zinc-500">No closed paper trades yet.</p>
+          <p className="rounded-lg border border-dashed border-zinc-800 p-6 text-center text-sm text-zinc-500">No closed paper trades yet.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-140 text-xs">
-              <thead className="border-b border-zinc-800">
+          <div className="max-h-[70vh] overflow-auto">
+            <table className="w-full min-w-140 text-xs tabular-nums">
+              <thead className="sticky top-0 z-10 border-b border-zinc-800 bg-zinc-900">
                 <tr>
                   <th className={TH}>Instrument</th>
                   <th className={`${TH} text-right`}>Entry</th>

@@ -1,4 +1,4 @@
-import type { IndexId, UnderlyingId, OptionRow, Quote } from "../types.ts";
+import type { UnderlyingId, OptionRow, Quote } from "../types.ts";
 import { tradeFreshnessOf, commodityMarketStatus, marketStatus } from "../time.ts";
 import { isCommodityId } from "./instrumentRegistry.ts";
 import { bs } from "./mock.ts";

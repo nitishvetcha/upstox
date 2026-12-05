@@ -1,7 +1,6 @@
 // Pure read-only diagnostics for Phase 4 options market data suitability and quality review.
 // Does NOT modify audit thresholds, definitions, historical records, or strategy behavior.
 
-import fs from "node:fs";
 import path from "node:path";
 import { AUDIT_DIR } from "./optionsAuditReport.ts";
 import { AUDIT_VERSION, LIVE_MAX_AGE_S, PRICE_TOL, type Round } from "./optionsAudit.ts";

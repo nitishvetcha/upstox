@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Target, ArrowRight, ShieldCheck, AlertCircle } from "lucide-react";
+import { Target, ArrowRight, ShieldCheck } from "lucide-react";
 import type { BestRecommendation } from "@/lib/bestRecommendation";
 import type { AuthoritativePickDisplay } from "@/lib/services/authoritativeOpportunity";
 

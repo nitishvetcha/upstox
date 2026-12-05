@@ -20,9 +20,6 @@ import { buildPaperLedgerReport, reconcileLedger } from "../paperReport.ts";
 import { loadPaperLedger, savePaperLedger } from "./paperLedgerStore.ts";
 import {
   ingestSettlementArchive,
-  DEFAULT_SETTLEMENT_DIR,
-  buildContractKey,
-  type SettlementContractKey,
 } from "./settlementIngestion.ts";
 import { isFixture } from "./paperOpportunityStore.ts";
 import { mockSnapshotTradeInputs as mockSnapshot } from "../testFixtures/mockSnapshotTradeInputs.ts";

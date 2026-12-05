@@ -13,7 +13,6 @@ import {
   isIntradayPick,
   isSessionCompleted,
   isOptionExpired,
-  isPickCompleted,
   removeCompletedPicks,
 } from "./savedPicks.ts";
 

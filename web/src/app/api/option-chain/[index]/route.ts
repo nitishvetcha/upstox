@@ -1,7 +1,6 @@
 import type { NextRequest } from "next/server";
 import { sourceMeta, withFallback } from "@/lib/services/market";
 import { getUnderlyingInstrument } from "@/lib/services/instrumentRegistry";
-import type { UnderlyingId } from "@/lib/types";
 import { InvalidRequestError } from "@/lib/services/errors";
 import { FALLBACK_LABELS } from "@/lib/fallback";
 import { atmFor, chainLotSize, chainStrikes } from "@/lib/optionChainPayload";

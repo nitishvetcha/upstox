@@ -7,7 +7,7 @@ import { getRiskConfig } from "./services/risk/riskConfig.ts";
 import { aggregateRequiredSource } from "./dataQuality.ts";
 import { checkPlanLegs, type LegGuardResult } from "./services/optionLegGuard.ts";
 import { hasMockInput } from "./services/mockInputs.ts";
-import { INSTRUMENTS, getUnderlyingInstrument } from "./services/instrumentRegistry.ts";
+import { getUnderlyingInstrument } from "./services/instrumentRegistry.ts";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 

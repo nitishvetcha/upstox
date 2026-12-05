@@ -12,7 +12,7 @@ import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { telegramBotListener } from "../src/lib/services/telegramBotListener.ts";
 import { marketScheduleRunner } from "../src/lib/services/marketScheduleRunner.ts";
-import { getNotificationConfig, sendTelegramMessage } from "../src/lib/services/notificationService.ts";
+import { getNotificationConfig } from "../src/lib/services/notificationService.ts";
 import { listTrackedPicks } from "../src/lib/services/trackedPicksStore.ts";
 import { recordBotHeartbeat } from "../src/lib/services/botHeartbeat.ts";
 
@@ -122,7 +122,7 @@ async function main() {
   });
 
   // Independent lightweight heartbeat every 15s so heavy scheduled scans never stall liveness
-  const heartbeatInterval = setInterval(() => {
+  setInterval(() => {
     if (isStopping) return;
     recordBotHeartbeat({
       status: "RUNNING",
@@ -132,7 +132,7 @@ async function main() {
 
   // 3. Telegram polling loop (every 2 seconds)
   let pollRunning = false;
-  const pollInterval = setInterval(async () => {
+  setInterval(async () => {
     if (pollRunning || isStopping) return;
     pollRunning = true;
     try {
@@ -148,7 +148,7 @@ async function main() {
   let tickRunning = false;
   let lastHeartbeatMinute = -1;
 
-  const tickInterval = setInterval(async () => {
+  setInterval(async () => {
     if (tickRunning || isStopping) return;
     tickRunning = true;
     try {

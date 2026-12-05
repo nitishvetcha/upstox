@@ -4,7 +4,6 @@ import {
   splitChronologicalCandles,
   partitionTradesByRegime,
   computeBootstrapConfidenceIntervals,
-  runStatisticalValidation,
 } from "./walkForwardValidator.ts";
 import type { Candle } from "../types.ts";
 import type { ReplayTrade } from "./contractReplayBacktester.ts";

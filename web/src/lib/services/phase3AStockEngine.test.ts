@@ -10,10 +10,8 @@ import {
   enrichQuotesWithPreviousDayLevels,
   scanStocks,
   normalizeSessionDate,
-  loadInstrumentDailyCandles,
   dailyCandles,
   type OpportunityCandidate,
-  type PreviousDayLevels,
   type ScanDeps,
 } from "../engine/stockOpportunityEngine.ts";
 import { normalizeStockQuote, type StockInstrument, type StockMarketData } from "./stockService.ts";

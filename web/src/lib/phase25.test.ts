@@ -1,18 +1,15 @@
 // Phase 25 — Multi-Session Live Paper Trading & Performance Evidence Unit Tests.
 // All tests use isolated test directories to guarantee zero pollution of production storage.
-import { test, describe, it, beforeEach, afterEach } from "node:test";
+import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   getISTDateString,
-  saveSessionRecord,
   getSessionRecord,
   listSessionRecords,
   recordCollectionCycle,
-  recordMonitoringCycle,
   buildMultiSessionSummary,
-  type MarketSessionRecord,
 } from "./services/sessionEvidenceStore.ts";
 import {
   createPaperOpportunity,
@@ -22,20 +19,11 @@ import {
   savePaperOpportunity,
   getPaperOpportunity,
   listPaperOpportunities,
-  updatePaperOpportunity,
-  TERMINAL_STATES,
 } from "./services/paperOpportunityStore.ts";
 import {
   runLiveOpportunityCollection,
-  saveCollectionRun,
-  listCollectionRuns,
   type CollectionResult,
 } from "./services/liveOpportunityCollector.ts";
-import {
-  runOnce,
-  saveMonitorRun,
-  listMonitorRuns,
-} from "./services/paperTradeMonitorRunner.ts";
 import { OPPORTUNITY_ENGINE_VERSION } from "./engine/opportunityEngine.ts";
 
 const TEST_DIR = path.join(process.cwd(), ".test-data", "phase25_test");

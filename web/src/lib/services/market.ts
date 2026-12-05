@@ -10,7 +10,7 @@ import { mockProvider } from "./mockMarket.ts";
 import { upstoxProvider } from "./upstoxMarket.ts";
 import { InvalidRequestError, UpstoxError } from "./errors.ts";
 import { getAccessToken, markTokenInvalid, resolveCredential, tokenStatus, type Credential, type CredentialSource, type TokenStatus } from "./upstoxAuth.ts";
-import { INDICES, INSTRUMENTS, COMMODITY_IDS, getUnderlyingInstrument, isIndexId } from "./instrumentRegistry.ts";
+import { INDICES, COMMODITY_IDS, getUnderlyingInstrument, isIndexId } from "./instrumentRegistry.ts";
 import { chainMetrics } from "./optionChainAnalytics.ts";
 import { chainFreshness } from "./chainFreshness.ts";
 import { analyze, recommendationOfTheDay } from "../engine/strategy.ts";
@@ -267,7 +267,7 @@ const gMarket = globalThis as typeof globalThis & {
   __refreshingDashboard?: Promise<DashboardData> | null;
 };
 
-function buildWarmingSnapshot(id: UnderlyingId, now: Date): Snapshot {
+function buildWarmingSnapshot(id: UnderlyingId): Snapshot {
   const cachedSnap = lastLiveSnapshotCache.get(id)?.snap;
   if (cachedSnap) return cachedSnap;
   const inst = getUnderlyingInstrument(id);
@@ -368,7 +368,7 @@ export const getDashboard = cache(async (): Promise<DashboardData> => {
   const now = new Date();
   const commActive = commodityMarketStatus(now) === "OPEN";
   const targetUnderlyings = commActive ? [...INDICES, ...COMMODITY_IDS] : INDICES;
-  const analyses = targetUnderlyings.map((id) => analyze(buildWarmingSnapshot(id, now), now));
+  const analyses = targetUnderlyings.map((id) => analyze(buildWarmingSnapshot(id), now));
   return {
     analyses,
     today: recommendationOfTheDay(analyses),

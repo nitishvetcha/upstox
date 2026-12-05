@@ -5,7 +5,6 @@ import {
   simulateSwingV1,
   SWING_CONFIG_DEFAULTS,
   type DailyBar,
-  type SwingConfig,
   type SwingMetrics,
 } from "../src/lib/stockV2/swingV1.ts";
 import { ALL_LIQUID_CONSTITUENTS } from "../src/lib/services/breadthConstituents.generated.ts";

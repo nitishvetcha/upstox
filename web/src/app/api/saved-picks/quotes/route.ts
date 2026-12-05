@@ -6,7 +6,6 @@ import { loadPicks } from "../../../../lib/savedPicks.ts";
 import { resolveSymbol, stockQuote } from "../../../../lib/services/stockService.ts";
 import { withFallback } from "../../../../lib/services/market.ts";
 import { isUnderlyingId } from "../../../../lib/services/instrumentRegistry.ts";
-import type { UnderlyingId } from "../../../../lib/types.ts";
 
 function picksFile(): string {
   return process.env.SAVED_PICKS_FILE || path.join(process.cwd(), ".data", "saved-picks", "picks.json");

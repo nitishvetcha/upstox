@@ -17,10 +17,6 @@ import {
   DEFAULT_TRANSACTION_COSTS,
   BASIC_PLAN_COSTS,
   PLUS_PLAN_COSTS,
-  AUTO_SQUARE_OFF_RATES,
-  MCX_FO_PROFILE,
-  NSE_FO_PROFILE,
-  BSE_FO_PROFILE,
   type Fill,
 } from "./transactionCosts.ts";
 

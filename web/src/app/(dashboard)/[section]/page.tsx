@@ -6,18 +6,12 @@ import { SectionError } from "@/components/AnalysisPanels";
 import { loadSection } from "@/lib/sectionLoad";
 import { BacktestRunsView, MarketOverview, NewsView, OptionChainView, RecommendationView, SettingsView, StrategiesView, SystemHealthView } from "@/components/SectionViews";
 import { WalkForwardView } from "@/components/WalkForwardView";
-import { PaperTradingView } from "@/components/lab/PaperTradingView";
-import { parseProfileFilter } from "@/lib/lab/present";
 
 export default async function SectionPage({ params, searchParams }: PageProps<"/[section]">) {
   const { section } = await params;
   const resolvedSearchParams = await searchParams;
   const s = SECTIONS.find((x) => x.slug === section && x.slug !== "");
   if (!s) notFound();
-
-  if (section === "paper-trading") {
-    return <PaperTradingView title={s.title} filter={parseProfileFilter(resolvedSearchParams.profile)} />;
-  }
 
   const rawIndex = (String(resolvedSearchParams.index ?? "nifty")).toLowerCase();
   const index: UnderlyingId = isUnderlyingId(rawIndex) ? rawIndex : "nifty";

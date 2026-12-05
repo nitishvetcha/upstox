@@ -2,7 +2,7 @@
 // NSE regular session: 09:15 IST – 15:30 IST (Mon–Fri, excluding holidays).
 // Holidays and special sessions come from the single NSE calendar in ../time.ts (isTradingDay, sessionWindow).
 // IST = UTC+05:30.
-import { isTradingDay, sessionWindow } from "../time.ts";
+import { sessionWindow } from "../time.ts";
 
 export type MarketStatus = "PRE_MARKET" | "OPEN" | "CLOSED";
 
@@ -15,10 +15,6 @@ function toIST(date: Date): Date {
 function minutesSinceMidnightIST(date: Date): number {
   const ist = toIST(date);
   return ist.getUTCHours() * 60 + ist.getUTCMinutes();
-}
-
-function dayOfWeekIST(date: Date): number {
-  return toIST(date).getUTCDay(); // 0=Sun, 6=Sat
 }
 
 export function marketStatus(now = new Date()): MarketStatus {

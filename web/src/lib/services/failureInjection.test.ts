@@ -25,7 +25,6 @@ import {
 } from "./botHeartbeat.ts";
 import {
   checkTelegramConnectivity,
-  generateHealthReport,
 } from "../../app/api/health/healthChecker.ts";
 import { GET } from "../../app/api/health/route.ts";
 

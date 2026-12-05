@@ -51,7 +51,6 @@ const FAMILIES: { name: string; cat: Cat; kf: [number, number][]; iv: IvShape; z
   { name: "SIDEWAYS_IV_EXPAND", cat: "Combined", kf: [[0, 0], [0.25, 0.3], [0.5, -0.3], [0.75, 0.3], [1, 0]], iv: "expand30" },
   { name: "SIDEWAYS_IV_CONTRACT", cat: "Combined", kf: [[0, 0], [0.25, 0.3], [0.5, -0.3], [0.75, 0.3], [1, 0]], iv: "contract30" },
 ];
-const CATS: Cat[] = ["Directional", "Non-directional", "Reversal", "Sudden", "Combined"];
 const STRESS_W: Record<Cat, number> = { Directional: 0.10, "Non-directional": 0.15, Reversal: 0.25, Sudden: 0.35, Combined: 0.15 };
 const SETB_W: Record<Cat, number> = { Directional: 0.40, "Non-directional": 0.20, Reversal: 0.20, Sudden: 0.10, Combined: 0.10 };
 const PATHS = 40;
@@ -104,7 +103,6 @@ const COSTS: Cost[] = [
 ];
 
 type ScenarioValues = { v3m: number; v3p: number };
-type Cand = { name: string; stop: (D: number, P: number, sc: ScenarioValues) => number; target: (D: number, P: number, sc: ScenarioValues) => number };
 const STOPS: { name: string; f: (D: number, sc: ScenarioValues) => number }[] = [
   { name: "S0 50% of debit", f: (D) => 0.5 * D },
   { name: "S1 30% of debit", f: (D) => 0.3 * D },
@@ -241,7 +239,6 @@ const SEED_DEV = 1000, SEED_SENS = 5000;
 const lines: string[] = [];
 lines.push("| Width | Costs | Candidate (stop | target) | Equal-weight mean P&L/unit | Stress-weighted mean | Set B mean | Worst family P&L | Stop % | Target % | Time % | Gap % | Stop then recovered % | MAE | MFE | Debit lost % (avg) | Max profit achieved % (avg, gains only) | Costs % of debit |");
 lines.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
-const primaryBest: string[] = [];
 const sensRows: string[] = ["| Candidate | Width | Dev-sample equal-weight mean | Sensitivity-sample equal-weight mean | Difference |", "|---|---|---|---|---|"];
 const famRows: string[] = ["| Family | Category | Width | Candidate | Mean P&L/unit (base) | Stop % | Target % | Stop then recovered % |", "|---|---|---|---|---|---|---|---|"];
 for (const w of WIDTHS_SIM) {

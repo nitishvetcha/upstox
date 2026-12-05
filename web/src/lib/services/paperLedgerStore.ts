@@ -36,6 +36,8 @@ function eventSequence(event: PaperTradeEvent, index: number): number {
 }
 
 function stripDurableFields(e: PaperTradeEvent): Record<string, unknown> {
+  // Durable identity is dropped on purpose so sameLedgerEvent compares the payload only.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { eventId, sequenceNumber, ledgerVersion, checksum, ...rest } = e;
   return rest;
 }

@@ -5,7 +5,7 @@ import type { Candle } from "../types.ts";
 
 const NOW = new Date("2026-10-23T10:00:00Z");
 // Weekday-only daily series ending on NOW's date; close follows f(i).
-function series(n: number, f: (i: number) => number, vol = (_i: number) => 1_000_000): Candle[] {
+function series(n: number, f: (i: number) => number, vol: (i: number) => number = () => 1_000_000): Candle[] {
   const out: Candle[] = [];
   const d = new Date("2026-10-23T00:00:00Z");
   while (out.length < n) {

@@ -4,7 +4,7 @@
 import { describe, it } from "node:test";
 import * as assert from "node:assert/strict";
 
-import { tradeFreshnessOf, marketStatus } from "./time.ts";
+import { tradeFreshnessOf } from "./time.ts";
 import { normalizeStockQuote } from "./services/stockService.ts";
 import { normalizeQuote } from "./services/upstoxMarket.ts";
 import { gradeOpportunity } from "./engine/opportunityEngine.ts";

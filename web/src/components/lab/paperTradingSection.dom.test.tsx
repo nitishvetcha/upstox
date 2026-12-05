@@ -22,7 +22,7 @@ function liveSnap(now: Date): Snapshot {
 
 describe("PaperTrading section page profile isolation", () => {
   const root = path.join(process.cwd(), ".test-data", `section-pt-${randomUUID()}`);
-  let SectionPage: typeof import("../../app/(dashboard)/[section]/page.tsx").default;
+  let PaperTradingPage: typeof import("../../app/(dashboard)/paper-trading/page.tsx").default;
 
   before(async () => {
     fs.mkdirSync(root, { recursive: true });
@@ -62,7 +62,7 @@ describe("PaperTrading section page profile isolation", () => {
     };
     assert.equal(engine.processRecommendation(execAnalysis, NOW).created, true);
     assert.equal(engine.processRecommendation(labAnalysis, NOW, undefined, { strategyProfile: "lab-candle-5m" }).created, true);
-    SectionPage = (await import("../../app/(dashboard)/[section]/page.tsx")).default;
+    PaperTradingPage = (await import("../../app/(dashboard)/paper-trading/page.tsx")).default;
   });
 
   after(() => {
@@ -75,24 +75,21 @@ describe("PaperTrading section page profile isolation", () => {
   });
 
   it("defaults to exec-v1 (₹1,00,000) and supports ?profile=lab-candle-5m and ?profile=all", async () => {
-    const defHtml = renderToStaticMarkup(await SectionPage({
-      params: Promise.resolve({ section: "paper-trading" }),
+    const defHtml = renderToStaticMarkup(await PaperTradingPage({
       searchParams: Promise.resolve({}),
     }));
     assert.ok(defHtml.includes("1,00,000"));
     assert.ok(defHtml.includes("Open Positions (1)"));
     assert.ok(!defHtml.includes("5m Candle Lab</span>"));
 
-    const labHtml = renderToStaticMarkup(await SectionPage({
-      params: Promise.resolve({ section: "paper-trading" }),
+    const labHtml = renderToStaticMarkup(await PaperTradingPage({
       searchParams: Promise.resolve({ profile: "lab-candle-5m" }),
     }));
     assert.ok(labHtml.includes("5,00,000"));
     assert.ok(labHtml.includes("Open Positions (1)"));
     assert.ok(labHtml.includes("5m Candle Lab"));
 
-    const allHtml = renderToStaticMarkup(await SectionPage({
-      params: Promise.resolve({ section: "paper-trading" }),
+    const allHtml = renderToStaticMarkup(await PaperTradingPage({
       searchParams: Promise.resolve({ profile: "all" }),
     }));
     assert.ok(allHtml.includes("Open Positions (2)"));
@@ -105,8 +102,7 @@ describe("PaperTrading section page profile isolation", () => {
     assert.ok(lab, "the seeded lab trade is open");
     engine.closeTrade(lab, "TARGET_HIT", undefined, NOW);
 
-    const html = renderToStaticMarkup(await SectionPage({
-      params: Promise.resolve({ section: "paper-trading" }),
+    const html = renderToStaticMarkup(await PaperTradingPage({
       searchParams: Promise.resolve({ profile: "lab-candle-5m" }),
     }));
     for (const label of ["Capital", "Net P&amp;L", "Win rate", "Open risk", "Closed Trade History (1)"]) {

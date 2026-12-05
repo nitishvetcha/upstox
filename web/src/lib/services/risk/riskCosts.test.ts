@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { evaluateTradeRisk } from "./riskService.ts";
 import { getRiskConfig, DEFAULT_RISK_CONFIG, validateRiskConfig } from "./riskConfig.ts";
-import { costsFor, DEFAULT_TRANSACTION_COSTS, BASIC_PLAN_COSTS, PLUS_PLAN_COSTS } from "../transactionCosts.ts";
+import { costsFor, DEFAULT_TRANSACTION_COSTS, BASIC_PLAN_COSTS } from "../transactionCosts.ts";
 import { mockSnapshot } from "../mock.ts";
 import type { Snapshot, TradePlan } from "../../types.ts";
 

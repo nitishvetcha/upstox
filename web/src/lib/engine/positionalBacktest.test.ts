@@ -15,7 +15,7 @@ function days(n: number): string[] {
 const N = 140;
 const D = days(N);
 const bar = (date: string, o: number, h: number, l: number, c: number, v = 1e6): Candle => ({ timestamp: `${date}T00:00:00+05:30`, open: o, high: h, low: l, close: c, volume: v });
-const trend = (f: (i: number) => number, vol = (_: number) => 1e6) => D.map((d, i) => { const c = f(i); return bar(d, c * 0.998, c * 1.01, c * 0.99, c, vol(i)); });
+const trend = (f: (i: number) => number, vol: (i: number) => number = () => 1e6) => D.map((d, i) => { const c = f(i); return bar(d, c * 0.998, c * 1.01, c * 0.99, c, vol(i)); });
 const flat = trend(() => 20000);
 const noCosts = { ...DEFAULT_CONFIG, costs: { ...DEFAULT_COSTS, brokeragePerOrder: 0, sttPct: 0, exchangePct: 0, sebiPct: 0, stampBuyPct: 0, gstPct: 0, dpPerSell: 0, slippagePct: 0 } };
 

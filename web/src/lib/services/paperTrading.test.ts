@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PaperTradingEngine, calculateEntryFill, calculateExitFill, calculateNetValue, calculateTradePnL } from "../paperEngine.ts";
+import { PaperTradingEngine, calculateEntryFill, calculateTradePnL } from "../paperEngine.ts";
 import { mockSnapshotTradeInputs as mockSnapshot } from "../testFixtures/mockSnapshotTradeInputs.ts";
 import { analyze } from "../engine/strategy.ts";
-import type { Analysis, Quote, Snapshot, TradePlan } from "../types.ts";
+import type { Quote } from "../types.ts";
 
 const MIDDAY = new Date("2026-10-05T07:00:00Z"); // Mon 12:30 IST
 

@@ -238,7 +238,7 @@ export default async function OpportunityJournalPage({ searchParams }: { searchP
           Open opportunities <span className="text-sm font-normal text-zinc-500">({open.length})</span>
         </h2>
         {open.length === 0 ? (
-          <p className="text-sm text-zinc-500">No open paper opportunities.</p>
+          <p className="rounded-lg border border-dashed border-zinc-800 p-6 text-center text-sm text-zinc-500">No open paper opportunities.</p>
         ) : (
           open.map((o) => <OpenCard key={o.id} opp={o} now={now} />)
         )}
@@ -251,9 +251,9 @@ export default async function OpportunityJournalPage({ searchParams }: { searchP
         {completed.length === 0 ? (
           <p className="text-sm text-zinc-500">No completed paper trades yet.</p>
         ) : (
-          <div className="overflow-x-auto rounded-2xl border border-zinc-800 bg-zinc-900/60">
-            <table className="w-full min-w-215 text-sm">
-              <thead className="border-b border-zinc-800">
+          <div className="max-h-[70vh] overflow-auto rounded-2xl border border-zinc-800 bg-zinc-900/60">
+            <table className="w-full min-w-215 text-sm tabular-nums">
+              <thead className="sticky top-0 z-10 border-b border-zinc-800 bg-zinc-900">
                 <tr>
                   <th className={TH}>Date</th>
                   <th className={TH}>Instrument</th>
@@ -283,7 +283,7 @@ export default async function OpportunityJournalPage({ searchParams }: { searchP
           <p className="mt-3 text-sm text-zinc-500">No market session records accumulated yet.</p>
         ) : (
           <div className="mt-3 overflow-x-auto">
-            <table className="w-full min-w-150 text-xs">
+            <table className="w-full min-w-150 text-xs tabular-nums">
               <thead className="border-b border-zinc-800">
                 <tr>
                   <th className={TH}>Session date</th>

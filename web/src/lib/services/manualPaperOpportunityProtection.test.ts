@@ -9,8 +9,6 @@ import {
   savePaperOpportunity,
   getPaperOpportunity,
   listPaperOpportunities,
-  LEGACY_FIXTURE_CUTOFF,
-  type PaperOpportunity,
 } from "./paperOpportunityStore.ts";
 import { createPaperOpportunity } from "./paperOpportunityMonitor.ts";
 import { buildMultiSessionSummary } from "./sessionEvidenceStore.ts";
@@ -67,7 +65,6 @@ describe("Phase 2.3.9 — Manual Paper Opportunity Provenance Isolation & Analyt
   });
 
   it("MO-02: isFixture() excludes MANUAL_UI records from live performance metrics", () => {
-    const nowIso = new Date().toISOString();
     const manualRecord = createPaperOpportunity({
       instrumentType: "OPTION",
       underlying: "NIFTY",

@@ -4,7 +4,7 @@
 // No order execution; no strategy changes.
 import type { OptionRow, Snapshot } from "../types.ts";
 import { analyzeMarket } from "./analysis.ts";
-import { atmStrike, chainMetrics } from "../services/optionChainAnalytics.ts";
+import { atmStrike } from "../services/optionChainAnalytics.ts";
 import { CANDIDATE_MAX_STRIKES_ATM, candidateWindow } from "../services/optionCandidateWindow.ts";
 import type { ChainMetrics } from "../types.ts";
 import { tradeFreshnessOf, commodityMarketStatus, marketStatus } from "../time.ts";
@@ -609,7 +609,6 @@ export function evaluateOptionsOpportunity(
   // Hard sources are the three trade-mechanical feeds. News and breadth are soft; their absence
   // reduces confidence and score but must not force REJECT on its own.
   const hardLiveSources = (["market", "optionChain", "technical"] as const).filter((k) => dq[k] === "LIVE").length;
-  const liveSourcesCount = Object.values(dq).filter((v) => v === "LIVE").length;
 
   const ev = eventRiskInfo(s);
   const dir = m.direction;

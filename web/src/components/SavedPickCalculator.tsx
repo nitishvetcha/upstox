@@ -3,26 +3,17 @@
 import { useId, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle,
-  ArrowDownRight,
-  ArrowUpRight,
   Calculator,
   Check,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Copy,
-  DollarSign,
   HelpCircle,
-  Percent,
-  RefreshCw,
   RotateCcw,
   Shield,
   Sliders,
   Sparkles,
   Target,
-  TrendingDown,
-  TrendingUp,
   X,
 } from "lucide-react";
 import { analyzeSavedPick } from "@/lib/savedPickAnalytics";

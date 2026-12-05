@@ -8,7 +8,7 @@ import { ReconnectionStateMachine } from "./reconnectionStateMachine.ts";
 import { IngestionRingBuffer } from "./ringBuffer.ts";
 import { StorageManager } from "./storageManager.ts";
 import { SubscriptionManager } from "./subscriptionManager.ts";
-import { resolveUniverse, type RawMasterContract, type UniverseResolutionOptions } from "./universeSelector.ts";
+import { resolveUniverse, type UniverseResolutionOptions } from "./universeSelector.ts";
 import type {
   CanonicalMarketEvent,
   CollectorSessionManifest,

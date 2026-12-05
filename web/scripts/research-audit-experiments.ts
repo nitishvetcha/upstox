@@ -227,7 +227,6 @@ if (token) {
     "Within Spread %": string;
   }> = [];
 
-  const expCSummary: Record<string, unknown> = {};
 
   for (const index of INDICES) {
     const uKey = INSTRUMENTS[index].underlyingKey;

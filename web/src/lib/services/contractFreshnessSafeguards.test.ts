@@ -6,16 +6,16 @@
 // 4. Valid fresh quotes preserve the intended existing behavior.
 // 5. All rejection paths preserve risk limits and ledger integrity.
 
-import { test, describe, it, beforeEach, afterEach } from "node:test";
+import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Snapshot, OptionRow, Quote } from "../types.ts";
 import { normalizeChain } from "./upstoxMarket.ts";
-import { evaluateOptionsOpportunity, FILTERS } from "../engine/opportunityEngine.ts";
+import { evaluateOptionsOpportunity } from "../engine/opportunityEngine.ts";
 import { runLiveOpportunityCollection } from "./liveOpportunityCollector.ts";
 import { optionMonitorInput } from "./paperPriceInput.ts";
-import { PaperTradingEngine, calculateExitFill } from "../paperEngine.ts";
+import { PaperTradingEngine } from "../paperEngine.ts";
 import { getRiskConfig } from "./risk/riskConfig.ts";
 import { reconcileLedger } from "../paperReport.ts";
 import { analyze } from "../engine/strategy.ts";

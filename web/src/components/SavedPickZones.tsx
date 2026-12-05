@@ -147,7 +147,7 @@ export function ZoneStockTime(z: PickZoneProps) {
 }
 
 // Zone 2: live price with % change, net P&L after delivery costs as the primary figure, gross as secondary.
-export function ZoneLivePnl({ p, analysis, posPnl }: PickZoneProps) {
+export function ZoneLivePnl({ analysis, posPnl }: PickZoneProps) {
   if (!analysis.hasLivePrice) {
     return (
       <span className="inline-flex items-center gap-1 rounded bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400">

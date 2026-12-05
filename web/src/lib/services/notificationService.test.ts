@@ -161,7 +161,7 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
 
   it("notifyTradeExit deduplicates identical exit events", async () => {
     const opp = createDummyOpportunity({ id: "trade-exit-test", status: "TARGET1_HIT", exitPrice: 160 });
-    const res1 = await notifyTradeExit(opp, "TARGET1_HIT", 35, 1.3);
+    await notifyTradeExit(opp, "TARGET1_HIT", 35, 1.3);
     const res2 = await notifyTradeExit(opp, "TARGET1_HIT", 35, 1.3);
     assert.equal(res2.alerted, false);
     assert.equal(res2.reason, "Already alerted exit");

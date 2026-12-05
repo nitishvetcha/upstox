@@ -1,4 +1,4 @@
-import type { IndexId, UnderlyingId, StrategyName } from "./types.ts";
+import type { UnderlyingId, StrategyName } from "./types.ts";
 import type { RiskAssessment } from "./services/risk/riskTypes.ts";
 import type { RiskConfig } from "./services/risk/riskConfig.ts";
 import type { TradeCosts } from "./services/transactionCosts.ts";

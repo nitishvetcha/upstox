@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { FIXTURE_DEPS, FIXTURE_NOW } from "./testFixtures/stockScan.ts";
 import { describe, it } from "node:test";
 
-import { OPPORTUNITY_ENGINE_VERSION, evaluateOptionsOpportunity, WEIGHTS } from "./engine/opportunityEngine.ts";
+import { OPPORTUNITY_ENGINE_VERSION, evaluateOptionsOpportunity } from "./engine/opportunityEngine.ts";
 import { STOCK_OPPORTUNITY_VERSION } from "./engine/stockOpportunityEngine.ts";
 import type { Snapshot, OptionRow } from "./types.ts";
 

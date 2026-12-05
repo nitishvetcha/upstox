@@ -4,16 +4,10 @@
 import type { BacktestResult } from "./backtestTypes.ts";
 import type { RecommendationJournalEntry } from "./journalTypes.ts";
 import type { WalkForwardResult } from "./walkForwardEngine.ts";
-import {
-  CURRENT_OPTION_DATA_QUALITY,
-  UPSTOX_INVESTIGATION,
-  buildDataQualityScorecard,
-} from "./historicalOptionDataAudit.ts";
 import { OPTIONS_HISTORY_FINDING, NEWS_HISTORY_FINDING } from "./services/historicalContext.ts";
 import { classifySampleAdequacy } from "./evaluationEngine.ts";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
-const r4 = (n: number) => Math.round(n * 10000) / 10000;
 
 export const FROZEN_STRATEGY_VERSION = "11.4-frozen";
 export const FROZEN_RISK_CONFIG = {
@@ -503,7 +497,6 @@ export function computeStrategyEvidence(
 
   // Contradictions
   const contradictions: StrategyEvidenceReport["contradictions"] = [];
-  const niftyCoWR = niftyCloseOnly?.winRate ?? null;
   const niftyIbTrades = niftyIntrabar?.trades ?? null;
   const niftyCoTrades = niftyCloseOnly?.trades ?? null;
   if (niftyIbTrades !== null && niftyCoTrades !== null && niftyIbTrades !== niftyCoTrades) {

@@ -13,12 +13,7 @@ import {
   getSettlementRecord,
   listSettlementRecords,
   hasSettlement,
-  extractZipArchive,
-  parseCsvRows,
-  buildContractKey,
-  sha256,
   type SettlementRecord,
-  type IngestionOptions,
 } from "./settlementIngestion.ts";
 
 // ── Synthetic ZIP Generator Helper ────────────────────────────────────────────

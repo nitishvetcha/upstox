@@ -159,16 +159,19 @@ export class UpstoxHistoricalOptionsAdapter implements HistoricalOptionsProvider
     };
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- stub: signature is the HistoricalOptionsProvider contract
   async getContracts(_params: ContractQuery): Promise<HistoricalContract[]> {
     // Not available via Upstox v2 without Plus — return empty to signal blocked state.
     // If Plus is confirmed via getAvailability(), this can query /v2/option/contract with expiry params.
     return [];
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- stub: signature is the HistoricalOptionsProvider contract
   async getCandles(_params: HistoricalOptionQuery): Promise<HistoricalOptionObservation[]> {
     return [];
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- stub: signature is the HistoricalOptionsProvider contract
   async getChainSnapshot(_params: HistoricalChainQuery): Promise<HistoricalOptionObservation[]> {
     return [];
   }

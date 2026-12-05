@@ -3,7 +3,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   calculateAtmStrike,
-  parseMasterContracts,
   resolveTargetExpiries,
   resolveUniverse,
   REGULATORY_CALENDAR_REF,

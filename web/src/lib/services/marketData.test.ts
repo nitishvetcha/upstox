@@ -57,7 +57,7 @@ function stubUpstox(override: (path: string, q: URLSearchParams) => Response | n
     if (url.pathname.endsWith("/market-quote/quotes")) {
       if (key.startsWith("NSE_FO|")) {
         const entries = Object.fromEntries(key.split(",").map((instrumentKey) => {
-          const [, symbol, expiry, strikeRaw, type] = instrumentKey.split("|");
+          const [, symbol, , strikeRaw, type] = instrumentKey.split("|");
           const spot = symbol === "BANK" ? 56240 : 25137;
           const strike = Number(strikeRaw);
           const price = type === "CE" ? Math.max(1, spot - strike + 100) : Math.max(1, strike - spot + 100);

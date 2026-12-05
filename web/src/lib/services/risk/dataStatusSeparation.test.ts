@@ -8,12 +8,11 @@ import { evaluateTradeRisk } from "./riskService.ts";
 import { scanStocks, type ScanDeps } from "../../engine/stockOpportunityEngine.ts";
 import { fixtureDaily, fixtureQuotes, FIXTURE_NOW } from "../../testFixtures/stockScan.ts";
 import { dataLabel } from "../../dataStatus.ts";
-import { breadthBadge, sourceProviderLabel, summarizeSources } from "../../provenanceDisplay.ts";
+import { breadthBadge, sourceProviderLabel } from "../../provenanceDisplay.ts";
 import { freshnessDisplayLabel } from "../../freshnessLabel.ts";
 import { mockSnapshot } from "../mock.ts";
-import { tradeFreshnessOf, latestTradingSessionDate, istToday } from "../../time.ts";
+import { tradeFreshnessOf, latestTradingSessionDate } from "../../time.ts";
 import type { Snapshot, TradePlan } from "../../types.ts";
-import type { StockMarketData } from "../stockService.ts";
 
 const NOW = new Date("2026-10-05T07:00:00Z"); // Monday 12:30 IST
 

@@ -1,7 +1,6 @@
 import type { Analysis } from "@/lib/types";
 import { fmtDate } from "@/lib/time";
-import { INSTRUMENTS, getUnderlyingInstrument } from "@/lib/services/instrumentRegistry";
-import type { IndexId } from "@/lib/types";
+import { getUnderlyingInstrument } from "@/lib/services/instrumentRegistry";
 import { Badge, Card, Stat, num, signed } from "./ui";
 import { breadthBadge } from "@/lib/provenanceDisplay";
 import { getTradingViewChartUrl } from "@/lib/tradingView";

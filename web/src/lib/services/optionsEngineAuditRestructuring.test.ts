@@ -14,17 +14,16 @@ import {
   calculateDebitSpreadPayoff,
   calculateIronCondorPayoff,
   calculateExpiryYears,
-  r2Strict,
 } from "../optionsPricingEngine.ts";
 import { evaluateOptionsOpportunity } from "../engine/opportunityEngine.ts";
 import { candidateWindow, CANDIDATE_MAX_STRIKES_ATM } from "./optionCandidateWindow.ts";
-import { atmStrike, validExpiries, strikeStep } from "./optionChainAnalytics.ts";
+import { validExpiries, strikeStep } from "./optionChainAnalytics.ts";
 import { resolveLotSize, validateCanonicalOptionRows, type CanonicalOptionContract } from "./upstoxMarket.ts";
 import { evaluateTradeRisk } from "./risk/riskService.ts";
 import { DEFAULT_RISK_CONFIG } from "./risk/riskConfig.ts";
 import { costsFor, DEFAULT_TRANSACTION_COSTS, BASIC_PLAN_COSTS, PLUS_PLAN_COSTS } from "./transactionCosts.ts";
 import { sourceMeta } from "./market.ts";
-import { nextTuesday, lastTuesday } from "./mock.ts";
+import { nextTuesday } from "./mock.ts";
 import type { OptionRow, Quote, Snapshot, SourceInfo, TradePlan } from "../types.ts";
 
 const FIXED_NOW = new Date("2026-10-05T07:00:00Z"); // Monday 12:30 IST

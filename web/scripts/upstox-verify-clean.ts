@@ -178,7 +178,7 @@ function main() {
     groups.set(k, [...(groups.get(k) ?? []), e]);
   }
   const series: Record<string, unknown>[] = [];
-  for (const [k, list] of groups) {
+  for (const [, list] of groups) {
     const { inst, interval } = list[0];
     const files = list.map((e) => results.find((r) => r.rel === e.rel)!);
     const bars = new Map<string, Bar>();

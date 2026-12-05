@@ -1,7 +1,6 @@
 import type {
   BreadthClassification,
   ConstituentQuote,
-  IndexId,
   UnderlyingId,
   MarketBreadth,
   PriceBreadthState,

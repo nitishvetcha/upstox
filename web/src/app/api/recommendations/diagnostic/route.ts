@@ -4,7 +4,6 @@ import { getSnapshot } from "@/lib/services/market";
 import { analyze } from "@/lib/engine/strategy";
 import { diagnose } from "@/lib/recommendationDiagnostic";
 import { getInstrumentBySymbol } from "@/lib/services/instrumentRegistry";
-import type { IndexId } from "@/lib/types";
 
 // GET /api/recommendations/diagnostic?underlying=NIFTY|BANKNIFTY|FINNIFTY|... — read-only; nothing is journaled.
 export async function GET(req: Request) {

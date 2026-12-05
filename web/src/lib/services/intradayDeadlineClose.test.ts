@@ -126,7 +126,7 @@ describe("intraday deadline closes without a live quote", () => {
   });
 
   it("refuses a second open of the same contract, even under a different strategy label", async () => {
-    const { trade, opp: _first, snapshot, engine, newOpp, runOpenFlow, store, cleanup } = await openTrade(MIDDAY);
+    const { trade, snapshot, engine, newOpp, runOpenFlow, store, cleanup } = await openTrade(MIDDAY);
     try {
       // Relabel the open position so the same-strategy check cannot be the one that blocks the second open.
       trade.strategy = "RELABELLED_LONG_CALL" as typeof trade.strategy;

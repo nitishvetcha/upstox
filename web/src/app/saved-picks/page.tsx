@@ -858,9 +858,9 @@ export default function SavedPicksPage() {
       </div>
 
       {/* Desktop table preserves dense comparison for larger screens. */}
-      <div className="relative hidden overflow-x-auto rounded-2xl border border-zinc-800 bg-zinc-950/80 shadow-xl lg:block">
-        <table className="w-full min-w-200 text-left text-xs sm:text-sm">
-          <thead className="bg-zinc-900/90 text-zinc-400 text-[11px] uppercase tracking-wider border-b border-zinc-800">
+      <div className="relative hidden max-h-[70vh] overflow-auto rounded-2xl border border-zinc-800 bg-zinc-950/80 shadow-xl lg:block">
+        <table className="w-full min-w-200 text-left text-xs tabular-nums sm:text-sm">
+          <thead className="sticky top-0 z-10 bg-zinc-900 text-zinc-400 text-[11px] uppercase tracking-wider border-b border-zinc-800">
             <tr>
               <th className="px-4 py-3">Stock &amp; Time</th>
               <th className="px-4 py-3">Live price &amp; net P&amp;L</th>

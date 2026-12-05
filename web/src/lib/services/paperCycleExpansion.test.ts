@@ -10,7 +10,6 @@ import type { StockOpportunityResult } from "../engine/stockOpportunityEngine.ts
 import { PaperTradingEngine } from "../paperEngine.ts";
 import { reconcileLedger } from "../paperReport.ts";
 import { buildStrategyReadiness } from "./strategyReadiness.ts";
-import { syncLinkedOpportunities } from "./paperOpportunitySync.ts";
 import { runDailySwingPaperHook, evaluateOpenSwingPositions } from "./swingPaperEodRunner.ts";
 import { mockSnapshotTradeInputs } from "../testFixtures/mockSnapshotTradeInputs.ts";
 import type { Snapshot } from "../types.ts";

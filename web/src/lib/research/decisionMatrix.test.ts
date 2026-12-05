@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   evaluateValidationOutcome,
-  DECISION_MATRIX_THRESHOLDS,
   type ValidationMetrics,
   type ValidationOutcomeState,
 } from "./decisionMatrix.ts";

@@ -1,5 +1,5 @@
 // npm run paper:collect — one live collection cycle, then exit.
-import { BASE, getJson, serverUp, requireOperatorHeaders } from "./upstox-cli.mjs";
+import { BASE, serverUp, requireOperatorHeaders } from "./upstox-cli.mjs";
 
 const AUTH = requireOperatorHeaders();
 if (!(await serverUp())) {

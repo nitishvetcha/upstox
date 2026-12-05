@@ -3,13 +3,12 @@
 
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { Shield, AlertTriangle, Flame, ShieldAlert, RotateCcw } from "lucide-react";
 import type { CircuitBreakerState } from "@/lib/services/portfolioCircuitBreaker";
 
 export function CircuitBreakerBanner() {
   const [state, setState] = useState<CircuitBreakerState | null>(null);
-  const [, setLoading] = useState(false);
   const [resetting, setResetting] = useState(false);
 
   useEffect(() => {

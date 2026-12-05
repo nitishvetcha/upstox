@@ -5,7 +5,7 @@
 import { DatabaseSync } from "node:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { PaperOpportunity, PaperOpportunityEvent, PaperStatus } from "./paperOpportunityStore.ts";
+import type { PaperOpportunity, PaperStatus } from "./paperOpportunityStore.ts";
 
 let singletonDb: DatabaseSync | null = null;
 let currentDbPath: string | null = null;

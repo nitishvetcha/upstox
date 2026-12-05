@@ -1,8 +1,7 @@
 import { describe, it } from "node:test";
 import * as assert from "node:assert/strict";
-import { V3_CONFIG, runStockV3Simulation } from "./stockV3.ts";
-import { roundTripDeliveryCharges, roundTripCharges, sizePosition, RISK_V3_10K } from "./risk.ts";
-import type { HistoricalDataset } from "./dataset.ts";
+import { V3_CONFIG } from "./stockV3.ts";
+import { roundTripDeliveryCharges, roundTripCharges, sizePosition } from "./risk.ts";
 
 describe("Stock V3 ₹10,000 Architecture & Risk Model", () => {
   it("enforces ₹10,000 capital and 1.5% risk limits", () => {
