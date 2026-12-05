@@ -130,7 +130,8 @@ describe("Phase 28 — Live Market Readiness & Operational Integrity", () => {
     });
     savePaperOpportunity(opp);
 
-    const run = await runOnce(async () => null);
+    // Clock before the 2026-10-15 expiry, so the quote gap is the only reason the trade stays OPEN (expired contracts close, see expiredUnpricedOption.test.ts).
+    const run = await runOnce(async () => null, new Date("2026-10-06T05:00:00.000Z"));
     assert.equal(run.openBefore, 1);
     assert.equal(run.evaluated, 0);
     assert.equal(run.updated, 0);

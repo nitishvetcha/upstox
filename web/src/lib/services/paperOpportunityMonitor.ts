@@ -178,6 +178,43 @@ export function applyEndOfDay(opp: PaperOpportunity, now = new Date()): EvalResu
   return { transitioned: true, toStatus, reason, mfe: opp.mfe ?? 0, mae: opp.mae ?? 0 };
 }
 
+// An unlinked option past its expiry with no verified LIVE quote closes EOD_UNPRICED. Waiting is pointless: the chain
+// stops listing an expired contract, so the trade stayed OPEN forever. Closed with no price, it stays out of win/loss
+// statistics, the same as every other unpriced close.
+export function closeExpiredUnpriced(opp: PaperOpportunity, now = new Date()): EvalResult | null {
+  const stored = getPaperOpportunity(opp.id) ?? opp;
+  if (stored.status !== "OPEN" || stored.instrumentType !== "OPTION" || stored.openedPaperTradeId || !stored.expiry) return null;
+  if (now < expiryInstant(stored.expiry)) return null;
+
+  const timestamp = now.toISOString();
+  const reason = `expired at ${stored.expiry} with no verified LIVE price: closed unpriced`;
+  const event: PaperOpportunityEvent = {
+    id: `${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    opportunityId: stored.id,
+    timestamp,
+    fromStatus: "OPEN",
+    toStatus: "EOD_UNPRICED",
+    price: null,
+    underlyingPrice: null,
+    reason,
+    source: "UNAVAILABLE",
+    metadata: { expiry: stored.expiry },
+  };
+  savePaperOpportunity({
+    ...stored,
+    updatedAt: timestamp,
+    status: "EOD_UNPRICED",
+    closedAt: timestamp,
+    exitPrice: null,
+    exitReason: reason,
+    realizedPnl: null,
+    realizedR: null,
+    durationSeconds: r2((now.getTime() - new Date(stored.openedAt).getTime()) / 1000),
+    events: [...stored.events, event],
+  });
+  return { transitioned: true, toStatus: "EOD_UNPRICED", reason, mfe: stored.mfe ?? 0, mae: stored.mae ?? 0 };
+}
+
 // ── Main evaluate ─────────────────────────────────────────────────────────────
 
 export function evaluatePaperOpportunity(

@@ -131,8 +131,8 @@ describe("Phase 27 — Live Market Readiness & End-to-End Integration", () => {
     });
     savePaperOpportunity(opp);
 
-    // Fetcher returns null (quote unavailable)
-    const run = await runOnce(async () => null);
+    // Fetcher returns null (quote unavailable). Fixed clock before the 2026-10-15 expiry: an expired contract now closes unpriced.
+    const run = await runOnce(async () => null, new Date("2026-10-06T05:00:00.000Z"));
     assert.equal(run.openBefore, 1);
     assert.equal(run.evaluated, 0);
     assert.equal(run.updated, 0);

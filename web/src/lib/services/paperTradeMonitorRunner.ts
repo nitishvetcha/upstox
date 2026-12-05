@@ -8,7 +8,7 @@ import {
   getPaperOpportunity,
   isFixture,
 } from "./paperOpportunityStore.ts";
-import { evaluatePaperOpportunity, applyEndOfDay, isMultiDaySwingStrategy } from "./paperOpportunityMonitor.ts";
+import { evaluatePaperOpportunity, applyEndOfDay, closeExpiredUnpriced, isMultiDaySwingStrategy } from "./paperOpportunityMonitor.ts";
 import type { EvalInput } from "./paperOpportunityMonitor.ts";
 import type { PaperOpportunity } from "./paperOpportunityStore.ts";
 import { pruneRunFiles } from "./runLogRetention.ts";
@@ -134,6 +134,13 @@ export async function runOnce(
       }
 
       const input = await getPriceInput(opp);
+      // No usable LIVE quote: an expired unlinked option closes EOD_UNPRICED, since its contract has no quote to wait for.
+      const hasLiveQuote = !!input && Number.isFinite(input.currentPrice) && input.currentPrice > 0 && (!input.source || input.source === "LIVE");
+      if (!hasLiveQuote && closeExpiredUnpriced(opp, now)) {
+        run.updated++;
+        run.eodUnpriced = (run.eodUnpriced ?? 0) + 1;
+        continue;
+      }
       if (!input) {
         trackSkip("price_unavailable");
         continue;
@@ -159,7 +166,8 @@ export async function runOnce(
       }
 
       run.evaluated++;
-      const result = evaluatePaperOpportunity(fresh, input);
+      // Judge expiry on the sweep's clock. Without this, a quote with no timestamp was judged on the wall clock, not `now`.
+      const result = evaluatePaperOpportunity(fresh, { ...input, timestamp: input.timestamp ?? now.toISOString() });
       if (result.transitioned) {
         run.updated++;
         if (result.toStatus === "TARGET1_HIT") run.target1Hits++;
