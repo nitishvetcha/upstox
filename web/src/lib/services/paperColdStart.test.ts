@@ -78,7 +78,7 @@ function makeTestTrade(id: string): PaperTrade {
   };
 }
 
-test("a Monday 08:50 cold start adopts the open intraday trade, and the checkpoint neither refuses nor rewrites it", async () => {
+test("a Monday 08:50 cold start adopts the open intraday trade; its first checkpoint is a heartbeat write, never a refusal", async () => {
   _resetPoolForTesting();
   _resetPaperPersistenceForTesting();
   const trade = makeTestTrade("pt_weekend_open");
