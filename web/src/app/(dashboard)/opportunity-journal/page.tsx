@@ -125,7 +125,7 @@ function MultiSessionCard({ summary }: { summary: ReturnType<typeof buildMultiSe
         </div>
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-neutral-600 dark:text-neutral-400">
-        <div>Win Rate: <span className="font-semibold">{summary.winRate !== null ? `${(summary.winRate * 100).toFixed(0)}%` : "—"}</span></div>
+        <div>Win Rate: <span className="font-semibold">{summary.winRate != null && Number.isFinite(summary.winRate) ? `${(summary.winRate * 100).toFixed(0)}%` : "—"}</span></div>
         <div>Avg R: <span className="font-semibold">{fmt(summary.averageR)}</span></div>
         <div>Expectancy: <span className="font-semibold">{fmt(summary.expectancyR)}</span></div>
         <div>Profit Factor: <span className="font-semibold">{fmt(summary.profitFactor)}</span></div>
@@ -198,7 +198,8 @@ function CompletedRow({ opp }: { opp: PaperOpportunity }) {
   const label = opp.optionType
     ? `${opp.underlying} ${opp.strike} ${opp.optionType}`
     : (opp.symbol ?? opp.underlying);
-  const duration = opp.durationSeconds !== null
+  // Older records lack durationSeconds (undefined, not null): without this guard the duration read "NaNh".
+  const duration = typeof opp.durationSeconds === "number" && Number.isFinite(opp.durationSeconds)
     ? opp.durationSeconds < 3600
       ? `${Math.floor(opp.durationSeconds / 60)}m`
       : `${(opp.durationSeconds / 3600).toFixed(1)}h`

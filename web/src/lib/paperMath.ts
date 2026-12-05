@@ -26,12 +26,12 @@ export function istDay(at: string | Date): string {
 }
 
 /**
- * The instant at which an options contract expires. Contract-master dates are date-only and
- * therefore mean the 15:30 IST close; a full ISO instant already identifies its own moment.
+ * The instant at which an options contract expires. Contract-master dates are date-only: NSE/BSE index options
+ * close at 15:30 IST that day, MCX commodity options (`commodity`) at 23:30 IST. A full ISO instant is used as given.
  */
-export function expiryInstant(expiry: string): Date {
+export function expiryInstant(expiry: string, commodity = false): Date {
   return /^\d{4}-\d{2}-\d{2}$/.test(expiry)
-    ? new Date(`${expiry}T15:30:00+05:30`)
+    ? new Date(`${expiry}T${commodity ? "23:30" : "15:30"}:00+05:30`)
     : new Date(expiry);
 }
 

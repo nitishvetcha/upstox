@@ -34,6 +34,7 @@ import { parseProfileFilter } from "@/lib/lab/present";
 import { profileOf } from "@/lib/lab/profiles";
 import { getTradingViewChartUrl } from "@/lib/tradingView";
 import { ExternalLink, BarChart3 } from "lucide-react";
+import { numText, signedText } from "@/lib/displayNumbers";
 // ── Decision funnel: real engine counts only. Rejections are reported as one total; the engines do not split them into data-quality, strategy and risk categories. ──
 
 interface StockScanCounts {
@@ -116,8 +117,8 @@ async function loadData(refreshStamp?: number) {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const fmt = (n: number | null | undefined, prefix = "₹") =>
-  n == null ? "—" : `${prefix}${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
-const fmtPct = (n: number | null | undefined) => n == null ? "—" : `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
+  n == null || !Number.isFinite(n) ? "—" : `${prefix}${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const fmtPct = (n: number | null | undefined) => n == null || !Number.isFinite(n) ? "—" : `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
 const daysTo = (expiry: string | null, now: Date) =>
   expiry ? Math.ceil((new Date(expiry).getTime() - now.getTime()) / 86_400_000) : null;
 
@@ -224,8 +225,8 @@ function BestAvailableNow({ candidates }: { candidates: RecommendationCandidate<
         <Cell label="Stop" value={fmt(item.stop)} />
         <Cell label="Target 1" value={fmt(item.target1)} />
         <Cell label="Target 2" value={fmt(item.target2)} />
-        <Cell label="Gross R:R" value={`${item.grossRr.toFixed(2)}x`} />
-        <Cell label="Net R:R after costs" value={item.netRr == null ? "Unavailable" : `${item.netRr.toFixed(2)}x`} />
+        <Cell label="Gross R:R" value={Number.isFinite(item.grossRr) ? `${item.grossRr.toFixed(2)}x` : "—"} />
+        <Cell label="Net R:R after costs" value={item.netRr == null || !Number.isFinite(item.netRr) ? "Unavailable" : `${item.netRr.toFixed(2)}x`} />
         <Cell label="Data age" value={age} tone={item.dataAgeSeconds != null && item.dataAgeSeconds <= 60 ? "text-emerald-300" : "text-amber-300"} />
       </div>
       <p className="mt-4 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-sm text-zinc-300"><span className="font-semibold text-zinc-100">Invalidation:</span> {item.invalidation}</p>
@@ -375,7 +376,7 @@ function SectorMatrixWidget({ matrix }: { matrix?: SectorBreadthSummary[] }) {
             <div key={s.sector} className={`rounded border p-1.5 text-center ${borderTone}`}>
               <div className="font-bold text-[11px] text-zinc-200">{s.sector}</div>
               <div className="font-mono text-[11px] font-semibold mt-0.5">
-                {s.avgChangePercent >= 0 ? "+" : ""}{s.avgChangePercent.toFixed(1)}%
+                {signedText(s.avgChangePercent, 1)}%
               </div>
               <div className="text-[9px] text-zinc-500 mt-0.5 font-mono">
                 {s.advances}↑ {s.declines}↓ ({s.total})
@@ -468,8 +469,8 @@ function StockCard({ stock, rank, horizon = "INTRADAY" }: { stock: StockOpportun
           />
         )}
         {stock.relativeStrength != null && <Kv label="vs NIFTY" value={fmtPct(stock.relativeStrength)} />}
-        {stock.rangePosition != null && <Kv label="Day range pos." value={`${(stock.rangePosition * 100).toFixed(0)}/100`} />}
-        {stock.volume != null && <Kv label="Volume" value={`${(stock.volume / 1000).toFixed(0)}K`} />}
+        {stock.rangePosition != null && Number.isFinite(stock.rangePosition) && <Kv label="Day range pos." value={`${(stock.rangePosition * 100).toFixed(0)}/100`} />}
+        {stock.volume != null && Number.isFinite(stock.volume) && <Kv label="Volume" value={`${(stock.volume / 1000).toFixed(0)}K`} />}
         <Kv label="Data freshness" value={stock.freshness} />
         <Kv label="Source" value={stock.source ?? "UNAVAILABLE"} />
         <Kv label="Session date" value={stock.sessionDate ?? "—"} />
@@ -698,14 +699,14 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
           />
           <Kv label="OI / Volume" value={`${contract.oi.toLocaleString("en-IN")} / ${contract.volume.toLocaleString("en-IN")}`} />
           <Kv label="Bid / Ask" value={`${fmt(contract.bid)} / ${fmt(contract.ask)}`} />
-          <Kv label="Spread" value={contract.spreadPct != null ? `${contract.spreadPct.toFixed(2)}%` : "—"} />
+          <Kv label="Spread" value={contract.spreadPct != null && Number.isFinite(contract.spreadPct) ? `${contract.spreadPct.toFixed(2)}%` : "—"} />
         </KvGroup>
       )}
 
       <KvGroup title="D · Model &amp; data quality">
-        <Kv label="IV" value={contract.iv != null ? `${contract.iv.toFixed(1)}%` : "—"} />
+        <Kv label="IV" value={contract.iv != null && Number.isFinite(contract.iv) ? `${contract.iv.toFixed(1)}%` : "—"} />
         <KvWrap label="IV provenance" value={contract.ivProvenance ?? "UNAVAILABLE"} />
-        <Kv label="Delta (Δ)" value={contract.delta != null ? contract.delta.toFixed(3) : "—"} />
+        <Kv label="Delta (Δ)" value={contract.delta != null && Number.isFinite(contract.delta) ? contract.delta.toFixed(3) : "—"} />
         <KvWrap label="Greeks provenance" value={contract.greeksProvenance ?? "UNAVAILABLE"} />
         <Kv label="Exchange LTT" value={contract.lastTradeTime ? new Date(contract.lastTradeTime).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }) + " IST" : "—"} />
         <KvWrap label="Analytics provenance" value={contract.analyticsProvenance ?? "UNAVAILABLE"} />
@@ -742,7 +743,7 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
                 Score {gap.scoreOk ? "✓" : `+${gap.scoreDelta} needed`} ({contract.opportunityScore}/100)
               </span>
               <span className={gap.rrOk ? "text-emerald-400" : "text-amber-300"}>
-                R:R {gap.rrOk ? "✓" : `${contract.rr.toFixed(2)}× → ${(contract.rr + gap.rrDelta).toFixed(2)}× needed`}
+                R:R {gap.rrOk ? "✓" : `${numText(contract.rr)}× → ${numText(contract.rr + gap.rrDelta)}× needed`}
               </span>
               {gap.confDelta > 0 && (
                 <span className="text-amber-300">
@@ -801,9 +802,9 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
             <span className={`ml-1 font-semibold ${(band.winRate ?? 0) >= 0.6 ? "text-emerald-400" : (band.winRate ?? 0) >= 0.4 ? "text-amber-300" : "text-red-400"}`}>
               {band.total > 0 ? `${band.wins}/${band.total} wins (${Math.round((band.winRate ?? 0) * 100)}%)` : "no data"}
             </span>
-            {band.avgR != null && (
+            {band.avgR != null && Number.isFinite(band.avgR) && (
               <span className={`ml-2 ${band.avgR >= 0 ? "text-emerald-400" : "text-red-400"}`}>
-                avg {band.avgR >= 0 ? "+" : ""}{band.avgR.toFixed(2)}R
+                avg {signedText(band.avgR)}R
               </span>
             )}
           </div>
@@ -940,7 +941,7 @@ function NewsPanel({ nd }: { nd: NonNullable<OptionsOpportunityResult["newsDiagn
         <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Provider status</div><div className="mt-0.5 font-mono text-zinc-300">{nd.providerStatus}</div></div>
         <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Freshness</div><div className={`mt-0.5 font-mono ${fColor}`}>{nd.freshness}</div></div>
         <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Newest article</div><div className="mt-0.5 font-mono text-zinc-300">{nd.newestArticleAt ? new Date(nd.newestArticleAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }) + " IST" : "—"}</div></div>
-        <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Sentiment</div><div className={`mt-0.5 font-mono ${sColor}`}>{nd.overall} ({nd.score >= 0 ? "+" : ""}{nd.score.toFixed(2)}, {Math.round(nd.confidence * 100)}% conf)</div></div>
+        <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Sentiment</div><div className={`mt-0.5 font-mono ${sColor}`}>{nd.overall} ({signedText(nd.score)}, {numText(nd.confidence * 100, 0)}% conf)</div></div>
         <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Articles</div><div className="mt-0.5 font-mono text-zinc-300">{nd.articleCount} relevant of {nd.uniqueCount} unique ({nd.fetchedCount} fetched) · {nd.bullishCount}↑ {nd.bearishCount}↓</div></div>
         <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Factor in score</div><div className={`mt-0.5 font-mono ${nd.factorAvailable ? "text-emerald-400" : "text-zinc-500"}`}>{nd.factorAvailable ? `YES — ${nd.factorScore.toFixed(1)}/10 pts` : "NO — excluded"}</div></div>
         <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Conflicts market</div><div className={`mt-0.5 font-mono ${nd.newsConflictsWithMarket ? "text-amber-300" : "text-zinc-500"}`}>{nd.newsConflictsWithMarket ? "YES — news opposes market direction" : "NO"}</div></div>

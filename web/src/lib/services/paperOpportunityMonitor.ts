@@ -17,6 +17,7 @@ import {
   savePaperOpportunity,
 } from "./paperOpportunityStore.ts";
 import { expiryInstant } from "../paperMath.ts";
+import { isCommodityId } from "./instrumentRegistry.ts";
 import { notifyTradeExit } from "./notificationService.ts";
 import type { LabOpportunityMeta, StrategyProfile } from "../lab/profiles.ts";
 
@@ -72,14 +73,14 @@ function isStopHit(opp: PaperOpportunity, price: number): boolean {
 }
 
 // Instant at which a contract's expiry is reached. A date-only value (YYYY-MM-DD, as supplied by the option chain)
-// means the contract trades until the 15:30 IST close of that day; new Date("YYYY-MM-DD") would be 05:30 IST,
-// which expired positions at the open of expiry day. Full ISO timestamps are used as given.
+// means the contract trades until the close of that day: 15:30 IST for index options, 23:30 IST for MCX commodity
+// options. new Date("YYYY-MM-DD") would be 05:30 IST, which expired positions at the open of expiry day.
 export { expiryInstant };
 
 // Judged at the evaluation time, the same clock that stamps closedAt.
 function isExpired(opp: PaperOpportunity, at: string): boolean {
   if (!opp.expiry) return false;
-  return new Date(at) >= expiryInstant(opp.expiry);
+  return new Date(at) >= expiryInstant(opp.expiry, isCommodityId(opp.underlying.toLowerCase()));
 }
 
 function calcMfe(opp: PaperOpportunity, price: number): number {
@@ -110,8 +111,8 @@ function pnlPerUnit(opp: PaperOpportunity, exitPrice: number): number {
 }
 
 // ── End-of-day lifecycle (intraday stocks) ─────────────────────────────────────────────
-// Policy: an intraday stock position never carries overnight. After the close of the session in
-// which it was opened it becomes:
+// Policy: an intraday stock position never carries overnight. It squares off at 15:15 IST, the same cutoff as
+// index options and the lab. After that square-off of the session in which it was opened it becomes:
 //   EOD_EXIT     — simulated exit at the last exchange-verified LIVE price captured during that
 //                  session (FILL_CONVENTION). Not a real fill.
 //   EOD_UNPRICED — no verified LIVE price was captured that session. Closed with NO price; never
@@ -121,9 +122,11 @@ const IST_MS = 5.5 * 3_600_000;
 export function sessionCloseFor(openedAtIso: string): Date {
   const opened = new Date(openedAtIso);
   const istDate = new Date(opened.getTime() + IST_MS).toISOString().slice(0, 10);
-  let close = new Date(`${istDate}T15:30:00+05:30`);
-  if (opened >= close) close = new Date(close.getTime() + 86_400_000); // opened after hours → next close
-  return close;
+  const squareOff = new Date(`${istDate}T15:15:00+05:30`);
+  if (opened < squareOff) return squareOff;
+  // Opened inside the 15:15–15:30 window: the square-off has already passed, so it is due at once. Rolling it to the next
+  // session would carry it overnight, which the 15:30 close never did. Opened from 15:30 on: next session, as before.
+  return opened < new Date(`${istDate}T15:30:00+05:30`) ? squareOff : new Date(squareOff.getTime() + 86_400_000);
 }
 
 export function isMultiDaySwingStrategy(strategyType: string | null | undefined): boolean {
@@ -184,7 +187,7 @@ export function applyEndOfDay(opp: PaperOpportunity, now = new Date()): EvalResu
 export function closeExpiredUnpriced(opp: PaperOpportunity, now = new Date()): EvalResult | null {
   const stored = getPaperOpportunity(opp.id) ?? opp;
   if (stored.status !== "OPEN" || stored.instrumentType !== "OPTION" || stored.openedPaperTradeId || !stored.expiry) return null;
-  if (now < expiryInstant(stored.expiry)) return null;
+  if (now < expiryInstant(stored.expiry, isCommodityId(stored.underlying.toLowerCase()))) return null;
 
   const timestamp = now.toISOString();
   const reason = `expired at ${stored.expiry} with no verified LIVE price: closed unpriced`;

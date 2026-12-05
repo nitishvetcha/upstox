@@ -1,6 +1,9 @@
 // Bar-by-bar exit simulation for a lab signal, measured in R on the signal's own price series (pure).
 // Within one bar the stop is checked before the target, so an ambiguous bar is booked as a loss (conservative).
 // The breakeven stop arms only after a bar closes past +1R, so it never acts on the bar that armed it.
+// Live trading arms it on the first tick past +1R, so live trails sooner. This simulator books the initial stop
+// where live would already sit at entry: the conservative side of that difference, documented, not closed.
+// A bar that opens through the stop fills at its open, as a stop order does in a gap.
 import type { Candle } from "../types.ts";
 import { istDate, istMinute, SQUARE_OFF_MIN } from "./bars.ts";
 import { LAB_RULES, PROFILE_TIME_EXIT, targetRFor, type LabSignal } from "./profiles.ts";
@@ -47,7 +50,11 @@ export function simulateLabSignal(signal: LabSignal, session: Candle[], barMinut
     }
     const worstR = rOf(dir > 0 ? bar.low : bar.high);
     const bestR = rOf(dir > 0 ? bar.high : bar.low);
-    if (worstR <= stopR) return exit(bar, priceAt(stopR), stopR < 0 ? "STOP_LOSS" : "BREAKEVEN_STOP", stopR);
+    if (worstR <= stopR) {
+      const openR = rOf(bar.open);
+      const gapped = openR <= stopR; // the bar opened through the stop: the fill is the open, not the stop level
+      return exit(bar, gapped ? bar.open : priceAt(stopR), stopR < 0 ? "STOP_LOSS" : "BREAKEVEN_STOP", gapped ? openR : stopR);
+    }
     if (bestR >= targetR) return exit(bar, priceAt(targetR), "TARGET", targetR);
     // Arms on the bar's close, as the header states: an intrabar touch of +1R does not move the stop to entry.
     if (breakevenR !== null && rOf(bar.close) >= breakevenR && stopR < 0) stopR = 0;

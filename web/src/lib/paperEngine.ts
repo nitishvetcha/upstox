@@ -37,8 +37,10 @@ function generateId(): string {
   return `pt_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
 
+// One row per strike. Two rows at one strike (a chain that mixed expiries) are ambiguous, so neither is used.
 function rowForStrike(snapshot: Snapshot, strike: number): OptionRow | undefined {
-  return snapshot.chain.find((r) => r.strike === strike);
+  const rows = snapshot.chain.filter((r) => r.strike === strike);
+  return rows.length === 1 ? rows[0] : undefined;
 }
 
 function quoteForLeg(row: OptionRow | undefined, type: "CE" | "PE"): Quote | undefined {
@@ -51,7 +53,7 @@ function quoteForLeg(row: OptionRow | undefined, type: "CE" | "PE"): Quote | und
  * Requires:
  * 1. Matching underlying index (trade.index === snapshot.index)
  * 2. Matching expiry date (trade.expiry === snapshot.expiry)
- * 3. Matching strike row
+ * 3. Exactly one strike row (two rows at one strike are ambiguous)
  * 4. Matching option type (CE vs PE)
  * 5. Matching instrumentKey if present on both leg and quote
  * Fails closed if any identity component does not match or is ambiguous.
@@ -70,7 +72,11 @@ export function matchLegQuote(
   if (!trade.expiry || !snapshot.expiry || snapshot.expiry !== trade.expiry) {
     return { quote: undefined, reason: `Option chain expiry mismatch: expected ${trade.expiry}, got ${snapshot.expiry}` };
   }
-  const row = snapshot.chain.find((r) => r.strike === leg.strike);
+  const rows = snapshot.chain.filter((r) => r.strike === leg.strike);
+  if (rows.length > 1) {
+    return { quote: undefined, reason: `Ambiguous: ${rows.length} rows for strike ${leg.strike}` };
+  }
+  const row = rows[0];
   if (!row) {
     return { quote: undefined, reason: `No strike row found for strike ${leg.strike}` };
   }
@@ -346,7 +352,7 @@ export class PaperTradingEngine {
     // essential option metadata is absent. Mock-enabled engines deliberately
     // retain their fixture-friendly behavior for deterministic simulations.
     if (!this.allowMock) {
-      const msToExpiry = expiryInstant(snapshot.expiry).getTime() - now.getTime();
+      const msToExpiry = expiryInstant(snapshot.expiry, isCommodityId(String(snapshot.index).toLowerCase())).getTime() - now.getTime();
       if (msToExpiry <= 60 * 60 * 1000) {
         return { created: false, trade: null, reason: "EXECUTION_QUALITY_REJECTED: less than 60 minutes remain to expiry" };
       }
@@ -969,7 +975,7 @@ export class PaperTradingEngine {
       if (trade.index !== snapshot.index) continue;
       if (!touchedBefore.has(trade.id)) touchedBefore.set(trade.id, structuredClone(trade));
 
-      const expiryDate = expiryInstant(trade.expiry);
+      const expiryDate = expiryInstant(trade.expiry, isCommodityId(String(trade.index).toLowerCase()));
       const isExpiredNow = now.getTime() >= expiryDate.getTime();
       // Intraday option deadline: the 45-minute theta exit, or the session square-off. It is mandatory, so it is
       // applied even when no live quote is available (see closeAtDeadline below).
@@ -1111,7 +1117,9 @@ export class PaperTradingEngine {
       const hitStop = isCredit ? trade.currentPrice >= trade.stopLoss : trade.currentPrice <= trade.stopLoss;
 
       if (hitStop) {
-        this.closeTrade(trade, "STOPPED_OUT", snapshot, now, riskConfig, false);
+        // A lab stop that trailed to entry exits at breakeven, labelled as the bar simulator labels it.
+        const trailedToEntry = isLabProfile(trade.strategyProfile) && trade.stopLoss >= trade.entryPrice;
+        this.closeTrade(trade, "STOPPED_OUT", snapshot, now, riskConfig, false, trailedToEntry ? "BREAKEVEN_STOP" : undefined);
         updated.push(trade);
         continue;
       }

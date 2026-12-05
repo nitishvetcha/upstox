@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { _resetPaperCycleForTesting, countIntradayOpen, runPaperCycle, type PaperCycleDeps } from "./paperCycle.ts";
+import { _resetPaperCycleForTesting, activeWindows, countIntradayOpen, runPaperCycle, type PaperCycleDeps } from "./paperCycle.ts";
 import { SWING_PAPER_STRATEGY_KEY } from "./swingPaperEodRunner.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 import type { PaperValidationPersistenceResult } from "./paperValidationPersistence.ts";
@@ -299,6 +299,22 @@ test("after NSE closes only the MCX stages run: no lab and no swing evaluation",
   assert.ok(calls.includes("collect") && calls.includes("evaluate") && calls.includes("monitor"));
   assert.equal(calls.includes("labCollect"), false);
   assert.equal(calls.includes("swingEvaluate"), false);
+});
+
+test("zero post-NSE polling: NSE is active until 15:30 IST and not after, while MCX stays open to 23:30", () => {
+  // Monday 2026-12-07: 15:29 IST, then 15:30 IST.
+  assert.equal(activeWindows(new Date("2026-12-07T09:59:00.000Z")).nse, true);
+  assert.equal(activeWindows(new Date("2026-12-07T10:00:00.000Z")).nse, false);
+  assert.equal(activeWindows(new Date("2026-12-07T10:00:00.000Z")).mcx, true);
+});
+
+test("swing overnight gate: a swing position held overnight does not keep a closed-window cycle running", async () => {
+  const swingOnly = countIntradayOpen([{ status: "OPEN", strategy: SWING_PAPER_STRATEGY_KEY } as PaperTrade]);
+  assert.equal(swingOnly, 0);
+  const { deps, calls } = makeDeps({ openPositions: () => swingOnly });
+  // Monday 23:45 IST, after the MCX close: the closed window. No stage is called and nothing is written.
+  assert.equal((await runPaperCycle(new Date("2026-12-07T18:15:00.000Z"), deps)).kind, "SKIPPED_CLOSED_MARKET");
+  assert.deepEqual(calls, []);
 });
 
 test("without a usable Upstox token every market stage is skipped with its reason, and the local stages still run", async () => {

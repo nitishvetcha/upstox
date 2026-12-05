@@ -12,6 +12,7 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { dueHeartbeatSlot, recordHeartbeatSent } from "./lib/heartbeatSchedule.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -497,34 +498,30 @@ function startLongTermWeeklyRunner() {
   }, 60_000);
 }
 
-// 4c. Daily Telegram heartbeat: 09:10 IST Upstox token check, 15:35 IST paper summary.
-// Checked once a minute in-process; the route enforces the window, trading day and once-per-slot idempotency.
+// 4c. Daily Telegram heartbeat: a 09:10 IST Upstox token check and a 15:45 IST EOD summary, after the NSE close.
+// Each slot is POSTed once per IST trading date (scripts/lib/heartbeatSchedule.mjs). The route still enforces its
+// own windows, holidays and durable once-per-slot markers, so a restart cannot resend a slot.
 let heartbeatTimer = null;
+const heartbeatSent = new Set(); // "SLOT|YYYY-MM-DD" keys POSTed by this process
 
 function startDailyHeartbeatRunner() {
   const schedulerToken = process.env.SCHEDULER_TOKEN;
   if (!schedulerToken) return;
 
-  const istMinuteOfDay = () => {
-    const ist = new Date(Date.now() + 330 * 60_000);
-    return ist.getUTCHours() * 60 + ist.getUTCMinutes();
-  };
-  const inHeartbeatWindow = () => {
-    const m = istMinuteOfDay();
-    return (m >= 550 && m < 560) || (m >= 935 && m < 950); // 09:10-09:19 and 15:35-15:49 IST
-  };
-
   const tick = async () => {
-    if (shuttingDown || !inHeartbeatWindow()) return;
+    const due = shuttingDown ? null : dueHeartbeatSlot(Date.now(), heartbeatSent);
+    if (!due) return;
     try {
       const res = await fetch(`http://127.0.0.1:${port}/api/cron/daily-heartbeat`, {
         method: "POST",
         headers: { "x-scheduler-token": schedulerToken },
         signal: AbortSignal.timeout(30000),
       });
+      recordHeartbeatSent(heartbeatSent, due);
       const data = await res.json().catch(() => ({}));
       console.log(`[HEARTBEAT] slot=${data.slot ?? "NONE"} sent=${data.sent ?? false} reason=${data.reason ?? "unknown"}`);
     } catch (e) {
+      // Not recorded as sent: the next tick inside the window retries, and the window itself bounds the retries.
       if (!shuttingDown) console.warn(`[HEARTBEAT:ERROR] ${e.message}`);
     }
   };

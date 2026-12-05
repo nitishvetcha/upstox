@@ -9,6 +9,7 @@ import { atmRow, buildLabAnalysis } from "./premium.ts";
 import type { LabProfile } from "./profiles.ts";
 import type { Snapshot } from "../types.ts";
 import type { PaperTrade } from "../paperTypes.ts";
+import { opportunityStatusForTrade } from "../services/paperOpportunitySync.ts";
 
 const M = new Date("2026-10-05T07:00:00Z"); // 12:30 IST
 const CAP = 500_000;
@@ -64,9 +65,17 @@ describe("live lab exits: lab-candle-5m", () => {
     assert.equal(armed.stopLoss, trade.entryPrice, "the stop trails to entry once the mark reaches +1R");
     const closed = tickTrade(engine, trade.id, at(2), trade.entryPrice - 0.5);
     assert.equal(closed.status, "STOPPED_OUT");
-    // Live labels every stop-out STOP_LOSS, the trailed one included. simulate.ts labels this case BREAKEVEN_STOP.
-    // The label gap is a reporting decision, see the final report. The exit itself is correct: the stop sat at entry.
-    assert.equal(closed.exitReason, "STOP_LOSS");
+    // A stop that trailed to entry is labelled BREAKEVEN_STOP, the same label simulate.ts gives this case.
+    assert.equal(closed.exitReason, "BREAKEVEN_STOP");
+  });
+
+  it("a breakeven stop-out still syncs to STOP_HIT, the status every stop-out gets", () => {
+    const { engine, trade } = openLab("lab-candle-5m");
+    const risk = trade.entryPrice - trade.stopLoss;
+    tickTrade(engine, trade.id, at(1), trade.entryPrice + risk + 0.5);
+    const closed = tickTrade(engine, trade.id, at(2), trade.entryPrice - 0.5);
+    assert.equal(closed.exitReason, "BREAKEVEN_STOP");
+    assert.equal(opportunityStatusForTrade(closed), "STOP_HIT");
   });
 
   it("nothing closes before 25 minutes; the 25-minute tick closes TIME_EXIT_25M", () => {

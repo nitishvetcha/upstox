@@ -14,6 +14,12 @@ type Pick = {
   corporateActions: { upcoming: { name: string; expiryDate: string }[] };
   dataQuality: { partial: boolean; missing: string[] };
   proof?: { profitCagr3y: number | null; roe: number | null; roce: number | null; liabToEquity: number | null; multiYear: string; ltpVs200: "ABOVE" | "BELOW" | null; goldenCross: boolean | null };
+  // Optional: snapshots saved before the model existed carry none.
+  model?: {
+    directionLabel: string; horizon: { bucket: string };
+    targets: { conservative: number; base: number; invalidation: number; expectedMovePct: number } | null;
+    basis: string;
+  } | null;
 };
 type Snapshot = { weekKey: string; generatedAt: string; status: string; screened: number; stage1Passed: number; evaluated: number; picks: Pick[] } | null;
 type Holding = {
@@ -29,6 +35,7 @@ const inr = (n: number | null) => (n == null ? "—" : `₹${n.toLocaleString("e
 const verdictTone = (v: string) =>
   v === "CORE_ACCUMULATE" ? "border-emerald-500/50 text-emerald-300" : v === "ACCUMULATE_ON_DIPS" ? "border-sky-500/50 text-sky-300" : v === "POSITIONAL_ONLY" ? "border-amber-500/50 text-amber-300" : v === "WATCHLIST_DOWNTREND" ? "border-zinc-500/60 text-zinc-300" : "border-rose-500/50 text-rose-300";
 const pctText = (n: number | null) => (n == null ? "—" : `${n.toFixed(1)}%`);
+const signedPct = (n: number) => `${n > 0 ? "+" : ""}${n.toFixed(1)}%`;
 
 // Plain-English proof: the multi-year, return, leverage and trend evidence behind the verdict.
 function ProofBullets({ proof }: { proof: NonNullable<Pick["proof"]> }) {
@@ -64,10 +71,27 @@ function PickCard({ p, onSave, saving }: { p: Pick; onSave?: (p: Pick) => void; 
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className={`rounded border px-2 py-1 text-xs ${verdictTone(p.verdict)}`}>{p.verdict.replace(/_/g, " ")}</span>
-          <span className="rounded border border-zinc-700 px-2 py-1 font-mono text-xs text-zinc-200">{p.score}/100</span>
+          {p.model ? <span className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-200">{p.model.directionLabel}</span> : null}
+          <span title="Ranking aid from fundamentals, valuation and technicals. Not a probability of gain." className="rounded border border-zinc-700 px-2 py-1 font-mono text-xs text-zinc-200">Conviction {p.score}/100</span>
         </div>
       </div>
       <p className="mt-2 text-sm text-zinc-300">Holding horizon: <span className="font-semibold text-zinc-100">{horizonDisplay(p.horizon.label)}</span></p>
+      {p.model ? (
+        <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-zinc-500">Model estimate from ATR and structural levels. Not a forecast or a guarantee.</span>
+            <span className="font-semibold text-zinc-100">{p.model.directionLabel} · expected {p.model.horizon.bucket}</span>
+          </div>
+          {p.model.targets ? (
+            <dl className="mt-2 grid gap-2 sm:grid-cols-3">
+              <div><dt className="text-zinc-500">Conservative target</dt><dd className="font-mono text-zinc-200">{inr(p.model.targets.conservative)}</dd></div>
+              <div><dt className="text-zinc-500">Base expected target</dt><dd className="font-mono text-zinc-200">{inr(p.model.targets.base)} ({signedPct(p.model.targets.expectedMovePct)})</dd></div>
+              <div><dt className="text-zinc-500">Downside invalidation</dt><dd className="font-mono text-zinc-200">{inr(p.model.targets.invalidation)}</dd></div>
+            </dl>
+          ) : null}
+          <p className="mt-2 text-zinc-400">{p.model.basis}</p>
+        </div>
+      ) : null}
 
       {/* Entry & position plan */}
       <div className="mt-3 grid gap-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 text-xs sm:grid-cols-2 lg:grid-cols-4">

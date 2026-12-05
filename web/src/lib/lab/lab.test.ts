@@ -178,6 +178,29 @@ describe("simulateLabSignal", () => {
     assert.equal(scalp?.exitReason, "TIME_EXIT_8M");
     assert.equal(scalp?.minutesHeld, 8);
   });
+
+  it("fills a stop at the bar open when the bar gaps through it, not at the stop level", () => {
+    // The 10:10 bar closes at +1R and arms the breakeven stop at 100. The 10:15 bar opens at 99.5, through that stop.
+    const armed = after([[100.5, 99.8, 100.2], [101.2, 100.1, 101]], 5);
+    const be = simulateLabSignal(signal("lab-candle-5m"), [...armed, bar(615, 99.5, 99.8, 99.2, 99.6, 1)], 5);
+    assert.equal(be?.exitReason, "BREAKEVEN_STOP");
+    assert.equal(be?.exitPrice, 99.5, "a gap fills at the open, never at the better 100 stop level");
+    assert.equal(be?.grossR, -0.5);
+
+    // The initial stop at 99: a bar opening at 98.5 fills at 98.5, a 1.5R loss, not the 1R stop.
+    const initial = simulateLabSignal(signal("lab-candle-5m"), [bar(600, 99.5, 100.2, 99.8, 100, 1), bar(605, 98.5, 98.8, 98, 98.4, 1)], 5);
+    assert.equal(initial?.exitReason, "STOP_LOSS");
+    assert.equal(initial?.exitPrice, 98.5);
+    assert.equal(initial?.grossR, -1.5);
+  });
+
+  it("keeps the stop level when a bar opens above the stop and trades through it", () => {
+    const armed = after([[100.5, 99.8, 100.2], [101.2, 100.1, 101]], 5);
+    const dip = simulateLabSignal(signal("lab-candle-5m"), [...armed, bar(615, 100.3, 100.4, 99.6, 99.8, 1)], 5);
+    assert.equal(dip?.exitReason, "BREAKEVEN_STOP");
+    assert.equal(dip?.exitPrice, 100, "no gap, so the stop fills at its level");
+    assert.equal(dip?.grossR, 0);
+  });
 });
 
 describe("intradayTimeExit by profile", () => {

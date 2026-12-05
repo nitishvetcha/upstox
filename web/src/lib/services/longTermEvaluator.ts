@@ -3,6 +3,7 @@
 import type { DailyBar } from "../stockV2/swingV1.ts";
 import { roundTripDeliveryCharges } from "../stockV2/risk.ts";
 import type { CorporateAction, FundamentalsBundle, Hist } from "./longTermFundamentals.ts";
+import { buildLongTermModel, type LongTermModel } from "./longTermTargets.ts";
 
 export const DEFAULT_LONG_TERM_CAPITAL = 25_000;
 export const MAX_FUNDAMENTALS = 48;
@@ -41,6 +42,7 @@ export interface LongTermResult {
   verdict: Verdict;
   proof: LongTermProof;
   horizon: { code: Horizon; label: string; reasons: string[] };
+  model: LongTermModel; // directional model estimate: direction, horizon bucket and ATR / structural levels
   subscores: { fundamentals: number | null; valuation: number | null; technicals: number };
   technicals: { ltp: number | null; sma50: number | null; sma200: number | null; high52w: number | null; low52w: number | null; atr14: number | null };
   valuation: { pe: number | null; sectorPe: number | null; pb: number | null; sectorPb: number | null; verdict: string };
@@ -273,6 +275,9 @@ export function evaluateLongTerm(input: LongTermInput): LongTermResult {
   const fundPts = f ? scoreFundamentals(f, missing) : null;
   const val = f ? scoreValuation(f, missing) : { points: 0, pe: null, sectorPe: null, pb: null, sectorPb: null, verdict: "Unknown (no fundamentals)" };
   const tech = scoreTechnicals(ltp, bars);
+  const model = buildLongTermModel({
+    bars, ltp, atr: tech.atr14, sma50: tech.sma50, sma200: tech.sma200, sma50TwentyAgo: sma(bars.slice(0, -20), 50),
+  });
   const score = Math.round((fundPts ?? 0) + val.points + tech.points);
 
   const h = horizonFor(fundPts, val.points, tech.points, ltp, tech.sma200);
@@ -331,6 +336,7 @@ export function evaluateLongTerm(input: LongTermInput): LongTermResult {
     verdict: guard.verdict,
     proof,
     horizon: { code: h.code, label: HORIZON_LABEL[h.code], reasons: [...h.reasons, ...guard.notes] },
+    model,
     subscores: { fundamentals: fundPts, valuation: f ? val.points : null, technicals: tech.points },
     technicals: { ltp, sma50: tech.sma50, sma200: tech.sma200, high52w: tech.high52w, low52w: tech.low52w, atr14: tech.atr14 },
     valuation: { pe: val.pe, sectorPe: val.sectorPe, pb: val.pb, sectorPb: val.sectorPb, verdict: val.verdict },

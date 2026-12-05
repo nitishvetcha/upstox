@@ -188,6 +188,15 @@ describe("Phase 2.3.16 Hardening Verification Suite", () => {
       assert.match(res.reason!, /No strike row found/);
     });
 
+    it("fails closed when two rows share a strike (two expiries in one chain): never prices from the other row", () => {
+      const row = snap.chain.find((r) => r.strike === atmStrike)!;
+      const otherExpiry = { ...row, call: { ...row.call, instrumentKey: `NSE_FO|NIFTY03NOV${atmStrike}CE`, ltp: row.call.ltp + 40 } };
+      const mixed = { ...snap, chain: [...snap.chain, otherExpiry] };
+      const res = matchLegQuote(mixed, tradeRef, { strike: atmStrike, type: "CE" });
+      assert.equal(res.quote, undefined);
+      assert.match(res.reason!, /Ambiguous: 2 rows for strike/);
+    });
+
     it("rejects quote when instrumentKey mismatches", () => {
       const res = matchLegQuote(snap, tradeRef, {
         strike: atmStrike,
