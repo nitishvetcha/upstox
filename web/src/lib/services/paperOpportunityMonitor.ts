@@ -181,16 +181,12 @@ export function applyEndOfDay(opp: PaperOpportunity, now = new Date()): EvalResu
   return { transitioned: true, toStatus, reason, mfe: opp.mfe ?? 0, mae: opp.mae ?? 0 };
 }
 
-// An unlinked option past its expiry with no verified LIVE quote closes EOD_UNPRICED. Waiting is pointless: the chain
-// stops listing an expired contract, so the trade stayed OPEN forever. Closed with no price, it stays out of win/loss
-// statistics, the same as every other unpriced close.
-export function closeExpiredUnpriced(opp: PaperOpportunity, now = new Date()): EvalResult | null {
-  const stored = getPaperOpportunity(opp.id) ?? opp;
-  if (stored.status !== "OPEN" || stored.instrumentType !== "OPTION" || stored.openedPaperTradeId || !stored.expiry) return null;
-  if (now < expiryInstant(stored.expiry, isCommodityId(stored.underlying.toLowerCase()))) return null;
-
+// An unlinked option past its expiry closes EOD_UNPRICED with no exit price, whether or not a LIVE quote arrived. The
+// contract no longer trades, so a quote stamped after expiry is not a fill. Waiting was pointless too: the chain stops
+// listing an expired contract, so the trade stayed OPEN forever. Closed with no price, it stays out of win/loss statistics.
+function closeUnpricedAtExpiry(stored: PaperOpportunity, now: Date): EvalResult {
   const timestamp = now.toISOString();
-  const reason = `expired at ${stored.expiry} with no verified LIVE price: closed unpriced`;
+  const reason = `expired at ${stored.expiry}: closed unpriced, the contract no longer trades`;
   const event: PaperOpportunityEvent = {
     id: `${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
     opportunityId: stored.id,
@@ -218,6 +214,13 @@ export function closeExpiredUnpriced(opp: PaperOpportunity, now = new Date()): E
   return { transitioned: true, toStatus: "EOD_UNPRICED", reason, mfe: stored.mfe ?? 0, mae: stored.mae ?? 0 };
 }
 
+export function closeExpiredUnpriced(opp: PaperOpportunity, now = new Date()): EvalResult | null {
+  const stored = getPaperOpportunity(opp.id) ?? opp;
+  if (stored.status !== "OPEN" || stored.instrumentType !== "OPTION" || stored.openedPaperTradeId || !stored.expiry) return null;
+  if (!isExpired(stored, now.toISOString())) return null;
+  return closeUnpricedAtExpiry(stored, now);
+}
+
 // ── Main evaluate ─────────────────────────────────────────────────────────────
 
 export function evaluatePaperOpportunity(
@@ -236,6 +239,8 @@ export function evaluatePaperOpportunity(
   }
 
   const { currentPrice, source = "LIVE", timestamp = new Date().toISOString() } = input;
+  // An expired unlinked option closes unpriced, so a LIVE quote stamped after expiry never becomes its exit.
+  if (opp.instrumentType === "OPTION" && isExpired(opp, timestamp)) return closeUnpricedAtExpiry(opp, new Date(timestamp));
   const currentUnderlying = input.currentUnderlying ?? null;
 
   const newMfe = r2(Math.max(opp.mfe ?? 0, calcMfe(opp, currentPrice)));

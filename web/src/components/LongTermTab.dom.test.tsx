@@ -42,7 +42,7 @@ function pick(overrides: Record<string, unknown>) {
 // The numbers agree with the model: base = LTP + 3 ATR = 1060 (+6.0%), invalidation = LTP - 2 ATR = 960.
 const increase = pick({
   model: {
-    directionLabel: "Increase", horizon: { bucket: "6–12 months" },
+    directionLabel: "Increase", horizon: { bucket: "6–12 months", basis: "ATR_DISTANCE" },
     targets: { conservative: 1040, base: 1060, invalidation: 960, expectedMovePct: 6 },
     basis: "Base is 3 ATR above price. Conservative is confirmed resistance when it sits inside that base, else 1.5 ATR. Invalidation is confirmed support within 3 ATR below price, else 2 ATR below.",
   },
@@ -50,7 +50,7 @@ const increase = pick({
 const sideways = pick({
   symbol: "SIDE",
   model: {
-    directionLabel: "Sideways-Hold", horizon: { bucket: "12–24 months" }, targets: null,
+    directionLabel: "Sideways-Hold", horizon: { bucket: "12–24 months", basis: "UNAVAILABLE" }, targets: null,
     basis: "Sideways-Hold: no directional target. The confirmed pivots mark the range to watch.",
   },
 });
@@ -88,7 +88,10 @@ test("a pick with a model shows its direction, labelled targets, and conviction 
   const card = cards(container)[0];
   assert.ok(card, "one card is rendered");
   assert.ok(spanTexts(card).includes("Increase"), "direction badge");
-  assert.ok(spanTexts(card).includes("Increase · expected 6–12 months"), "model header with direction and horizon bucket");
+  assert.ok(spanTexts(card).includes("6–12 months"), "the model horizon bucket is the one horizon shown");
+  assert.doesNotMatch(card.textContent ?? "", /Holding horizon/, "no second, verdict-based horizon beside the model's");
+  assert.doesNotMatch(card.textContent ?? "", /Insufficient history/, "a model with a measured horizon shows no default note");
+  assert.match(card.querySelector("details")?.textContent ?? "", /Base is 3 ATR above price/, "how the levels are set sits behind a toggle");
   assert.match(card.textContent ?? "", /Model estimate from ATR and structural levels\. Not a forecast or a guarantee\./);
   assert.deepEqual(labelledValues(card), {
     "Conservative target": "₹1,040",
@@ -108,11 +111,15 @@ test("a Sideways-Hold pick shows no target figures, and a snapshot saved before 
   const legacyCard = cards(container)[1];
   assert.ok(sidewaysCard, "sideways card is rendered");
   assert.ok(legacyCard, "legacy card is rendered");
-  assert.ok(spanTexts(sidewaysCard).includes("Sideways-Hold · expected 12–24 months"), "model header");
+  assert.ok(spanTexts(sidewaysCard).includes("12–24 months"), "model horizon bucket");
   assert.deepEqual(labelledValues(sidewaysCard), {});
   assert.match(sidewaysCard.textContent ?? "", /Sideways-Hold: no directional target\./);
+  const note = Array.from(sidewaysCard.querySelectorAll("p")).find((el) => el.textContent === "Insufficient history — default horizon");
+  assert.ok(note, "an UNAVAILABLE horizon says it is the default");
+  assert.match(note.className, /text-zinc-500/, "the note is muted");
   assert.equal(legacyCard.querySelector("h3")?.textContent, "OLD");
   assert.doesNotMatch(legacyCard.textContent ?? "", /Model estimate/);
   assert.equal(legacyCard.querySelectorAll("dt").length, 0);
+  assert.match(legacyCard.textContent ?? "", /Holding horizon:/, "a snapshot without a model keeps its verdict horizon, its only one");
   await act(async () => root.unmount());
 });

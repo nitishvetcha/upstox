@@ -1,22 +1,15 @@
 "use client";
 // Save and review picks. Every entry is labelled. Unvalidated picks are shown as NOT VALIDATED.
 // Filtering only hides rows; it never changes what a pick says.
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle,
   Bookmark,
-  Calculator,
-  Check,
   CheckCircle2,
   Clock,
   Filter,
-  Info,
-  Pencil,
   Plus,
   RefreshCw,
   Shield,
-  Trash2,
-  TrendingUp,
   X,
 } from "lucide-react";
 import {
@@ -29,7 +22,6 @@ import {
 } from "@/lib/savedPickFilter";
 import { SavedPickCalculator } from "@/components/SavedPickCalculator";
 import { analyzeSavedPick, type PickLiveAnalysis } from "@/lib/savedPickAnalytics";
-import { impliedStopPct, recalcSwingLevels, SWING_DEFAULT_STOP_PCT } from "@/lib/levelRecalc";
 import { istToday } from "@/lib/time";
 import { PickControls, ZoneAction, ZoneBar, ZoneLivePnl, ZoneStockTime, type PickZoneProps } from "@/components/SavedPickZones";
 import { computePositionPnl, extractSwingPickMeta, isCautionWatch } from "@/lib/savedPickDisplay";
@@ -68,7 +60,7 @@ function fmtIstDateTime(iso: string | null | undefined): { date: string; time: s
 }
 
 const FIELD =
-  "rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-sky-500 focus:outline-none transition-colors";
+  "rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-sky-500 focus:outline-none transition-colors";
 
 type VerdictFilter = "ALL" | "KEEP" | "CAUTION" | "BOOK_PROFIT" | "TIME_EXIT" | "REMOVE";
 
@@ -423,7 +415,7 @@ export default function SavedPicksPage() {
   };
 
   return (
-    <div className="mx-auto max-w-[90rem] space-y-6 p-4 sm:p-6 lg:p-8">
+    <div className="mx-auto max-w-360 space-y-6 p-4 sm:p-6 lg:p-8">
       {/* Page Header */}
       <header className="app-surface flex flex-wrap items-end justify-between gap-5 rounded-2xl p-5 sm:p-6">
         <div className="max-w-2xl">
@@ -718,7 +710,7 @@ export default function SavedPicksPage() {
         {/* Detailed Dropdown Filters */}
         <div className="flex flex-wrap items-center gap-2" role="search" aria-label="Filter saved picks">
           <input
-            className={`${FIELD} min-w-[200px] flex-1`}
+            className={`${FIELD} min-w-50 flex-1`}
             aria-label="Search saved picks"
             placeholder="Search instrument symbol or note…"
             value={filter.query}
@@ -773,7 +765,7 @@ export default function SavedPicksPage() {
             type="button"
             onClick={retry}
             disabled={loading}
-            className="min-h-[36px] rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1 text-xs text-zinc-200 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="min-h-9 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1 text-xs text-zinc-200 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Retry
           </button>
@@ -834,11 +826,6 @@ export default function SavedPicksPage() {
           const meta = extractSwingPickMeta(p, analysis.livePrice);
           const posPnl = computePositionPnl(p, analysis, meta.qty);
           const isLong = p.direction === "LONG";
-          const isCaution = isCautionWatch(analysis);
-          const verdictTone = analysis.verdict === "BOOK_PROFIT" || (analysis.verdict === "KEEP" && !isCaution)
-            ? "border-emerald-800/70 bg-emerald-950/25 text-emerald-300"
-            : analysis.verdict === "REMOVE" ? "border-red-800/70 bg-red-950/25 text-red-300"
-            : "border-amber-800/70 bg-amber-950/25 text-amber-300";
           const isEditing = editingFillId === p.id;
           const isCompleted = p.isCompleted || isPickCompleted(p);
           const isIntraday = p.isIntraday ?? isIntradayPick(p);
@@ -872,7 +859,7 @@ export default function SavedPicksPage() {
 
       {/* Desktop table preserves dense comparison for larger screens. */}
       <div className="relative hidden overflow-x-auto rounded-2xl border border-zinc-800 bg-zinc-950/80 shadow-xl lg:block">
-        <table className="w-full min-w-[800px] text-left text-xs sm:text-sm">
+        <table className="w-full min-w-200 text-left text-xs sm:text-sm">
           <thead className="bg-zinc-900/90 text-zinc-400 text-[11px] uppercase tracking-wider border-b border-zinc-800">
             <tr>
               <th className="px-4 py-3">Stock &amp; Time</th>
@@ -978,9 +965,12 @@ export default function SavedPicksPage() {
           <p>
             Showing {visible.length} of {picks.length} saved picks{filtering ? " (filtered)" : ""}.
           </p>
-          <p className="text-[11px] text-zinc-400">
-            Probability is calculated using risk-neutral boundary hitting mechanics relative to Entry, Stop Loss, and Target 1.
-          </p>
+          <details className="text-[11px] text-zinc-400">
+            <summary className="cursor-pointer hover:text-zinc-200">How probability is estimated</summary>
+            <p className="mt-1">
+              Probability is calculated using risk-neutral boundary hitting mechanics relative to Entry, Stop Loss, and Target 1.
+            </p>
+          </details>
         </div>
       )}
     </div>

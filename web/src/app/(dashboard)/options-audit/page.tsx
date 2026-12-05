@@ -52,7 +52,7 @@ export default async function OptionsAuditPage({ searchParams }: { searchParams?
         </div>
       )}
       <Card className="overflow-x-auto p-3">
-        <table className="w-full min-w-[1000px] text-xs">
+        <table className="w-full min-w-250 text-xs">
           <thead className="text-left text-zinc-500"><tr>
             {["Index", "Verdict", "Collection progress", "Rounds ok / err / skip", "Mapping", "Fresh (≤60 s)", "Price agree (≤2%)", "Chain IV vs fresh", "Missing quotes", "Last good round"].map((h) => <th key={h} className="p-2 font-medium">{h}</th>)}
           </tr></thead>
@@ -64,7 +64,7 @@ export default async function OptionsAuditPage({ searchParams }: { searchParams?
                 <div className="mb-1 h-1.5 w-24 rounded bg-zinc-800" aria-hidden><div className="h-1.5 rounded bg-sky-500" style={{ width: `${Math.min(100, (i.sessionsWithEnoughRounds / MIN_SESSIONS) * 100)}%` }} /></div>
                 {i.sessionsWithEnoughRounds} / {MIN_SESSIONS} <span className="text-zinc-500">({i.sessions} seen)</span>
                 <div className="text-zinc-500">today {i.roundsToday}/{MIN_ROUNDS_PER_SESSION} rounds</div>
-                <div className="text-[10px] text-zinc-600">collection progress, not a pass</div></td>
+                <div className="text-[10px] text-zinc-500">collection progress, not a pass</div></td>
               <td className="p-2 font-mono">{i.roundsSucceeded} / <span className={i.roundsErrored ? "text-red-300" : ""}>{i.roundsErrored}</span> / <span className={i.roundsSkipped ? "text-amber-300" : ""}>{i.roundsSkipped}</span>
                 <div className="text-zinc-500">failed {pct(i.failedRoundShare)} (max {pct(MAX_FAILED_ROUND_SHARE)})</div></td>
               <td className="p-2">{i.mappingPass === null ? <StatusPill status="unknown">not run</StatusPill> : i.mappingPass ? <StatusPill status="ok">pass</StatusPill> : <StatusPill status="error">fail</StatusPill>}</td>

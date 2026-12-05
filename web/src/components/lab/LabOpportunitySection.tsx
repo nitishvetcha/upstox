@@ -1,6 +1,7 @@
 import { listPaperOpportunities, isFixture, type PaperOpportunity } from "@/lib/services/paperOpportunityStore";
 import { isLabProfile, labRuleSummary, profileOf } from "@/lib/lab/profiles";
 import { chartModel, recordBadge, type ProfileFilter } from "@/lib/lab/present";
+import { numText } from "@/lib/displayNumbers";
 import { LabIntradayChart } from "./LabIntradayChart";
 
 const MAX_CARDS = 20;
@@ -12,10 +13,11 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
     (o) => !isFixture(o) && isLabProfile(profileOf(o)) && (filter === "all" || profileOf(o) === filter),
   );
   const newest = [...records].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, MAX_CARDS);
+  const count = records.length > MAX_CARDS ? `newest ${MAX_CARDS} of ${records.length}` : String(records.length);
   return (
     <section aria-label="Strategy Lab recommendations" className="space-y-4">
       <h2 className="text-lg font-semibold text-zinc-100">
-        Strategy Lab recommendations <span className="text-sm font-normal text-zinc-500">({records.length})</span>
+        Strategy Lab recommendations <span className="text-sm font-normal text-zinc-500">({count})</span>
       </h2>
       {newest.length === 0 ? (
         <p className="text-sm text-zinc-500">No lab signals recorded yet.</p>
@@ -25,6 +27,15 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
     </section>
   );
 }
+
+// A premium in rupees, or a dash when it is missing.
+const rupees = (n: number | null | undefined) => (typeof n === "number" && Number.isFinite(n) ? `₹${numText(n)}` : "—");
+
+// IST clock time for an ISO timestamp, or a dash when it cannot be read.
+const istClock = (iso: string) => {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? `${new Date(t).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false })} IST` : "—";
+};
 
 function LabCard({ opp }: { opp: PaperOpportunity }) {
   const badge = recordBadge(opp) ?? "Strategy Lab";
@@ -37,7 +48,7 @@ function LabCard({ opp }: { opp: PaperOpportunity }) {
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <span className="font-semibold text-zinc-100">{label}</span>{" "}
-          <span className="text-xs text-zinc-400">{opp.direction}</span>
+          <span className="text-xs text-zinc-400">{side}</span>
         </div>
         <div className="flex flex-wrap gap-2">
           <span className="rounded bg-sky-500/15 px-2 py-0.5 text-xs font-semibold text-sky-200">{badge}</span>
@@ -45,10 +56,10 @@ function LabCard({ opp }: { opp: PaperOpportunity }) {
         </div>
       </header>
       <dl className="mt-3 grid grid-cols-2 gap-2 text-sm text-zinc-300 sm:grid-cols-4">
-        <div>Premium entry: <span className="font-medium">₹{opp.entry}</span></div>
-        <div>Premium stop: <span className="font-medium">₹{opp.stop}</span></div>
-        <div>Premium T1: <span className="font-medium">₹{opp.target1}</span></div>
-        <div>Signal: <span className="font-medium">{new Date(opp.createdAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" })}</span></div>
+        <div><dt className="text-xs text-zinc-500">Premium entry</dt><dd className="font-medium">{rupees(opp.entry)}</dd></div>
+        <div><dt className="text-xs text-zinc-500">Premium stop</dt><dd className="font-medium">{rupees(opp.stop)}</dd></div>
+        <div><dt className="text-xs text-zinc-500">Premium T1</dt><dd className="font-medium">{rupees(opp.target1)}</dd></div>
+        <div><dt className="text-xs text-zinc-500">Signal</dt><dd className="font-medium">{istClock(opp.createdAt)}</dd></div>
       </dl>
       <p className="mt-2 text-xs text-zinc-500">{labRuleSummary(profile)}</p>
       {opp.labMeta && (

@@ -1,8 +1,6 @@
 import { listPaperOpportunities, isFixture } from "@/lib/services/paperOpportunityStore";
 import type { PaperOpportunity, PaperStatus } from "@/lib/services/paperOpportunityStore";
 import { listSessionRecords, buildMultiSessionSummary } from "@/lib/services/sessionEvidenceStore";
-import { marketStatus } from "@/lib/services/liveSessionController";
-import { evidenceAuthStatus, tokenStatus, verifyCurrentCredentialCached } from "@/lib/services/upstoxAuth";
 import { listCollectionRuns } from "@/lib/services/liveOpportunityCollector";
 import { listMonitorRuns } from "@/lib/services/paperTradeMonitorRunner";
 import { monitoringView } from "@/lib/opportunityMonitoring";
@@ -10,215 +8,190 @@ import { ProfileFilterBar } from "@/components/lab/ProfileFilterBar";
 import { matchesProfileFilter, parseProfileFilter, recordBadge } from "@/lib/lab/present";
 import { profileOf } from "@/lib/lab/profiles";
 
-const STATUS_COLORS: Record<PaperStatus, string> = {
-  OPEN:         "bg-blue-100 text-blue-800",
-  TARGET1_HIT:  "bg-green-100 text-green-800",
-  TARGET2_HIT:  "bg-emerald-100 text-emerald-800",
-  STOP_HIT:     "bg-red-100 text-red-800",
-  EXPIRED:      "bg-gray-100 text-gray-700",
-  INVALIDATED:  "bg-orange-100 text-orange-800",
-  EOD_EXIT:     "bg-purple-100 text-purple-800",
-  TIME_EXIT_45M: "bg-purple-100 text-purple-800",
-  TIME_EXIT_25M: "bg-purple-100 text-purple-800",
-  TIME_EXIT_8M:  "bg-purple-100 text-purple-800",
-  MANUAL_CLOSE: "bg-sky-100 text-sky-800",
-  EOD_UNPRICED: "bg-amber-100 text-amber-800",
+// Dark-theme tones: one hue per outcome family, so a column scans by colour as well as by its label.
+const STATUS_TONE: Record<PaperStatus, string> = {
+  OPEN: "border-sky-500/40 bg-sky-500/10 text-sky-300",
+  TARGET1_HIT: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300",
+  TARGET2_HIT: "border-emerald-400/50 bg-emerald-500/20 text-emerald-200",
+  STOP_HIT: "border-red-500/40 bg-red-500/10 text-red-300",
+  EXPIRED: "border-zinc-600 bg-zinc-800 text-zinc-300",
+  INVALIDATED: "border-orange-500/40 bg-orange-500/10 text-orange-300",
+  EOD_EXIT: "border-violet-500/40 bg-violet-500/10 text-violet-300",
+  TIME_EXIT_45M: "border-violet-500/40 bg-violet-500/10 text-violet-300",
+  TIME_EXIT_25M: "border-violet-500/40 bg-violet-500/10 text-violet-300",
+  TIME_EXIT_8M: "border-violet-500/40 bg-violet-500/10 text-violet-300",
+  MANUAL_CLOSE: "border-zinc-600 bg-zinc-800 text-zinc-200",
+  EOD_UNPRICED: "border-amber-500/40 bg-amber-500/10 text-amber-300",
 };
 
 const STATUS_LABEL: Record<PaperStatus, string> = {
-  OPEN:         "OPEN",
-  TARGET1_HIT:  "T1 HIT",
-  TARGET2_HIT:  "T2 HIT",
-  STOP_HIT:     "STOP HIT",
-  EXPIRED:      "EXPIRED",
-  INVALIDATED:  "INVALIDATED",
-  EOD_EXIT:     "EOD EXIT",
+  OPEN: "OPEN",
+  TARGET1_HIT: "T1 HIT",
+  TARGET2_HIT: "T2 HIT",
+  STOP_HIT: "STOP HIT",
+  EXPIRED: "EXPIRED",
+  INVALIDATED: "INVALIDATED",
+  EOD_EXIT: "EOD EXIT",
   TIME_EXIT_45M: "45M TIME EXIT",
   TIME_EXIT_25M: "25M TIME EXIT",
-  TIME_EXIT_8M:  "8M TIME EXIT",
+  TIME_EXIT_8M: "8M TIME EXIT",
   MANUAL_CLOSE: "MANUAL CLOSE",
   EOD_UNPRICED: "EOD UNPRICED",
 };
 
-function fmt(v: number | null | undefined, decimals = 2, prefix = ""): string {
-  if (v == null || !Number.isFinite(v)) return "—"; // older records lack some fields (undefined)
-  return `${prefix}${v.toFixed(decimals)}`;
+// A missing or non-finite number reads as a dash, never NaN or undefined. Older records lack some fields.
+function fmt(v: number | null | undefined, decimals = 2, prefix = "", suffix = ""): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  return `${prefix}${v.toFixed(decimals)}${suffix}`;
 }
 
-function StatusBadge({ status }: { status: PaperStatus }) {
+// Wall-clock time in IST for a stored ISO timestamp; a dash when the record lacks it.
+function istClock(iso: string | null | undefined): string {
+  const t = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(t) ? new Date(t).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }) : "—";
+}
+
+function instrumentLabel(o: PaperOpportunity): string {
+  return o.optionType
+    ? [o.underlying, o.strike, o.optionType].filter((x) => x != null && x !== "").join(" ")
+    : (o.symbol ?? o.underlying);
+}
+
+const rTone = (r: number | null | undefined) => ((r ?? 0) > 0 ? "text-emerald-400" : (r ?? 0) < 0 ? "text-red-400" : "text-zinc-200");
+
+function StatusTag({ status }: { status: PaperStatus }) {
   return (
-    <span className={`px-2 py-0.5 rounded text-xs font-semibold ${STATUS_COLORS[status]}`}>
-      {STATUS_LABEL[status]}
+    <span className={`inline-flex items-center whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-semibold tracking-wide ${STATUS_TONE[status] ?? STATUS_TONE.EXPIRED}`}>
+      {STATUS_LABEL[status] ?? String(status ?? "—").replace(/_/g, " ")}
     </span>
   );
 }
 
-function StatusBanner({
-  mStatus,
-  authStatus,
-  sessionsCount,
-  lastCollect,
-  lastMonitor,
-}: {
-  mStatus: string;
-  authStatus: string;
-  sessionsCount: number;
-  lastCollect: string | null;
-  lastMonitor: string | null;
-}) {
-  const isConn = authStatus === "CONNECTED";
+function Cell({ label, value, valueClass = "text-zinc-100" }: { label: string; value: string; valueClass?: string }) {
   return (
-    <div className="app-surface mb-6 grid grid-cols-2 gap-3 rounded-2xl p-4 text-sm sm:grid-cols-5">
-      <div>
-        <div className="text-neutral-500 font-medium">Market Status</div>
-        <div className={`text-sm font-bold ${mStatus === "OPEN" ? "text-green-600" : "text-amber-600"}`}>
-          {mStatus}
-        </div>
-      </div>
-      <div>
-        <div className="text-neutral-500 font-medium">Upstox Auth</div>
-        <div className={`text-sm font-bold ${isConn ? "text-green-600" : "text-red-600"}`}>
-          {authStatus}
-        </div>
-      </div>
-      <div>
-        <div className="text-neutral-500 font-medium">Distinct Sessions</div>
-        <div className="text-sm font-bold">{sessionsCount}</div>
-      </div>
-      <div>
-        <div className="text-neutral-500 font-medium">Last Collection</div>
-        <div className="text-sm font-medium">{lastCollect ? lastCollect.slice(11, 19) : "—"}</div>
-      </div>
-      <div>
-        <div className="text-neutral-500 font-medium">Last Monitor</div>
-        <div className="text-sm font-medium">{lastMonitor ? lastMonitor.slice(11, 19) : "—"}</div>
-      </div>
+    <div className="min-w-0">
+      <dt className="text-[11px] uppercase tracking-wider text-zinc-500">{label}</dt>
+      <dd className={`mt-0.5 wrap-break-word font-mono text-sm font-semibold ${valueClass}`}>{value}</dd>
     </div>
   );
 }
 
 function MultiSessionCard({ summary }: { summary: ReturnType<typeof buildMultiSessionSummary> }) {
   return (
-    <div className="app-surface mb-6 rounded-2xl p-5">
-      <div className="flex items-center justify-between mb-3">
-        <h2 className="text-sm font-semibold text-neutral-500">Multi-Session Evidence Summary</h2>
-        <span className="text-xs px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold">
-          {summary.sampleSizeLabel}
-        </span>
+    <section className="app-surface mb-6 rounded-2xl p-5">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-300">
+          Evidence summary <span className="normal-case tracking-normal text-zinc-500">· exec-v1 only</span>
+        </h2>
+        <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-xs font-semibold text-sky-300">{summary.sampleSizeLabel}</span>
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center mb-4">
-        <div>
-          <div className="text-xl font-bold">{summary.distinctSessions}</div>
-          <div className="text-xs text-neutral-500">Sessions Recorded</div>
-        </div>
-        <div>
-          <div className="text-xl font-bold">{summary.totalCreated}</div>
-          <div className="text-xs text-neutral-500">Paper Trades Created</div>
-        </div>
-        <div>
-          <div className="text-xl font-bold text-green-600">{summary.wins}</div>
-          <div className="text-xs text-neutral-500">Wins (T1/T2)</div>
-        </div>
-        <div>
-          <div className="text-xl font-bold text-red-600">{summary.losses}</div>
-          <div className="text-xs text-neutral-500">Losses</div>
-        </div>
-      </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-neutral-600 dark:text-neutral-400">
-        <div>Win Rate: <span className="font-semibold">{summary.winRate != null && Number.isFinite(summary.winRate) ? `${(summary.winRate * 100).toFixed(0)}%` : "—"}</span></div>
-        <div>Avg R: <span className="font-semibold">{fmt(summary.averageR)}</span></div>
-        <div>Expectancy: <span className="font-semibold">{fmt(summary.expectancyR)}</span></div>
-        <div>Profit Factor: <span className="font-semibold">{fmt(summary.profitFactor)}</span></div>
-        <div>Max Drawdown R: <span className="font-semibold">{fmt(summary.maxDrawdownR)}</span></div>
-        <div>Avg MFE R: <span className="font-semibold">{fmt(summary.averageMfeR)}</span></div>
-        <div>Avg MAE R: <span className="font-semibold">{fmt(summary.averageMaeR)}</span></div>
-        <div>Duplicates Skipped: <span className="font-semibold">{summary.totalDuplicates}</span></div>
-      </div>
-    </div>
+      <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <Cell label="Sessions" value={String(summary.distinctSessions)} />
+        <Cell label="Trades created" value={String(summary.totalCreated)} />
+        <Cell label="Wins (T1/T2)" value={String(summary.wins)} valueClass="text-emerald-400" />
+        <Cell label="Losses" value={String(summary.losses)} valueClass="text-red-400" />
+      </dl>
+      <details className="mt-4 text-xs text-zinc-400">
+        <summary className="cursor-pointer hover:text-zinc-200">More evidence metrics</summary>
+        <dl className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <Cell label="Win rate" value={summary.winRate != null && Number.isFinite(summary.winRate) ? `${(summary.winRate * 100).toFixed(0)}%` : "—"} />
+          <Cell label="Avg R" value={fmt(summary.averageR)} />
+          <Cell label="Expectancy" value={fmt(summary.expectancyR)} />
+          <Cell label="Profit factor" value={fmt(summary.profitFactor)} />
+          <Cell label="Max drawdown R" value={fmt(summary.maxDrawdownR)} />
+          <Cell label="Avg MFE R" value={fmt(summary.averageMfeR)} />
+          <Cell label="Avg MAE R" value={fmt(summary.averageMaeR)} />
+          <Cell label="Duplicates skipped" value={String(summary.totalDuplicates)} />
+        </dl>
+      </details>
+    </section>
   );
 }
 
 function OpenCard({ opp, now }: { opp: PaperOpportunity; now: Date }) {
-  const label = opp.optionType
-    ? `${opp.underlying} ${opp.strike} ${opp.optionType}`
-    : (opp.symbol ?? opp.underlying);
   const live = monitoringView(opp, now);
-  const freshnessTone = live.freshness === "FRESH" ? "text-green-600"
-    : live.freshness === "AGING" ? "text-amber-600" : "text-red-600";
+  const freshnessTone = live.freshness === "FRESH" ? "text-emerald-400" : live.freshness === "AGING" ? "text-amber-400" : "text-red-400";
+  const badge = recordBadge(opp);
   return (
-    <div className="mb-3 rounded-2xl border border-sky-800/70 bg-sky-950/25 p-5">
-      <div className="flex items-center justify-between mb-2">
-        <span className="font-semibold">{label}</span>
-        {recordBadge(opp) && <span className="ml-2 text-xs font-semibold text-sky-300">{recordBadge(opp)}</span>}
-        <StatusBadge status={opp.status} />
+    <article className="mb-3 rounded-2xl border border-sky-800/60 bg-sky-950/20 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-zinc-100">{instrumentLabel(opp)}</span>
+          {badge && <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-sky-300">{badge}</span>}
+        </div>
+        <StatusTag status={opp.status} />
       </div>
-      <div className="grid grid-cols-2 gap-2 text-sm text-zinc-300 sm:grid-cols-3">
-        <div>Entry: <span className="font-medium">₹{opp.entry}</span></div>
-        <div>Stop: <span className="font-medium">₹{opp.stop}</span></div>
-        <div>T1: <span className="font-medium">₹{opp.target1}</span></div>
-        <div>T2: <span className="font-medium">₹{opp.target2}</span></div>
-        <div>R:R: <span className="font-medium">{opp.rrTarget1}</span></div>
-        <div>Grade: <span className="font-medium">{opp.grade}</span></div>
-        <div>Score: <span className="font-medium">{opp.score}</span></div>
-        <div>MFE: <span className="font-medium">{fmt(opp.mfe)}</span></div>
-        <div>MAE: <span className="font-medium">{fmt(opp.mae)}</span></div>
-      </div>
-      <div className="mt-4 rounded-xl border border-sky-900 bg-zinc-950/50 p-4">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-semibold">Live risk monitor</span>
-          <span className={`text-xs font-bold ${freshnessTone}`}>
-            {live.freshness}{live.priceAgeSeconds === null ? "" : ` · ${live.priceAgeSeconds}s old`}
+      <dl className="mt-3 grid grid-cols-3 gap-x-4 gap-y-3 sm:grid-cols-6">
+        <Cell label="Entry" value={fmt(opp.entry, 2, "₹")} />
+        <Cell label="Stop" value={fmt(opp.stop, 2, "₹")} valueClass="text-red-400" />
+        <Cell label="T1" value={fmt(opp.target1, 2, "₹")} valueClass="text-emerald-400" />
+        <Cell label="T2" value={fmt(opp.target2, 2, "₹")} valueClass="text-emerald-400" />
+        <Cell label="R:R" value={fmt(opp.rrTarget1)} />
+        <Cell label="Grade" value={opp.grade ?? "—"} />
+      </dl>
+      <div className="mt-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-zinc-300">Live risk</span>
+          <span className={`font-semibold ${freshnessTone}`}>
+            {live.freshness}{live.priceAgeSeconds == null ? "" : ` · ${live.priceAgeSeconds}s old`}
           </span>
         </div>
-        <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-          <div>Current: <span className="font-semibold">{fmt(live.currentPrice, 2, "₹")}</span></div>
-          <div>P&amp;L/unit: <span className="font-semibold">{fmt(live.currentPnlPerUnit, 2, "₹")}</span></div>
-          <div>Current R: <span className="font-semibold">{fmt(live.currentR)}R</span></div>
-          <div>Stop distance: <span className="font-semibold">{fmt(live.stopDistancePct)}%</span></div>
-          <div>T1 distance: <span className="font-semibold">{fmt(live.target1DistancePct)}%</span></div>
-          <div>T2 distance: <span className="font-semibold">{fmt(live.target2DistancePct)}%</span></div>
-          <div>Price at: <span className="font-semibold">{opp.lastLivePriceAt ? new Date(opp.lastLivePriceAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</span></div>
-          <div>Record update: <span className="font-semibold">{new Date(opp.updatedAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" })}</span></div>
-        </div>
+        <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
+          <Cell label="Current" value={fmt(live.currentPrice, 2, "₹")} />
+          <Cell label="P&L per unit" value={fmt(live.currentPnlPerUnit, 2, "₹")} />
+          <Cell label="Current R" value={fmt(live.currentR)} />
+          <Cell label="Stop distance" value={fmt(live.stopDistancePct, 2, "", "%")} />
+        </dl>
+        <details className="mt-2 text-xs text-zinc-400">
+          <summary className="cursor-pointer hover:text-zinc-200">More monitor detail</summary>
+          <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
+            <Cell label="T1 distance" value={fmt(live.target1DistancePct, 2, "", "%")} />
+            <Cell label="T2 distance" value={fmt(live.target2DistancePct, 2, "", "%")} />
+            <Cell label="Price at (IST)" value={istClock(opp.lastLivePriceAt)} />
+            <Cell label="Record update (IST)" value={istClock(opp.updatedAt)} />
+          </dl>
+          {opp.source !== "LIVE" && <p className="mt-2 text-amber-400">Data source: {opp.source}</p>}
+        </details>
         {(live.freshness === "STALE" || live.freshness === "UNAVAILABLE") && (
-          <p className="mt-2 rounded bg-red-100 px-2 py-1 text-xs font-semibold text-red-800">
-            Stale-price alert: do not use this card for a manual decision until a verified LIVE update arrives.
+          <p className="mt-3 rounded border border-red-500/40 bg-red-500/10 px-2 py-1 text-xs font-semibold text-red-300">
+            Stale price: do not decide from this card until a verified LIVE update arrives.
           </p>
         )}
-        {opp.thetaWarning && <p className="mt-2 text-xs font-medium text-amber-700">{opp.thetaWarning}</p>}
+        {opp.thetaWarning && <p className="mt-2 text-xs font-medium text-amber-300">{opp.thetaWarning}</p>}
       </div>
-      {opp.source !== "LIVE" && (
-        <div className="mt-2 text-xs text-orange-600 font-medium">Data source: {opp.source}</div>
-      )}
-    </div>
+    </article>
   );
 }
 
 function CompletedRow({ opp }: { opp: PaperOpportunity }) {
-  const label = opp.optionType
-    ? `${opp.underlying} ${opp.strike} ${opp.optionType}`
-    : (opp.symbol ?? opp.underlying);
   // Older records lack durationSeconds (undefined, not null): without this guard the duration read "NaNh".
   const duration = typeof opp.durationSeconds === "number" && Number.isFinite(opp.durationSeconds)
     ? opp.durationSeconds < 3600
       ? `${Math.floor(opp.durationSeconds / 60)}m`
       : `${(opp.durationSeconds / 3600).toFixed(1)}h`
     : "—";
+  const side = opp.optionType ?? (opp.direction === "BULLISH" ? "Long" : opp.direction === "BEARISH" ? "Short" : "—");
+  const badge = recordBadge(opp);
   return (
-    <tr className="border-b border-neutral-100 dark:border-neutral-800 text-sm">
-      <td className="py-2 px-2">{opp.createdAt.slice(0, 10)}</td>
-      <td className="py-2 px-2">{label}{recordBadge(opp) && <div className="text-xs text-sky-300">{recordBadge(opp)}</div>}</td>
-      <td className="py-2 px-2">{opp.direction}</td>
-      <td className="py-2 px-2">₹{opp.entry}</td>
-      <td className="py-2 px-2">{fmt(opp.exitPrice, 2, "₹")}</td>
-      <td className="py-2 px-2"><StatusBadge status={opp.status} /></td>
-      <td className="py-2 px-2">{fmt(opp.realizedR)}</td>
-      <td className="py-2 px-2">{fmt(opp.mfeR)}</td>
-      <td className="py-2 px-2">{fmt(opp.maeR)}</td>
-      <td className="py-2 px-2">{duration}</td>
+    <tr className="border-b border-zinc-800/70 align-top hover:bg-zinc-800/30">
+      <td className="whitespace-nowrap px-2 py-2 font-mono text-xs text-zinc-400">{opp.createdAt.slice(0, 10)}</td>
+      <td className="px-2 py-2">
+        <div className="font-medium text-zinc-100">{instrumentLabel(opp)}</div>
+        {badge && <div className="text-[11px] text-sky-300">{badge}</div>}
+      </td>
+      <td className="px-2 py-2 text-zinc-300">{side}</td>
+      <td className="px-2 py-2 text-right font-mono text-zinc-200">{fmt(opp.entry, 2, "₹")}</td>
+      <td className="px-2 py-2 text-right font-mono text-zinc-200">{fmt(opp.exitPrice, 2, "₹")}</td>
+      <td className="px-2 py-2" title={opp.exitReason ?? undefined}><StatusTag status={opp.status} /></td>
+      <td className={`px-2 py-2 text-right font-mono font-semibold ${rTone(opp.realizedR)}`}>{fmt(opp.realizedR)}</td>
+      <td className="px-2 py-2 text-right font-mono text-zinc-400">{fmt(opp.mfeR)}</td>
+      <td className="px-2 py-2 text-right font-mono text-zinc-400">{fmt(opp.maeR)}</td>
+      <td className="px-2 py-2 text-right font-mono text-zinc-400">{duration}</td>
     </tr>
   );
 }
+
+const TH = "px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-zinc-500 whitespace-nowrap";
 
 export default async function OpportunityJournalPage({ searchParams }: { searchParams: Promise<{ profile?: string | string[] }> }) {
   const filter = parseProfileFilter((await searchParams).profile);
@@ -231,75 +204,67 @@ export default async function OpportunityJournalPage({ searchParams }: { searchP
   const multiSummary = buildMultiSessionSummary(sessions, evidence);
   const now = new Date();
 
-  const mStatus = marketStatus();
-  let authStatus = "NOT_CONNECTED";
-  try {
-    const st = await verifyCurrentCredentialCached().catch(() => tokenStatus());
-    authStatus = evidenceAuthStatus(st.status);
-  } catch {
-    authStatus = "NOT_CONNECTED";
-  }
-
+  // Market status and Upstox auth sit in the top bar already, so this page shows only what it owns.
   const collectRuns = listCollectionRuns();
   const monitorRuns = listMonitorRuns();
   const lastCollect = collectRuns.length > 0 ? collectRuns[0].timestamp : null;
   const lastMonitor = monitorRuns.length > 0 ? monitorRuns[0].timestamp : null;
 
   const open = all.filter((o) => o.status === "OPEN");
-  const completed = all.filter((o) => o.status !== "OPEN");
+  const completed = all.filter((o) => o.status !== "OPEN").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   return (
-    <main className="mx-auto max-w-7xl">
-      <header className="app-surface mb-6 rounded-2xl p-5 sm:p-6"><p className="app-kicker">Monitoring and evidence</p><h1 className="mt-2 text-2xl font-bold sm:text-3xl">Opportunity Journal</h1><p className="mt-2 text-sm text-zinc-400 sm:text-base">Monitor open paper opportunities, price freshness and completed outcomes in one place.</p></header>
+    <div className="mx-auto max-w-7xl">
+      <header className="app-surface mb-6 rounded-2xl p-5 sm:p-6">
+        <p className="app-kicker">Monitoring and evidence</p>
+        <h1 className="mt-2 text-2xl font-bold sm:text-3xl">Opportunity Journal</h1>
+        <p className="mt-2 text-sm text-zinc-400">Open paper opportunities, price freshness and completed outcomes.</p>
+      </header>
 
       <div className="mb-6">
         <ProfileFilterBar basePath="/opportunity-journal" active={filter} />
       </div>
 
-      <StatusBanner
-        mStatus={mStatus}
-        authStatus={authStatus}
-        sessionsCount={sessions.length}
-        lastCollect={lastCollect}
-        lastMonitor={lastMonitor}
-      />
+      <dl className="app-surface mb-6 flex flex-wrap gap-x-10 gap-y-3 rounded-2xl px-5 py-4">
+        <Cell label="Sessions recorded" value={String(sessions.length)} />
+        <Cell label="Last collection (IST)" value={istClock(lastCollect)} />
+        <Cell label="Last monitor (IST)" value={istClock(lastMonitor)} />
+      </dl>
 
       <MultiSessionCard summary={multiSummary} />
 
       <section className="mb-8">
-        <h2 className="text-lg font-semibold mb-3">
-          Open Opportunities{" "}
-          <span className="text-sm font-normal text-neutral-500">({open.length})</span>
+        <h2 className="mb-3 text-lg font-semibold text-zinc-100">
+          Open opportunities <span className="text-sm font-normal text-zinc-500">({open.length})</span>
         </h2>
         {open.length === 0 ? (
-          <p className="text-sm text-neutral-500">No open paper opportunities.</p>
+          <p className="text-sm text-zinc-500">No open paper opportunities.</p>
         ) : (
           open.map((o) => <OpenCard key={o.id} opp={o} now={now} />)
         )}
       </section>
 
       <section className="mb-8">
-        <h2 className="text-lg font-semibold mb-3">
-          Completed Trades{" "}
-          <span className="text-sm font-normal text-neutral-500">({completed.length})</span>
+        <h2 className="mb-3 text-lg font-semibold text-zinc-100">
+          Completed trades <span className="text-sm font-normal text-zinc-500">({completed.length})</span>
         </h2>
         {completed.length === 0 ? (
-          <p className="text-sm text-neutral-500">No completed paper trades yet.</p>
+          <p className="text-sm text-zinc-500">No completed paper trades yet.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-xs text-neutral-500 border-b border-neutral-200 dark:border-neutral-700">
-                  <th className="py-2 px-2 text-left">Date</th>
-                  <th className="py-2 px-2 text-left">Instrument</th>
-                  <th className="py-2 px-2 text-left">Dir</th>
-                  <th className="py-2 px-2 text-left">Entry</th>
-                  <th className="py-2 px-2 text-left">Exit</th>
-                  <th className="py-2 px-2 text-left">Result</th>
-                  <th className="py-2 px-2 text-left">R</th>
-                  <th className="py-2 px-2 text-left">MFE-R</th>
-                  <th className="py-2 px-2 text-left">MAE-R</th>
-                  <th className="py-2 px-2 text-left">Duration</th>
+          <div className="overflow-x-auto rounded-2xl border border-zinc-800 bg-zinc-900/60">
+            <table className="w-full min-w-215 text-sm">
+              <thead className="border-b border-zinc-800">
+                <tr>
+                  <th className={TH}>Date</th>
+                  <th className={TH}>Instrument</th>
+                  <th className={TH}>Side</th>
+                  <th className={`${TH} text-right`}>Entry</th>
+                  <th className={`${TH} text-right`}>Exit</th>
+                  <th className={TH}>Result</th>
+                  <th className={`${TH} text-right`}>R</th>
+                  <th className={`${TH} text-right`}>MFE-R</th>
+                  <th className={`${TH} text-right`}>MAE-R</th>
+                  <th className={`${TH} text-right`}>Duration</th>
                 </tr>
               </thead>
               <tbody>
@@ -310,46 +275,45 @@ export default async function OpportunityJournalPage({ searchParams }: { searchP
         )}
       </section>
 
-      <section>
-        <h2 className="text-lg font-semibold mb-3">
-          Market Session Audit Log{" "}
-          <span className="text-sm font-normal text-neutral-500">({sessions.length} sessions)</span>
-        </h2>
+      <details className="app-surface rounded-2xl p-4">
+        <summary className="cursor-pointer text-sm font-semibold text-zinc-300">
+          Market session audit log <span className="font-normal text-zinc-500">({sessions.length} sessions)</span>
+        </summary>
         {sessions.length === 0 ? (
-          <p className="text-sm text-neutral-500">No market session records accumulated yet.</p>
+          <p className="mt-3 text-sm text-zinc-500">No market session records accumulated yet.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-neutral-500 border-b border-neutral-200 dark:border-neutral-700">
-                  <th className="py-2 px-2 text-left">Session Date</th>
-                  <th className="py-2 px-2 text-left">Market</th>
-                  <th className="py-2 px-2 text-left">Auth</th>
-                  <th className="py-2 px-2 text-left">Collect Cycles</th>
-                  <th className="py-2 px-2 text-left">Monitor Cycles</th>
-                  <th className="py-2 px-2 text-left">Created</th>
-                  <th className="py-2 px-2 text-left">Duplicates</th>
-                  <th className="py-2 px-2 text-left">Errors</th>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-150 text-xs">
+              <thead className="border-b border-zinc-800">
+                <tr>
+                  <th className={TH}>Session date</th>
+                  <th className={TH}>Market</th>
+                  <th className={TH}>Auth</th>
+                  <th className={`${TH} text-right`}>Collect cycles</th>
+                  <th className={`${TH} text-right`}>Monitor cycles</th>
+                  <th className={`${TH} text-right`}>Created</th>
+                  <th className={`${TH} text-right`}>Duplicates</th>
+                  <th className={`${TH} text-right`}>Errors</th>
                 </tr>
               </thead>
               <tbody>
                 {sessions.map((s) => (
-                  <tr key={s.sessionDate} className="border-b border-neutral-100 dark:border-neutral-800">
-                    <td className="py-2 px-2 font-medium">{s.sessionDate}</td>
-                    <td className="py-2 px-2">{s.marketStatus}</td>
-                    <td className="py-2 px-2">{s.upstoxAuthStatus}</td>
-                    <td className="py-2 px-2">{s.collectionCycles}</td>
-                    <td className="py-2 px-2">{s.monitoringCycles}</td>
-                    <td className="py-2 px-2 font-semibold text-green-600">{s.paperOpportunitiesCreated}</td>
-                    <td className="py-2 px-2">{s.duplicateOpportunitiesSkipped}</td>
-                    <td className="py-2 px-2">{s.sessionErrors.length}</td>
+                  <tr key={s.sessionDate} className="border-b border-zinc-800/70">
+                    <td className="px-2 py-2 font-medium text-zinc-100">{s.sessionDate}</td>
+                    <td className="px-2 py-2 text-zinc-300">{s.marketStatus}</td>
+                    <td className="px-2 py-2 text-zinc-300">{s.upstoxAuthStatus}</td>
+                    <td className="px-2 py-2 text-right font-mono text-zinc-300">{String(s.collectionCycles)}</td>
+                    <td className="px-2 py-2 text-right font-mono text-zinc-300">{String(s.monitoringCycles)}</td>
+                    <td className="px-2 py-2 text-right font-mono font-semibold text-emerald-400">{String(s.paperOpportunitiesCreated)}</td>
+                    <td className="px-2 py-2 text-right font-mono text-zinc-300">{String(s.duplicateOpportunitiesSkipped)}</td>
+                    <td className="px-2 py-2 text-right font-mono text-zinc-300">{String((s.sessionErrors ?? []).length)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-      </section>
-    </main>
+      </details>
+    </div>
   );
 }

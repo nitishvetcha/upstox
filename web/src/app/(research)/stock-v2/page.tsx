@@ -139,7 +139,7 @@ export default async function StockV2Page({ searchParams }: { searchParams: Prom
             <div className="flex flex-wrap items-center gap-2">
               <div className="text-xs uppercase tracking-wider text-zinc-400">Strategy</div>
               {(Object.keys(RULES) as string[]).map((k) => (
-                <a key={k} href={`?strategy=${k}`} className={`inline-flex min-h-[24px] items-center rounded border px-2 py-1 text-xs ${k === strategy ? "border-zinc-400 bg-zinc-800" : "border-zinc-800 text-zinc-400"}`}>{k}</a>
+                <a key={k} href={`?strategy=${k}`} className={`inline-flex min-h-6 items-center rounded border px-2 py-1 text-xs ${k === strategy ? "border-zinc-400 bg-zinc-800" : "border-zinc-800 text-zinc-400"}`}>{k}</a>
               ))}
             </div>
             <p className="text-sm text-zinc-300">{RULES[strategy]}</p>
@@ -212,7 +212,7 @@ export default async function StockV2Page({ searchParams }: { searchParams: Prom
                       <td className="pr-2">{t.entryTime.slice(11, 16)} @{fmt(t.entryFill)}</td><td className="pr-2">{fmt(t.stop)}</td><td className="pr-2">{fmt(t.target)}</td>
                       <td className="pr-2">{t.exitTime.slice(11, 16)} @{fmt(t.exitFill)}</td><td className="pr-2">{t.exitReason}</td>
                       <td className="pr-2">{inr(t.netPnl)}</td><td className="pr-2">{fmt(t.netR)}</td>
-                      <td><a className="inline-flex min-h-[24px] min-w-[24px] items-center px-1 py-1 text-sky-400" href={`?strategy=${strategy}&side=${side}&exit=${exit}&symbol=${symbolFilter}&trade=${i}`}>chart</a></td>
+                      <td><a className="inline-flex min-h-6 min-w-6 items-center px-1 py-1 text-sky-400" href={`?strategy=${strategy}&side=${side}&exit=${exit}&symbol=${symbolFilter}&trade=${i}`}>chart</a></td>
                     </tr>
                   ))}
                 </tbody>

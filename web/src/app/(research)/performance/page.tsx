@@ -139,7 +139,7 @@ export default async function PerformancePage({ searchParams }: PageProps<"/perf
             {r.costs.breakdown?.modeled && (
               <p className="mt-2 text-zinc-400">Gross ₹{r.costs.breakdown.grossPnL.toLocaleString("en-IN")} − slippage ₹{r.costs.breakdown.slippage.toLocaleString("en-IN")} − costs ₹{r.costs.breakdown.totalCosts.toLocaleString("en-IN")} = net ₹{r.costs.breakdown.netPnL.toLocaleString("en-IN")}</p>
             )}
-            <p className="mt-2 font-mono text-[10px] text-zinc-600">{String(r.metadata?.datasetHash ?? "")} · {String(r.metadata?.strategyVersion ?? "")} · {String(r.metadata?.dataVersion ?? "")}</p>
+            <p className="mt-2 font-mono text-[10px] text-zinc-500">{String(r.metadata?.datasetHash ?? "")} · {String(r.metadata?.strategyVersion ?? "")} · {String(r.metadata?.dataVersion ?? "")}</p>
           </Card>
         </div>
       )}

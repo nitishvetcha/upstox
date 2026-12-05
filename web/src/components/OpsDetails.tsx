@@ -38,7 +38,7 @@ export function OpsDetails() {
         <SectionTitle hint="Append-only evidence from .data/runner-health.jsonl">Runner health events (newest first)</SectionTitle>
         {r.healthMalformed > 0 && <p className="mb-2 text-xs text-amber-300">{r.healthMalformed} malformed line(s) ignored.</p>}
         {r.healthEvents.length === 0 ? <p className="text-xs text-zinc-500">No runner health events recorded yet.</p> : (
-          <table className="w-full min-w-[640px] text-xs"><thead className="text-left text-zinc-500"><tr><th className="p-1.5">Session</th><th className="p-1.5">Time</th><th className="p-1.5">Event</th><th className="p-1.5">Details</th></tr></thead>
+          <table className="w-full min-w-160 text-xs"><thead className="text-left text-zinc-500"><tr><th className="p-1.5">Session</th><th className="p-1.5">Time</th><th className="p-1.5">Event</th><th className="p-1.5">Details</th></tr></thead>
             <tbody className="font-mono">{r.healthEvents.map((h, i) => (
               <tr key={i} className="border-t border-zinc-800/60" title={EVENT_HELP[h.event]}>
                 <td className="p-1.5">{h.sessionDate ?? "—"}</td><td className="p-1.5">{h.atIst ?? "—"}</td>

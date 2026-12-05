@@ -57,21 +57,23 @@ export function Stat({
       <div className="flex items-center gap-1 text-xs font-medium uppercase tracking-wider text-zinc-400">
         <span>{label}</span>
         {hint && (
-          <span className="cursor-help text-zinc-600 hover:text-zinc-400 text-[10px]" title={hint}>
+          <span className="cursor-help text-zinc-500 hover:text-zinc-400 text-[10px]" title={hint}>
             ⓘ
           </span>
         )}
       </div>
-      <div className={`mt-0.5 break-words font-mono text-base font-semibold tabular-nums ${color}`}>{value}</div>
+      <div className={`mt-0.5 wrap-break-word font-mono text-base font-semibold tabular-nums ${color}`}>{value}</div>
       {sub && <div className="mt-1 truncate text-xs text-zinc-400">{sub}</div>}
     </div>
   );
 }
 
-export const num = (n: number, d = 2) =>
-  n.toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
-export const inr = (n: number) => `₹${num(n)}`;
-export const signed = (n: number, d = 2) => `${n >= 0 ? "+" : ""}${num(n, d)}`;
+// A missing or non-finite value shows as "—", never "NaN", "undefined" or "₹NaN".
+const finite = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n);
+export const num = (n: number | null | undefined, d = 2) =>
+  finite(n) ? n.toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }) : "—";
+export const inr = (n: number | null | undefined) => (finite(n) ? `₹${num(n)}` : "—");
+export const signed = (n: number | null | undefined, d = 2) => (finite(n) ? `${n >= 0 ? "+" : ""}${num(n, d)}` : "—");
 
 // Operational states, distinct from market tones. Text always states the status; colour only reinforces it.
 export type Status = "ok" | "warn" | "error" | "stale" | "blocked" | "unknown" | "info";

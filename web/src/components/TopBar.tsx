@@ -137,9 +137,9 @@ export function TopBar({
         <span className="font-mono font-semibold tabular-nums text-zinc-300">{now ? `${fmtIst(now)} IST` : "--:--:-- IST"}</span>
         <span className="flex items-center gap-1" title={`Data fetched at ${fmtIst(latestFeedAt)} IST`}>
           <RefreshCw size={12} aria-hidden /> {fmtIst(latestFeedAt)}
-          {now && <span className="text-zinc-600">({dataAge(now, latestFeedAt)})</span>}
+          {now && <span className="text-zinc-500">({dataAge(now, latestFeedAt)})</span>}
         </span>
-        <Link href="/system-health#data-sources" title="Which inputs are live, stale, mock or unavailable" className="inline-flex min-h-[24px] items-center rounded py-1">
+        <Link href="/system-health#data-sources" title="Which inputs are live, stale, mock or unavailable" className="inline-flex min-h-6 items-center rounded py-1">
           <Badge tone={dataLabel === "LIVE DATA" || dataLabel === "END OF DAY" ? "neutral" : "warn"}>{dataLabel}{dataLabel !== "LIVE DATA" && dataLabel !== "END OF DAY" ? " — why?" : ""}</Badge>
         </Link>
         <StreamStatusPill />

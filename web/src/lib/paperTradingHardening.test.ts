@@ -500,7 +500,7 @@ describe("SIMULATION: opportunity-paper (live runner path) safeguards", () => {
     const early = evaluatePaperOpportunity(o, { currentPrice: 101, timestamp: "2026-11-03T04:00:00.000Z" }); // 09:30 IST
     assert.equal(early.toStatus, null, "was wrongly EXPIRED at 09:30 IST before the fix");
     const close = evaluatePaperOpportunity(o, { currentPrice: 101, timestamp: "2026-11-03T10:00:00.000Z" }); // 15:30 IST
-    assert.equal(close.toStatus, "EXPIRED");
+    assert.equal(close.toStatus, "EOD_UNPRICED", "expired at 15:30 IST closes unpriced");
   });
 
   it("option premium is LIVE only when BOTH market and option chain are LIVE in the snapshot", () => {

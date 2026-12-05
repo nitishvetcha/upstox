@@ -6,12 +6,13 @@ import { fmtIst } from "@/lib/time";
 import { sourceProviderLabel } from "@/lib/provenanceDisplay";
 import { AutoRefreshControl } from "./AutoRefreshControl";
 
+// Explains only a data state that is not fully live. A live strip needs no note, and the clock already sits in the top bar.
 const NOTE = {
-  "LIVE DATA": "All data from Upstox.",
-  "END OF DAY": "Market closed. Prices are end-of-day snapshots. News and available breadth data retain their individual source statuses.",
-  "PARTIAL LIVE DATA": "Some inputs are not fully live (stale, unavailable, partial breadth coverage or mock — see per-source labels). The model will not trade on mixed data.",
-  "MOCK DATA": "Simulated prices and indicators for development. This is not live market data.",
-  "MOCK FALLBACK": "Upstox data unavailable, showing simulated data. This is not live market data.",
+  "LIVE DATA": "",
+  "END OF DAY": "Market closed. Prices are end-of-day snapshots.",
+  "PARTIAL LIVE DATA": "Some inputs are not fully live (see the per-source labels). The model will not trade on mixed data.",
+  "MOCK DATA": "Simulated prices and indicators for development, not live market data.",
+  "MOCK FALLBACK": "Upstox data unavailable, showing simulated data, not live market data.",
 } as const;
 
 export function DataStatus({ snaps, refreshedAt, isWarming = false }: { snaps: Snapshot[]; refreshedAt: string; isWarming?: boolean }) {
@@ -22,6 +23,7 @@ export function DataStatus({ snaps, refreshedAt, isWarming = false }: { snaps: S
   // G3: every subsystem of every snapshot counts. Mixed providers show MIXED; nothing is defaulted to UPSTOX.
   const provider = sourceProviderLabel(snaps.flatMap((s) => Object.values(s.sources).map((x) => x.provider)));
   const Icon = live ? CircleCheck : eod ? Clock : TriangleAlert;
+  const note = NOTE[label as keyof typeof NOTE];
 
   return (
     <div
@@ -36,11 +38,12 @@ export function DataStatus({ snaps, refreshedAt, isWarming = false }: { snaps: S
       <Icon size={16} aria-hidden />
       <strong className="font-semibold">{label}</strong>
       {reason && <span>Reason: {FALLBACK_LABELS[reason]}.</span>}
-      <span>{NOTE[label]}</span>
-      <span className="ml-auto flex flex-wrap items-center gap-3 font-mono text-xs">
-        <span>Source: {provider} · Last refresh {fmtIst(refreshedAt)} IST</span>
-        <AutoRefreshControl isWarming={isWarming} />
-      </span>
+      {note && <span>{note}</span>}
+      <details className="ml-auto font-mono text-xs">
+        <summary className="cursor-pointer text-zinc-400 hover:text-zinc-200">Source and refresh</summary>
+        <p className="mt-1 text-zinc-400">Source: {provider} · Last refresh {fmtIst(refreshedAt)} IST</p>
+      </details>
+      <AutoRefreshControl isWarming={isWarming} />
     </div>
   );
 }

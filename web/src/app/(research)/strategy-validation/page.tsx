@@ -5,15 +5,12 @@ import {
   TrendingUp,
   TrendingDown,
   ShieldAlert,
-  Target,
   BarChart2,
   Copy,
   Check,
   ExternalLink,
   RefreshCw,
-  Sliders,
   Code2,
-  ChevronRight,
 } from "lucide-react";
 import { CandleChart, type Candle as TVCandle, type Mark, type Level, type Overlay } from "@/components/research/CandleChart";
 import { TradingViewChart } from "@/components/TradingViewChart";
@@ -277,7 +274,7 @@ export default function StrategyValidationPage() {
       </div>
 
       {/* Strategy Optimization & Execution Archetype Controls */}
-      <div className="p-4 rounded-xl bg-gradient-to-r from-sky-950/40 via-zinc-900 to-emerald-950/40 border border-sky-800/40 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="p-4 rounded-xl bg-linear-to-r from-sky-950/40 via-zinc-900 to-emerald-950/40 border border-sky-800/40 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-4">
           <div>
             <label className="block text-[11px] font-semibold text-sky-300 uppercase tracking-wider mb-1">
@@ -497,7 +494,7 @@ export default function StrategyValidationPage() {
               {tvCandles.length > 0 ? (
                 <CandleChart candles={tvCandles} overlays={overlays} marks={chartMarks} levels={levels} height={480} />
               ) : (
-                <div className="h-[480px] flex items-center justify-center text-sm text-zinc-400">
+                <div className="h-120 flex items-center justify-center text-sm text-zinc-400">
                   {loading ? "Replaying historical data..." : "No historical candles loaded."}
                 </div>
               )}
@@ -564,7 +561,7 @@ export default function StrategyValidationPage() {
             </div>
 
             <div className="relative">
-              <pre className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono text-zinc-300 overflow-x-auto max-h-[420px] leading-relaxed">
+              <pre className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono text-zinc-300 overflow-x-auto max-h-105 leading-relaxed">
                 {data?.validation?.pineScript || "// Generating script..."}
               </pre>
             </div>

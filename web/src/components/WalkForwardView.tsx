@@ -86,7 +86,7 @@ export function WalkForwardView() {
           <div>
             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">Out-Of-Sample Windows</h3>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[800px] text-right text-xs">
+              <table className="w-full min-w-200 text-right text-xs">
                 <thead className="text-zinc-500">
                   <tr>
                     <th className="text-left">#</th>

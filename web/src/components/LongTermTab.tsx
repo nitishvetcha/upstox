@@ -16,7 +16,7 @@ type Pick = {
   proof?: { profitCagr3y: number | null; roe: number | null; roce: number | null; liabToEquity: number | null; multiYear: string; ltpVs200: "ABOVE" | "BELOW" | null; goldenCross: boolean | null };
   // Optional: snapshots saved before the model existed carry none.
   model?: {
-    directionLabel: string; horizon: { bucket: string };
+    directionLabel: string; horizon: { bucket: string; basis: "TREND_VELOCITY" | "ATR_DISTANCE" | "UNAVAILABLE" };
     targets: { conservative: number; base: number; invalidation: number; expectedMovePct: number } | null;
     basis: string;
   } | null;
@@ -30,7 +30,6 @@ type Holding = {
 };
 
 const todayIst = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
-const pct = (n: number | null) => (n == null ? "—" : n.toFixed(2));
 const inr = (n: number | null) => (n == null ? "—" : `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
 const verdictTone = (v: string) =>
   v === "CORE_ACCUMULATE" ? "border-emerald-500/50 text-emerald-300" : v === "ACCUMULATE_ON_DIPS" ? "border-sky-500/50 text-sky-300" : v === "POSITIONAL_ONLY" ? "border-amber-500/50 text-amber-300" : v === "WATCHLIST_DOWNTREND" ? "border-zinc-500/60 text-zinc-300" : "border-rose-500/50 text-rose-300";
@@ -75,13 +74,13 @@ function PickCard({ p, onSave, saving }: { p: Pick; onSave?: (p: Pick) => void; 
           <span title="Ranking aid from fundamentals, valuation and technicals. Not a probability of gain." className="rounded border border-zinc-700 px-2 py-1 font-mono text-xs text-zinc-200">Conviction {p.score}/100</span>
         </div>
       </div>
-      <p className="mt-2 text-sm text-zinc-300">Holding horizon: <span className="font-semibold text-zinc-100">{horizonDisplay(p.horizon.label)}</span></p>
       {p.model ? (
         <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] text-zinc-500">Model estimate from ATR and structural levels. Not a forecast or a guarantee.</span>
-            <span className="font-semibold text-zinc-100">{p.model.directionLabel} · expected {p.model.horizon.bucket}</span>
+            <span className="text-zinc-300">Expected horizon: <span className="font-semibold text-zinc-100">{p.model.horizon.bucket}</span></span>
           </div>
+          {p.model.horizon.basis === "UNAVAILABLE" && <p className="mt-1 text-[11px] text-zinc-500">Insufficient history — default horizon</p>}
           {p.model.targets ? (
             <dl className="mt-2 grid gap-2 sm:grid-cols-3">
               <div><dt className="text-zinc-500">Conservative target</dt><dd className="font-mono text-zinc-200">{inr(p.model.targets.conservative)}</dd></div>
@@ -89,9 +88,14 @@ function PickCard({ p, onSave, saving }: { p: Pick; onSave?: (p: Pick) => void; 
               <div><dt className="text-zinc-500">Downside invalidation</dt><dd className="font-mono text-zinc-200">{inr(p.model.targets.invalidation)}</dd></div>
             </dl>
           ) : null}
-          <p className="mt-2 text-zinc-400">{p.model.basis}</p>
+          <details className="mt-2">
+            <summary className="cursor-pointer text-[11px] text-zinc-500 hover:text-zinc-300">How this estimate is set</summary>
+            <p className="mt-1 text-zinc-400">{p.model.basis}</p>
+          </details>
         </div>
-      ) : null}
+      ) : (
+        <p className="mt-2 text-sm text-zinc-300">Holding horizon: <span className="font-semibold text-zinc-100">{horizonDisplay(p.horizon.label)}</span></p>
+      )}
 
       {/* Entry & position plan */}
       <div className="mt-3 grid gap-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
@@ -289,6 +293,8 @@ export function LongTermTab() {
     setHoldings(body.holdings as Holding[]);
   }
 
+  // Initial fetch on mount only; the state updates land after each await.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); void loadHoldings(); }, []);
   useEffect(() => {
     if (!running) return;

@@ -4,55 +4,43 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
-  Activity, BarChart3, BookOpen, BookmarkCheck, Bug, CandlestickChart, FlaskConical, Gauge, History, LayoutDashboard, Layers, Menu, Microscope, Newspaper, Settings, ShieldCheck, Table2, Target, TrendingUp, X,
+  Activity, BarChart3, BookOpen, BookmarkCheck, Bug, CandlestickChart, ChevronDown, ClipboardList, FlaskConical, Gauge, History,
+  Layers, LayoutDashboard, Menu, Microscope, Newspaper, Settings, ShieldCheck, Table2, Target, TrendingUp, X, type LucideIcon,
 } from "lucide-react";
+import { ADVANCED_NAV, isAdvancedRoute, PRIMARY_NAV, type NavIcon, type NavItem } from "@/lib/navigation";
 
-// Primary research workflow first; everything else under "More". Each route appears once.
-const PRIMARY = [
-  { href: "/", title: "Overview", Icon: LayoutDashboard },
-  { href: "/opportunities", title: "Opportunities", Icon: Target },
-  { href: "/saved-picks", title: "Saved Picks", Icon: BookmarkCheck },
-  { href: "/long-term", title: "Long-Term Stocks", Icon: TrendingUp },
-  { href: "/options-audit", title: "Options Data Audit", Icon: ShieldCheck },
-  { href: "/options-research", title: "Options Research Lab", Icon: Microscope },
-  { href: "/strategy-performance", title: "Strategy Performance", Icon: BarChart3 },
-  { href: "/strategy-validation", title: "Strategy Validator", Icon: CandlestickChart },
-  { href: "/readiness", title: "Strategy Readiness", Icon: ShieldCheck },
-  { href: "/stock-v2", title: "Stock V2 Research", Icon: CandlestickChart },
-  { href: "/options-engine", title: "Options Engine (Successor)", Icon: Layers },
-  { href: "/system-health", title: "System Health", Icon: Gauge },
-];
-const EXTRA = [
-  { href: "/opportunity-journal", title: "Opportunity Journal", Icon: BookOpen },
-  { href: "/recommendation-debug", title: "Recommendation Debug", Icon: Bug },
-  { href: "/market-history", title: "Market History", Icon: CandlestickChart },
-  { href: "/option-history", title: "Option History", Icon: History },
-  { href: "/strategy-evidence", title: "Strategy Evidence (11.4)", Icon: ShieldCheck },
-];
-import { SECTIONS } from "@/lib/sections";
+const ICONS: Record<NavIcon, LucideIcon> = {
+  overview: LayoutDashboard, opportunities: Target, paper: BookOpen, journal: ClipboardList, readiness: ShieldCheck,
+  longTerm: TrendingUp, saved: BookmarkCheck, settings: Settings,
+  market: Activity, chain: Table2, strategies: Layers, recommendations: Target, recommendationDebug: Bug, backtest: FlaskConical,
+  walkForward: Activity, performance: BarChart3, news: Newspaper, audit: ShieldCheck, optionsResearch: Microscope,
+  strategyPerformance: BarChart3, strategyValidation: CandlestickChart, strategyEvidence: ShieldCheck, stockV2: CandlestickChart,
+  optionsEngine: Layers, marketHistory: CandlestickChart, optionHistory: History, systemHealth: Gauge,
+};
 
-const ICONS = {
-  "": LayoutDashboard,
-  market: Activity,
-  "option-chain": Table2,
-  strategies: Layers,
-  recommendations: Target,
-  "paper-trading": BookOpen,
-  backtest: FlaskConical,
-  performance: BarChart3,
-  "walk-forward": Activity,
-  news: Newspaper,
-  "system-health": Gauge,
-  settings: Settings,
-} as const;
-
-const GROUPS: [string, { href: string; title: string; Icon: typeof LayoutDashboard }[]][] = [
-  ["", PRIMARY],
-  ["More", [...SECTIONS.filter(({ slug }) => slug !== "" && slug !== "system-health").map(({ slug, title }) => ({ href: `/${slug}`, title, Icon: ICONS[slug as keyof typeof ICONS] })), ...EXTRA]],
-];
+function NavLink({ item, path }: { item: NavItem; path: string | null }) {
+  const active = path === item.href;
+  const Icon = ICONS[item.icon];
+  return (
+    <Link
+      href={item.href}
+      aria-current={active ? "page" : undefined}
+      className={`group flex min-h-10 items-center gap-2.5 rounded-lg border px-2.5 py-2 text-sm ${
+        active ? "border-sky-800/50 bg-sky-950/50 font-semibold text-sky-100 shadow-sm" : "border-transparent text-zinc-400 hover:border-zinc-800 hover:bg-zinc-900/80 hover:text-zinc-100"
+      }`}
+    >
+      <Icon size={16} aria-hidden className={active ? "text-sky-400" : "text-zinc-500 group-hover:text-zinc-300"} />
+      {item.title}
+    </Link>
+  );
+}
 
 export function Sidebar() {
-  const path = usePathname();
+  return <SidebarNav path={usePathname()} />;
+}
+
+// The route-aware nav. Takes the path as a prop so it can be rendered without the Next router (see Sidebar.dom.test.tsx).
+export function SidebarNav({ path }: { path: string | null }) {
   const [open, setOpen] = useState(false);
   const [menuPath, setMenuPath] = useState(path);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -96,27 +84,18 @@ export function Sidebar() {
           </div>
           <div className="mt-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 px-2.5 py-2 text-xs text-emerald-300">Paper research only · no broker orders</div>
         </div>
-        {GROUPS.map(([group, items]) => (
-          <div key={group} className="contents md:block">
-            {group && <div className="hidden px-2 pb-1.5 pt-4 text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500 md:block">{group}</div>}
-            {items.map(({ href, title, Icon }) => {
-              const active = path === href;
-              return (
-                <Link
-                  key={href}
-                  href={href}
-                  aria-current={active ? "page" : undefined}
-                  className={`group flex min-h-10 items-center gap-2.5 rounded-lg border px-2.5 py-2 text-sm ${
-                    active ? "border-sky-800/50 bg-sky-950/50 font-semibold text-sky-100 shadow-sm" : "border-transparent text-zinc-400 hover:border-zinc-800 hover:bg-zinc-900/80 hover:text-zinc-100"
-                  }`}
-                >
-                  <Icon size={16} aria-hidden className={active ? "text-sky-400" : "text-zinc-500 group-hover:text-zinc-300"} />
-                  {title}
-                </Link>
-              );
-            })}
+        <div className="flex flex-col gap-1">
+          {PRIMARY_NAV.map((item) => <NavLink key={item.href} item={item} path={path} />)}
+        </div>
+        <details className="group mt-3" open={isAdvancedRoute(path)}>
+          <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between rounded-lg px-2.5 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500 hover:text-zinc-300 [&::-webkit-details-marker]:hidden">
+            Advanced / Diagnostics
+            <ChevronDown size={14} aria-hidden className="transition-transform group-open:rotate-180" />
+          </summary>
+          <div className="mt-1 flex flex-col gap-1">
+            {ADVANCED_NAV.map((item) => <NavLink key={item.href} item={item} path={path} />)}
           </div>
-        ))}
+        </details>
       </div>
     </nav>
   );

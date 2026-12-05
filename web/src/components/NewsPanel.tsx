@@ -63,7 +63,7 @@ function IndexNews({ name, d, now }: { name: string; d: NewsSentiment; now: Date
           <li key={`${a.id}-${i}`} className="py-2">
             <a href={a.url} target="_blank" rel="noopener noreferrer" className="group flex gap-1 text-sm text-zinc-200 hover:text-white">
               <span className="line-clamp-2">{a.title}</span>
-              <ExternalLink size={12} className="mt-1 shrink-0 text-zinc-600 group-hover:text-zinc-400" aria-label="opens in new tab" />
+              <ExternalLink size={12} className="mt-1 shrink-0 text-zinc-500 group-hover:text-zinc-400" aria-label="opens in new tab" />
             </a>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-500">
               <span>
@@ -113,9 +113,9 @@ function ProviderTable({ providers, now }: { providers: NewsProviderStatus[]; no
         <span className="ml-1 text-zinc-700">(expand)</span>
       </summary>
       <div className="mt-2 overflow-x-auto">
-        <table className="w-full min-w-[480px] text-[11px]">
+        <table className="w-full min-w-120 text-[11px]">
           <thead>
-            <tr className="text-left text-zinc-600">
+            <tr className="text-left text-zinc-500">
               <th className="pb-1 pr-3 font-normal">Feed</th>
               <th className="pb-1 pr-3 font-normal">Status</th>
               <th className="pb-1 pr-3 font-normal">Articles</th>
@@ -130,7 +130,7 @@ function ProviderTable({ providers, now }: { providers: NewsProviderStatus[]; no
                 <td className="py-0.5 pr-3"><Badge tone={statusTone(p.status)}>{p.status}</Badge></td>
                 <td className="py-0.5 pr-3 font-mono text-zinc-400">{p.articles}</td>
                 <td className="py-0.5 pr-3 font-mono text-zinc-500">{p.newestAt ? ago(p.newestAt, now) : "—"}</td>
-                <td className="py-0.5 text-zinc-600">{p.error ?? ""}</td>
+                <td className="py-0.5 text-zinc-500">{p.error ?? ""}</td>
               </tr>
             ))}
             {api && (
@@ -139,7 +139,7 @@ function ProviderTable({ providers, now }: { providers: NewsProviderStatus[]; no
                 <td className="py-0.5 pr-3"><Badge tone={statusTone(api.status)}>{api.status}</Badge></td>
                 <td className="py-0.5 pr-3 font-mono text-zinc-400">{api.articles}</td>
                 <td className="py-0.5 pr-3 font-mono text-zinc-500">{api.newestAt ? ago(api.newestAt, now) : "—"}</td>
-                <td className="py-0.5 text-zinc-600">~24 h delay (free plan)</td>
+                <td className="py-0.5 text-zinc-500">~24 h delay (free plan)</td>
               </tr>
             )}
           </tbody>

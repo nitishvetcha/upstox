@@ -22,7 +22,13 @@ const pause = () => new Promise((r) => setTimeout(r, 0));
 const report = {
   generatedAt: "2026-12-04T00:00:00.000Z",
   requirements: { minimumCompletedTrades: 100, minimumProfitFactor: 1, maximumDrawdownR: 10 },
-  strategies: [],
+  strategies: [{
+    strategy: "EXEC_V1", verdict: "HOLD", completedTrades: 12, netR: -0.5, profitFactor: null, maxDrawdownR: 2.25,
+    distinctRegimes: ["BULLISH"], costedLedgerRecords: 12, quarantinedTrades: 0, excludedRecords: 3,
+    blockers: ["Needs 100 costed trades (12 so far)"], exclusionReasons: { still_open: 3 },
+    setups: [{ setup: "ORB", completedTrades: 5, netR: 0.4, profitFactor: 1.2, status: "WATCH_ONLY" }],
+    nextRequirement: "Collect 88 more costed trades before judging the profit factor.",
+  }],
   labComparison: [
     {
       profile: "lab-candle-5m", label: "5m Candle Lab", rules: "5m bars · stop -25% · T1 +37.5% (1.5R) · trail to entry at +1R · time exit 25m",
@@ -37,7 +43,6 @@ const report = {
   disclaimer: "test disclaimer",
 };
 
-// The token banner also fetches on mount; only the readiness URL carries the report.
 g.fetch = async (url: string | URL) => {
   const body = String(url).includes("/api/readiness/paper") ? report : {};
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -61,17 +66,32 @@ test("the Strategy Lab Comparison table renders one row per lab profile with its
   assert.match(container.textContent ?? "", /Strategy Lab Comparison/);
   const rows = Array.from(container.querySelectorAll("tr")) as HTMLTableRowElement[];
   const cellsOf = (row: HTMLTableRowElement) => (Array.from(row.querySelectorAll("td")) as HTMLTableCellElement[]).map((td) => td.textContent);
-  const candle = rows.find((tr) => cellsOf(tr)[0] === "lab-candle-5m");
-  assert.ok(candle, "lab-candle-5m row is rendered");
+  const candle = rows.find((tr) => cellsOf(tr)[0] === "5m Candle Lab");
+  assert.ok(candle, "the 5m Candle Lab row is rendered");
   assert.deepEqual(cellsOf(candle), [
-    "lab-candle-5m", "3", "1", "2", "2", "1.00", "50%", "2.00",
+    "5m Candle Lab", "3", "1", "2", "2", "1.00", "50%", "2.00",
     "5m bars · stop -25% · T1 +37.5% (1.5R) · trail to entry at +1R · time exit 25m", "still_open 1",
   ]);
-  const scalp = rows.find((tr) => cellsOf(tr)[0] === "lab-scalp-2m");
-  assert.ok(scalp, "lab-scalp-2m row is rendered");
+  const scalp = rows.find((tr) => cellsOf(tr)[0] === "2m Scalp Lab");
+  assert.ok(scalp, "the 2m Scalp Lab row is rendered");
   assert.deepEqual(cellsOf(scalp), [
-    "lab-scalp-2m", "0", "0", "0", "0", "0.00", "—", "—",
+    "2m Scalp Lab", "0", "0", "0", "0", "0.00", "—", "—",
     "2m bars · stop -18% · T1 +22% (1.22R) · no trail · time exit 8m · spread <= 0.8% of LTP", "none",
   ]);
+  await act(async () => root.unmount());
+});
+
+test("an exec-v1 card keeps its ledger detail behind a toggle and shows no NaN, undefined, null or Infinity", async () => {
+  const { container, root } = await mount();
+  await settle();
+  const card = (Array.from(container.querySelectorAll("article")) as HTMLElement[]).find((a) => a.querySelector("h2")?.textContent === "EXEC V1");
+  assert.ok(card, "the exec-v1 card is rendered");
+  assert.match(card.textContent ?? "", /Needs 100 costed trades \(12 so far\)/, "the blocker stays visible");
+  assert.match(card.textContent ?? "", /Collect 88 more costed trades/, "the next requirement stays visible");
+  assert.equal(card.querySelector("dd")?.textContent, "12", "the trade count is the first figure");
+  const detail = card.querySelector("details");
+  assert.ok(detail, "the ledger detail sits behind a toggle");
+  assert.match(detail.textContent ?? "", /Drawdown 2\.25R/);
+  assert.doesNotMatch(container.textContent ?? "", /NaN|undefined|null|Infinity/, "a missing profit factor reads as a dash");
   await act(async () => root.unmount());
 });

@@ -57,10 +57,11 @@ describe("expired unlinked option with no verified LIVE quote", () => {
     assert.equal(last.toStatus, "EOD_UNPRICED");
     assert.equal(last.price, null);
     assert.equal(last.source, "UNAVAILABLE");
-    assert.match(last.reason, /^expired at 2026-12-03 with no verified LIVE price/);
+    assert.match(last.reason, /^expired at 2026-12-03: closed unpriced/);
   });
 
   for (const [label, quote] of [
+    ["a LIVE quote stamped after expiry", { currentPrice: 150, source: "LIVE" as const }],
     ["a stale quote", { currentPrice: 150, source: "STALE" as const }],
     ["a delayed EOD quote", { currentPrice: 150, source: "EOD" as const }],
     ["a NaN price", { currentPrice: Number.NaN }],

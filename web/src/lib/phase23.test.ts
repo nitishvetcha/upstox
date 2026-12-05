@@ -24,7 +24,6 @@ after(() => {
 import {
   savePaperOpportunity,
   getPaperOpportunity,
-  listPaperOpportunities,
   buildDailySummary,
   sampleSizeLabel,
   TERMINAL_STATES,
@@ -162,7 +161,6 @@ describe("OC23 — Opportunity creation", () => {
   it("OC23-05: original snapshot fields are immutable after update", () => {
     const opp = makeLongPutOpp();
     savePaperOpportunity(opp);
-    const updated = { ...opp, entry: 9999 }; // attempt to change entry externally
     savePaperOpportunity({ ...opp }); // re-save original
     const retrieved = getPaperOpportunity(opp.id);
     assert.equal(retrieved?.entry, 615, "entry must remain 615");
@@ -323,13 +321,14 @@ describe("ST23 — Stock opportunity lifecycle", () => {
 // ── EX23 — Expiry handling ────────────────────────────────────────────────────
 
 describe("EX23 — Expiry handling", () => {
-  it("EX23-01: option past expiry → EXPIRED", () => {
+  it("EX23-01: option past expiry → EOD_UNPRICED, a LIVE quote after expiry does not price it", () => {
     const opp = makeLongCallOpp({
       expiry: "2000-01-01T15:30:00.000Z", // past
     });
     savePaperOpportunity(opp);
     const result = evaluatePaperOpportunity(opp, { currentPrice: 110 });
-    assert.equal(result.toStatus, "EXPIRED");
+    assert.equal(result.toStatus, "EOD_UNPRICED");
+    assert.equal(getPaperOpportunity(opp.id)?.exitPrice, null);
   });
 
   it("EX23-02: expired opportunity cannot re-open (terminal state guard)", () => {
@@ -337,13 +336,13 @@ describe("EX23 — Expiry handling", () => {
     savePaperOpportunity(opp);
     evaluatePaperOpportunity(opp, { currentPrice: 110 });
     const saved = getPaperOpportunity(opp.id)!;
-    assert.equal(saved.status, "EXPIRED");
+    assert.equal(saved.status, "EOD_UNPRICED");
     // Evaluate again — must not change
     const result2 = evaluatePaperOpportunity(saved, { currentPrice: 50 });
     assert.equal(result2.transitioned, false);
     assert.equal(result2.reason, "already terminal");
     const saved2 = getPaperOpportunity(opp.id)!;
-    assert.equal(saved2.status, "EXPIRED");
+    assert.equal(saved2.status, "EOD_UNPRICED");
   });
 
   it("EX23-03: not-yet-expired option can still hit targets", () => {

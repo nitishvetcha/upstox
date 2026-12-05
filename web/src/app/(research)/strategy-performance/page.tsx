@@ -12,7 +12,7 @@ const VERDICT: Record<string, "ok" | "error" | "unknown" | "warn"> = { POSITIVE:
 
 function GroupTable({ rows }: { rows: [string, GroupLike][] }) {
   return (
-    <div className="overflow-x-auto"><table className="w-full min-w-[820px] text-xs">
+    <div className="overflow-x-auto"><table className="w-full min-w-205 text-xs">
       <thead className="text-left text-zinc-500"><tr>{["", "Trades", "Sessions", "Mean net R", "95% range (session bootstrap)", "Profit factor", "Win rate", "Cumulative R", "Max DD (R)", "Cost/trade (R)", "Verdict"].map((h) => <th key={h} className="p-1.5 font-medium">{h}</th>)}</tr></thead>
       <tbody className="font-mono">{rows.map(([label, g]) => (
         <tr key={label} className="border-t border-zinc-800/60">

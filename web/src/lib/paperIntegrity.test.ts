@@ -56,7 +56,7 @@ describe("paper-trade integrity", () => {
   it("expiry is judged at the evaluation time, not the wall clock", () => {
     const a = opp();
     assert.equal(evaluatePaperOpportunity(a, { currentPrice: 101, timestamp: BEFORE }).toStatus, null);
-    assert.equal(evaluatePaperOpportunity(a, { currentPrice: 101, timestamp: AFTER }).toStatus, "EXPIRED");
+    assert.equal(evaluatePaperOpportunity(a, { currentPrice: 101, timestamp: AFTER }).toStatus, "EOD_UNPRICED");
   });
 
   it("R uses original risk, actual exit, sign preserved (long, gap through stop, short stock)", () => {
@@ -84,13 +84,16 @@ describe("paper-trade integrity", () => {
     assert.equal(s.losses, 0);
   });
 
-  it("a profitable EXPIRED trade counts as a win, consistent with profit factor", () => {
-    evaluatePaperOpportunity(opp(), { currentPrice: 110, timestamp: AFTER }); // +0.5R at expiry
+  it("an option that expires with a late quote is closed unpriced, so it is neither a win nor a loss", () => {
+    const expired = opp();
+    evaluatePaperOpportunity(expired, { currentPrice: 110, timestamp: AFTER }); // expired: the 110 quote is not a fill
+    assert.equal(getPaperOpportunity(expired.id)!.status, "EOD_UNPRICED");
     evaluatePaperOpportunity(opp(), { currentPrice: 75, timestamp: BEFORE }); // −1.25R stop
     const s = buildMultiSessionSummary([], listPaperOpportunities());
-    assert.equal(s.wins, 1);
+    assert.equal(s.completedTrades, 1, "the unpriced expiry is not a completed trade");
+    assert.equal(s.wins, 0);
     assert.equal(s.losses, 1);
-    assert.equal(s.profitFactor, 0.4); // 0.5 / 1.25
+    assert.equal(s.profitFactor, 0);
   });
 
   it("debug/fixture records never enter performance statistics", () => {

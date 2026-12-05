@@ -118,4 +118,14 @@ describe("MCX date-only option expiry closes at 23:30 IST", () => {
     const opp = openOption("NIFTY");
     assert.equal(closeExpiredUnpriced(opp, ist("16:00"))?.toStatus, "EOD_UNPRICED");
   });
+
+  it("a LIVE quote stamped after expiry does not price the exit", () => {
+    const opp = openOption("CRUDEOIL");
+    const res = evaluatePaperOpportunity(opp, { currentPrice: 150, source: "LIVE", timestamp: ist("23:31").toISOString() });
+    assert.equal(res.toStatus, "EOD_UNPRICED");
+    const saved = getPaperOpportunity(opp.id)!;
+    assert.equal(saved.status, "EOD_UNPRICED");
+    assert.equal(saved.exitPrice, null);
+    assert.equal(saved.realizedPnl, null);
+  });
 });

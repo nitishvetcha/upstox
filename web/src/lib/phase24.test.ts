@@ -60,15 +60,14 @@ import {
 } from "./services/paperOpportunityStore.ts";
 import {
   createPaperOpportunity,
-  evaluatePaperOpportunity,
 } from "./services/paperOpportunityMonitor.ts";
 import type { OptionsOpportunityResult, ContractOpportunity } from "./engine/opportunityEngine.ts";
-import type { StockOpportunityResult, StockOpportunity } from "./engine/stockOpportunityEngine.ts";
+import type { StockOpportunityResult } from "./engine/stockOpportunityEngine.ts";
 
 // ── Session helpers ───────────────────────────────────────────────────────────
 
 // IST = UTC+05:30; market open 09:15–15:30 IST
-function makeIST(h: number, m: number, weekday: 1 | 2 | 3 | 4 | 5 = 3): Date {
+function makeIST(h: number, m: number): Date {
   // Use 2026-10-07 (Wed) as a reference weekday
   const baseMs = Date.UTC(2026, 9, 7, h - 5, m - 30, 0); // subtract IST offset
   return new Date(baseMs);
@@ -250,7 +249,7 @@ describe("LC24 — Live collection", () => {
 
   it("LC24-03: duplicate identity → skipped", async () => {
     // Run twice with same opportunity
-    const r1 = await runLiveOpportunityCollection(
+    await runLiveOpportunityCollection(
       async () => makeOptionsResult(),
       async () => makeOptionsResult({ underlying: "BANKNIFTY", topOpportunities: [] }),
       async () => makeStockResult(),
@@ -453,7 +452,7 @@ describe("MR24 — Monitor runner", () => {
   it("MR24-06: runOnce skips already-terminal opportunities", async () => {
     const opp = { ...makeTestOpp(), status: "STOP_HIT" as PaperStatus };
     savePaperOpportunity(opp);
-    const run = await runOnce(async () => ({ currentPrice: 150, source: "LIVE" as const }));
+    await runOnce(async () => ({ currentPrice: 150, source: "LIVE" as const }));
     // Already terminal — should not be in evaluated count or add events
     const saved = getPaperOpportunity(opp.id)!;
     assert.equal(saved.status, "STOP_HIT");
@@ -515,14 +514,17 @@ describe("ID24 — Idempotency", () => {
 // ── EX24 — Expiry in monitor ──────────────────────────────────────────────────
 
 describe("EX24 — Expiry in monitor", () => {
-  it("EX24-01: expired option → EXPIRED in runOnce", async () => {
+  it("EX24-01: expired option → EOD_UNPRICED in runOnce, a late LIVE quote does not price it", async () => {
     const opp = makeTestOpp({ expiry: "2000-01-01T15:30:00.000Z" });
     savePaperOpportunity(opp);
     const run = await runOnce(async (o) =>
       o.id === opp.id ? { currentPrice: 100, source: "LIVE" as const } : null,
     );
-    assert.ok(run.expirations >= 1);
-    assert.equal(getPaperOpportunity(opp.id)?.status, "EXPIRED");
+    assert.equal(run.expirations, 0, "an expired unlinked option is closed unpriced, not counted as an expiry");
+    assert.equal(run.eodUnpriced, 1);
+    const closed = getPaperOpportunity(opp.id);
+    assert.equal(closed?.status, "EOD_UNPRICED");
+    assert.equal(closed?.exitPrice, null);
   });
 });
 
@@ -661,7 +663,7 @@ describe("SA24 — Safety Phase 24", () => {
       openedAt: "2026-10-08T10:00:00.000Z",
     };
     savePaperOpportunity(fixtureOpp);
-    const run = await runOnce(async (o) => ({ currentPrice: 155, source: "LIVE" as const }), makeIST(11, 0));
+    const run = await runOnce(async () => ({ currentPrice: 155, source: "LIVE" as const }), makeIST(11, 0));
     assert.ok((run.fixturesSkipped ?? 0) >= 1);
     // Fixture remains untouched in OPEN status
     assert.equal(getPaperOpportunity(fixtureOpp.id)?.status, "OPEN");

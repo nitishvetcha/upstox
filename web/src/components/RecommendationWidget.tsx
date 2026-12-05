@@ -136,7 +136,7 @@ export function RecommendationWidget() {
 
           {/* Decision card */}
           <div className="flex flex-wrap items-start gap-4">
-            <div className="min-w-[160px] flex-1">
+            <div className="min-w-40 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={decideTone(rec.decision)}>{rec.decision.replace("_", " ")}</Badge>
                 <Badge>{rec.direction}</Badge>

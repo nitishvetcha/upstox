@@ -127,7 +127,7 @@ export function OptionContractPicker({
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[720px] text-right font-mono text-[11px]" aria-label="Option chain">
+        <table className="w-full min-w-180 text-right font-mono text-[11px]" aria-label="Option chain">
           <thead className="text-zinc-500">
             <tr><th>CE OI</th><th>CE ΔOI</th><th>CE IV</th><th>CE LTP</th><th className="text-center">Strike</th><th>PE LTP</th><th>PE IV</th><th>PE ΔOI</th><th>PE OI</th></tr>
           </thead>
@@ -140,12 +140,12 @@ export function OptionContractPicker({
                   <td>{fmt(r.call.oi, 0)}</td><td>{fmt(r.call.chgOi, 0)}</td><td>{fmt(r.call.iv, 1)}</td>
                   <td>
                     <button type="button" aria-pressed={ceOn} aria-label={`Select CE ${r.strike}`} onClick={() => toggle(r.strike, "CE")}
-                      className={`min-h-[32px] min-w-[44px] rounded px-1 ${ceOn ? "bg-emerald-700 text-white" : "hover:bg-zinc-800"}`}>{fmt(r.call.ltp)}</button>
+                      className={`min-h-8 min-w-11 rounded px-1 ${ceOn ? "bg-emerald-700 text-white" : "hover:bg-zinc-800"}`}>{fmt(r.call.ltp)}</button>
                   </td>
                   <td className="text-center font-semibold">{fmt(r.strike, 0)}<div className="text-[9px] font-normal text-zinc-500">{r.moneyness}</div></td>
                   <td>
                     <button type="button" aria-pressed={peOn} aria-label={`Select PE ${r.strike}`} onClick={() => toggle(r.strike, "PE")}
-                      className={`min-h-[32px] min-w-[44px] rounded px-1 ${peOn ? "bg-emerald-700 text-white" : "hover:bg-zinc-800"}`}>{fmt(r.put.ltp)}</button>
+                      className={`min-h-8 min-w-11 rounded px-1 ${peOn ? "bg-emerald-700 text-white" : "hover:bg-zinc-800"}`}>{fmt(r.put.ltp)}</button>
                   </td>
                   <td>{fmt(r.put.iv, 1)}</td><td>{fmt(r.put.chgOi, 0)}</td><td>{fmt(r.put.oi, 0)}</td>
                 </tr>

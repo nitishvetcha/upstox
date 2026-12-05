@@ -1,7 +1,7 @@
 import { OpsPanel } from "./OpsPanel";
 import { OpsDetails } from "./OpsDetails";
 import Link from "next/link";
-import type { IndexId, UnderlyingId } from "@/lib/types";
+import type { UnderlyingId } from "@/lib/types";
 import { getAnalysis, getDashboard, providerMode, withFallback } from "@/lib/services/market";
 import { OptionContractPicker } from "./OptionContractPicker";
 import { getRiskConfig } from "@/lib/services/risk/riskConfig";
@@ -143,7 +143,7 @@ export async function SystemHealthView() {
     <Card className="overflow-x-auto p-4">
       <SectionTitle>Market data sources</SectionTitle>
       <p className="mb-3 text-xs text-zinc-400">Provider mode: <span className="font-mono text-zinc-200">{providerMode()}</span> · generated {fmtIst(generatedAt)} IST · read-only toward Upstox (no order endpoints)</p>
-      <table className="w-full min-w-[560px] text-left text-xs">
+      <table className="w-full min-w-140 text-left text-xs">
         <thead className="text-zinc-500"><tr><th>Index</th><th>Subsystem</th><th>Source</th><th>Provider</th><th>Fetched (IST)</th><th>Last trade (IST)</th></tr></thead>
         <tbody className="font-mono">
           {analyses.flatMap((a) =>
@@ -209,7 +209,7 @@ export function BacktestRunsView() {
       </div>
       <Card className="overflow-x-auto p-3">
         <p className="mb-2 text-xs text-zinc-500">{note} Open a run for equity curve, drawdown, trade journal and the full data-quality scorecard.</p>
-        <table className="w-full min-w-[1100px] text-right text-xs">
+        <table className="w-full min-w-275 text-right text-xs">
           <thead className="text-zinc-500">
             <tr><th className="text-left">Run</th><th className="text-left">Period</th><th>Trades</th><th>Win rate</th><th>Net P&L</th><th>Return</th><th>PF</th><th>Expectancy</th><th>Avg R</th><th>Max DD</th><th>Sharpe</th><th>Sortino</th><th>Costs</th><th className="text-left">Options / OI / News</th><th className="text-left">Validation</th></tr>
           </thead>

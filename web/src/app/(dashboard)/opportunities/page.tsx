@@ -14,7 +14,7 @@ import { listPaperOpportunities, isFixture, scoreBandAccuracy, type ScoreBandSta
 import { gradeGap, scoreBreakdownRows, type GradeGap, type BreakdownRow } from "@/lib/engine/gradeGap";
 import type { ContractOpportunity, OpportunityGrade, OptionsOpportunityResult, RejectedContract } from "@/lib/engine/opportunityEngine";
 import type { StockOpportunity, SectorBreadthSummary } from "@/lib/engine/stockOpportunityEngine";
-import type { OpportunityRecord } from "@/lib/services/opportunityTrackingStore";
+import type { OpportunityRecord, OutcomeState } from "@/lib/services/opportunityTrackingStore";
 
 import { SavePickButton } from "@/components/SavePickButton";
 import { AutoRefreshControl } from "@/components/AutoRefreshControl";
@@ -59,7 +59,7 @@ function DecisionFunnel({ options, stockScans }: {
   const stocksRejected = stockScans.reduce((n, s) => n + s.result.stocksRejected, 0);
   const cell = (label: string, value: number) => (
     <div className="rounded border border-zinc-700 bg-zinc-900 px-3 py-2">
-      <div className="text-lg font-semibold text-zinc-100">{value}</div>
+      <div className="text-lg font-semibold text-zinc-100">{numText(value, 0)}</div>
       <div className="text-[11px] text-zinc-400">{label}</div>
     </div>
   );
@@ -73,10 +73,14 @@ function DecisionFunnel({ options, stockScans }: {
         {cell("Rejected (contracts + stocks)", contractRejected + stocksRejected)}
       </div>
       <p className="text-xs text-zinc-500">
-        Candidates shown (watch-only and rejected grades included): {optionCandidates + stockCandidates} · NO TRADE outcomes: {noTrade} of {options.length + stockScans.length} engine runs.
-        Rejections are not yet split into data-quality, strategy and risk categories; the rejected totals above are the engines&apos; own counts.
+        {optionCandidates + stockCandidates} candidates shown (watch-only and rejected grades included) · {noTrade} of {options.length + stockScans.length} engine runs ended in NO TRADE.
       </p>
-      <ul className="space-y-0.5 text-xs text-zinc-400">
+      <details className="text-xs text-zinc-400">
+        <summary className="cursor-pointer text-zinc-500 hover:text-zinc-300">Per-engine breakdown</summary>
+        <p className="mt-1 text-zinc-500">
+          Rejections are not yet split into data-quality, strategy and risk categories; the rejected totals above are the engines&apos; own counts.
+        </p>
+        <ul className="mt-1 space-y-0.5">
         {options.map((o, idx) => (
           <li key={`${o.underlying}-${idx}`}>
             {o.underlying}: {o.contractsEvaluated} evaluated, {o.contractsRejected} rejected, {o.topOpportunities.length} candidate{o.topOpportunities.length === 1 ? "" : "s"}
@@ -89,7 +93,8 @@ function DecisionFunnel({ options, stockScans }: {
             {s.result.topOpportunities.length === 0 && s.result.noOpportunityReason ? ` — NO TRADE: ${s.result.noOpportunityReason}` : ""}
           </li>
         ))}
-      </ul>
+        </ul>
+      </details>
     </section>
   );
 }
@@ -119,6 +124,13 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const fmt = (n: number | null | undefined, prefix = "₹") =>
   n == null || !Number.isFinite(n) ? "—" : `${prefix}${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 const fmtPct = (n: number | null | undefined) => n == null || !Number.isFinite(n) ? "—" : `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
+const xText = (n: number | null | undefined) => (typeof n === "number" && Number.isFinite(n) ? `${n.toFixed(2)}x` : "—");
+const intText = (n: number | null | undefined) => (typeof n === "number" && Number.isFinite(n) ? n.toLocaleString("en-IN") : "—");
+// Clock time in IST for an ISO timestamp; a dash when it is missing or unreadable.
+const istTime = (iso: string | null | undefined) => {
+  const t = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(t) ? `${new Date(t).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false })} IST` : "—";
+};
 const daysTo = (expiry: string | null, now: Date) =>
   expiry ? Math.ceil((new Date(expiry).getTime() - now.getTime()) / 86_400_000) : null;
 
@@ -225,12 +237,15 @@ function BestAvailableNow({ candidates }: { candidates: RecommendationCandidate<
         <Cell label="Stop" value={fmt(item.stop)} />
         <Cell label="Target 1" value={fmt(item.target1)} />
         <Cell label="Target 2" value={fmt(item.target2)} />
-        <Cell label="Gross R:R" value={Number.isFinite(item.grossRr) ? `${item.grossRr.toFixed(2)}x` : "—"} />
-        <Cell label="Net R:R after costs" value={item.netRr == null || !Number.isFinite(item.netRr) ? "Unavailable" : `${item.netRr.toFixed(2)}x`} />
+        <Cell label="Gross R:R" value={xText(item.grossRr)} />
+        <Cell label="Net R:R after costs" value={item.netRr == null ? "Unavailable" : xText(item.netRr)} />
         <Cell label="Data age" value={age} tone={item.dataAgeSeconds != null && item.dataAgeSeconds <= 60 ? "text-emerald-300" : "text-amber-300"} />
       </div>
       <p className="mt-4 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-sm text-zinc-300"><span className="font-semibold text-zinc-100">Invalidation:</span> {item.invalidation}</p>
-      <p className="mt-2 text-xs text-zinc-400">Selection is grade-first across active engines. Grade C and REJECT are never promoted. No order is placed.</p>
+      <details className="mt-3 text-xs text-zinc-500">
+        <summary className="cursor-pointer hover:text-zinc-300">How this is chosen</summary>
+        <p className="mt-1">Selection is grade-first across active engines. Grade C and REJECT are never promoted. No order is placed.</p>
+      </details>
     </section>
   );
 }
@@ -245,15 +260,12 @@ function EngineGovernanceBanner() {
   ];
 
   return (
-    <section aria-label="Strategy governance" className="rounded-2xl border border-zinc-800 bg-zinc-950/50 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <div>
-          <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-500">System Architecture</span>
-          <h2 className="text-sm font-semibold text-zinc-200">Engine Governance &amp; Actionability Tiers</h2>
-        </div>
-        <span className="text-xs text-zinc-400">Transparent engine status across all asset classes</span>
-      </div>
-      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5 text-xs">
+    <details aria-label="Strategy governance" className="rounded-2xl border border-zinc-800 bg-zinc-950/50 p-4">
+      <summary className="cursor-pointer text-sm font-semibold text-zinc-200 hover:text-white">
+        Engine governance and actionability tiers
+        <span className="ml-2 text-xs font-normal text-zinc-500">status of all five engines</span>
+      </summary>
+      <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5 text-xs">
         {engines.map((e) => (
           <div key={e.name} className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-2.5 flex flex-col justify-between">
             <div>
@@ -266,7 +278,7 @@ function EngineGovernanceBanner() {
           </div>
         ))}
       </div>
-    </section>
+    </details>
   );
 }
 
@@ -311,7 +323,7 @@ function KvWrap({ label, value }: { label: string; value: string }) {
 function KvGroup({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="mt-2">
-      <div className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-zinc-600">{title}</div>
+      <div className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-zinc-500">{title}</div>
       <div className="grid grid-cols-2 gap-1 sm:grid-cols-3">{children}</div>
     </div>
   );
@@ -346,7 +358,7 @@ function Empty({ msg, reason }: { msg: string; reason?: string | null }) {
   return (
     <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 px-4 py-3">
       <p className="text-sm text-zinc-500">{msg}</p>
-      {reason && <p className="mt-1 text-xs text-zinc-600">{reason}</p>}
+      {reason && <p className="mt-1 text-xs text-zinc-500">{reason}</p>}
     </div>
   );
 }
@@ -359,7 +371,7 @@ function SectorMatrixWidget({ matrix }: { matrix?: SectorBreadthSummary[] }) {
     <div className="mb-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 text-xs">
       <div className="flex items-center justify-between mb-2">
         <span className="text-[11px] font-semibold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
-          <span className="text-teal-400">🏛</span> Sector Breadth Flow Matrix
+          Sector breadth flow matrix
         </span>
         <span className="text-[10px] text-zinc-500 font-mono">Top Liquid Sectors</span>
       </div>
@@ -396,9 +408,6 @@ function StockCard({ stock, rank, horizon = "INTRADAY" }: { stock: StockOpportun
   const setup = SETUP_TEXT[stock.setup] ?? stock.setup;
   return (
     <article className={long ? tw.cardLong : tw.cardShort}>
-      <div className="mb-1 text-[10px] font-bold tracking-widest text-fuchsia-300">
-        PAPER RESEARCH — MANUAL REVIEW ONLY. NO AUTOMATIC BROKER ORDERS.
-      </div>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <span className="font-bold text-zinc-100 text-base">{rank != null ? `#${rank} ` : ""}{stock.symbol}</span>
@@ -409,7 +418,7 @@ function StockCard({ stock, rank, horizon = "INTRADAY" }: { stock: StockOpportun
         <div className="flex flex-wrap gap-1.5 items-center">
           <span className={tw.pill("zinc")}>{horizon === "INTRADAY" ? "INTRADAY (Exit by 15:15 IST)" : "SWING (2–5 Days)"}</span>
           <span className={long ? tw.pill("green") : tw.pill("red")}>{long ? "LONG" : "SHORT"}</span>
-          {stock.rvol != null && (
+          {stock.rvol != null && Number.isFinite(stock.rvol) && (
             <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium border ${
               stock.rvol >= 1.5
                 ? "bg-emerald-950/70 border-emerald-700/50 text-emerald-300"
@@ -417,7 +426,7 @@ function StockCard({ stock, rank, horizon = "INTRADAY" }: { stock: StockOpportun
                 ? "bg-amber-950/40 border-amber-800/40 text-amber-300"
                 : "bg-zinc-800/80 border-zinc-700 text-zinc-300"
             }`}>
-              RVOL {stock.rvol}x
+              RVOL {numText(stock.rvol, 1)}x
             </span>
           )}
           <GradeChip grade={stock.grade} />
@@ -438,50 +447,45 @@ function StockCard({ stock, rank, horizon = "INTRADAY" }: { stock: StockOpportun
       )}
 
       <div className="mt-3 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-        <Cell label="Entry" value={fmt(stock.entry)} sub="Buy Price" />
-        <Cell label="Stop Loss" value={fmt(stock.stop)} tone="text-red-300" sub="Safety Exit" />
-        <Cell label="Target 1" value={fmt(stock.target1)} tone="text-green-300" sub="1st Profit Goal" />
-        <Cell label="Target 2" value={fmt(stock.target2)} tone="text-green-300" sub="Runner Goal" />
-        <Cell label="R:R" value={`${stock.rr}x`} tone={stock.rr >= 1.5 ? "text-green-300" : "text-zinc-100"} sub="Profit Multiple" />
-        <Cell label="Score" value={`${stock.opportunityScore}/100`} sub="Setup Edge" />
+        <Cell label="Entry" value={fmt(stock.entry)} sub={`range ${fmt(stock.entryLow)} – ${fmt(stock.entryHigh)}`} />
+        <Cell label="Stop loss" value={fmt(stock.stop)} tone="text-red-300" />
+        <Cell label="Target 1" value={fmt(stock.target1)} tone="text-green-300" />
+        <Cell label="Target 2" value={fmt(stock.target2)} tone="text-green-300" />
+        <Cell label="R:R" value={xText(stock.rr)} tone={stock.rr >= 1.5 ? "text-green-300" : "text-zinc-100"} />
+        <Cell label="Score" value={Number.isFinite(stock.opportunityScore) ? `${stock.opportunityScore}/100` : "—"} />
       </div>
 
-      <div className="mt-2 grid grid-cols-2 gap-1 text-xs sm:grid-cols-3">
-        <Kv label="Direction" value={long ? "LONG (bullish)" : "SHORT (bearish)"} />
-        <Kv label="Entry range" value={`${fmt(stock.entryLow)} – ${fmt(stock.entryHigh)}`} />
-        {stock.confidence != null && <Kv label="Signal agreement" value={`${stock.confidence}/100`} />}
-        {stock.vwap != null && <Kv label="Intraday VWAP" value={`${fmt(stock.vwap)} (${(stock.vwapDistancePct ?? 0) >= 0 ? "+" : ""}${stock.vwapDistancePct}%)`} />}
-        {stock.rvol != null && <Kv label="Relative Vol (RVOL)" value={`${stock.rvol}x avg (${stock.rvol >= 1.5 ? "Surge" : stock.rvol >= 1.0 ? "Normal" : "Subdued"})`} />}
-        {stock.atr != null && <Kv label="14D Daily ATR" value={fmt(stock.atr)} />}
-        {stock.orbHigh != null && stock.orbLow != null && (
-          <Kv label="15m Opening Range" value={`${fmt(stock.orbLow)} – ${fmt(stock.orbHigh)}`} />
-        )}
-        {stock.sector != null && (
-          <Kv
-            label="Sector Flow"
-            value={
-              stock.sectorAlignment === "ALIGNED"
-                ? `${stock.sector} (${stock.sectorTrend} ✓)`
-                : stock.sectorAlignment === "OPPOSED"
-                ? `${stock.sector} (${stock.sectorTrend} ⚠)`
-                : stock.sector
-            }
-          />
-        )}
-        {stock.relativeStrength != null && <Kv label="vs NIFTY" value={fmtPct(stock.relativeStrength)} />}
-        {stock.rangePosition != null && Number.isFinite(stock.rangePosition) && <Kv label="Day range pos." value={`${(stock.rangePosition * 100).toFixed(0)}/100`} />}
-        {stock.volume != null && Number.isFinite(stock.volume) && <Kv label="Volume" value={`${(stock.volume / 1000).toFixed(0)}K`} />}
-        <Kv label="Data freshness" value={stock.freshness} />
-        <Kv label="Source" value={stock.source ?? "UNAVAILABLE"} />
-        <Kv label="Session date" value={stock.sessionDate ?? "—"} />
-        <Kv label="Exchange LTT" value={stock.exchangeTimestamp
-          ? new Date(stock.exchangeTimestamp).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }) + " IST"
-          : "—"} />
-        <Kv label="Data age" value={stock.dataAgeSeconds != null ? `${stock.dataAgeSeconds}s` : "—"} />
-        <Kv label="Fetched at" value={stock.fetchedAt
-          ? new Date(stock.fetchedAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }) + " IST"
-          : "—"} />
-      </div>
+      <details className="mt-2.5">
+        <summary className="cursor-pointer text-xs text-zinc-400 hover:text-zinc-200">More details: data, trade plan and sizing</summary>
+        <div className="mt-2 grid grid-cols-2 gap-1 text-xs sm:grid-cols-3">
+          {stock.confidence != null && <Kv label="Signal agreement" value={`${stock.confidence}/100`} />}
+          {stock.vwap != null && <Kv label="Intraday VWAP" value={`${fmt(stock.vwap)} (${signedText(stock.vwapDistancePct)}%)`} />}
+          {stock.atr != null && <Kv label="14D daily ATR" value={fmt(stock.atr)} />}
+          {stock.orbHigh != null && stock.orbLow != null && (
+            <Kv label="15m opening range" value={`${fmt(stock.orbLow)} – ${fmt(stock.orbHigh)}`} />
+          )}
+          {stock.sector != null && (
+            <Kv
+              label="Sector flow"
+              value={
+                stock.sectorAlignment === "ALIGNED"
+                  ? `${stock.sector} (${stock.sectorTrend} ✓)`
+                  : stock.sectorAlignment === "OPPOSED"
+                  ? `${stock.sector} (${stock.sectorTrend} ⚠)`
+                  : stock.sector
+              }
+            />
+          )}
+          {stock.relativeStrength != null && <Kv label="vs NIFTY" value={fmtPct(stock.relativeStrength)} />}
+          {stock.rangePosition != null && Number.isFinite(stock.rangePosition) && <Kv label="Day range position" value={`${(stock.rangePosition * 100).toFixed(0)}/100`} />}
+          {stock.volume != null && Number.isFinite(stock.volume) && <Kv label="Volume" value={`${(stock.volume / 1000).toFixed(0)}K`} />}
+          <Kv label="Data freshness" value={stock.freshness} />
+          <Kv label="Source" value={stock.source ?? "UNAVAILABLE"} />
+          <Kv label="Session date" value={stock.sessionDate ?? "—"} />
+          <Kv label="Exchange LTT" value={istTime(stock.exchangeTimestamp)} />
+          <Kv label="Data age" value={Number.isFinite(stock.dataAgeSeconds) ? `${stock.dataAgeSeconds}s` : "—"} />
+          <Kv label="Fetched at" value={istTime(stock.fetchedAt)} />
+        </div>
 
       {/* Trade Execution & Trailing Stop Plan */}
       <div className="mt-2.5 rounded-lg border border-zinc-800 bg-zinc-950/60 p-2.5 text-xs">
@@ -515,10 +519,11 @@ function StockCard({ stock, rank, horizon = "INTRADAY" }: { stock: StockOpportun
         lotSize={1}
         unitPrice={stock.entry}
       />
+      </details>
 
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
         <SavePickButton pick={pickFromStock(stock)} />
-        <CopyOrderSlipButton slipText={`ORDER: LIMIT ONLY | BUY ${stock.symbol} | LIMIT PRICE: ₹${stock.entry} (Entry Range: ₹${stock.entryLow} - ₹${stock.entryHigh}) | SL: ₹${stock.stop} | T1: ₹${stock.target1} | T2: ₹${stock.target2} | R:R: ${stock.rr}x | TIME-EXIT: Close before 3:15 PM IST`} />
+        <CopyOrderSlipButton slipText={`ORDER: LIMIT ONLY | BUY ${stock.symbol} | LIMIT PRICE: ₹${numText(stock.entry)} (Entry Range: ₹${numText(stock.entryLow)} - ₹${numText(stock.entryHigh)}) | SL: ₹${numText(stock.stop)} | T1: ₹${numText(stock.target1)} | T2: ₹${numText(stock.target2)} | R:R: ${numText(stock.rr)}x | TIME-EXIT: Close before 3:15 PM IST`} />
         <a
           href={getTradingViewChartUrl(stock.symbol, "15")}
           target="_blank"
@@ -568,9 +573,6 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
   if (isMultiLeg && !spreadIntegrity.isValid) {
     return (
       <article className={tw.card}>
-        <div className="mb-1 text-[10px] font-bold tracking-widest text-fuchsia-300">
-          PAPER RESEARCH — MANUAL REVIEW ONLY. NO AUTOMATIC BROKER ORDERS.
-        </div>
         <div className="p-2 text-xs text-red-400">
           ⚠ Data integrity error: Invalid or inconsistent multi-leg spread pricing/legs ({spreadIntegrity.error}). Opportunity #{rank} suppressed from active display.
         </div>
@@ -588,9 +590,6 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
 
   return (
     <article className={actionable ? (isBullish ? tw.cardLong : tw.cardShort) : tw.card}>
-      <div className="mb-1 text-[10px] font-bold tracking-widest text-fuchsia-300">
-        PAPER RESEARCH — MANUAL REVIEW ONLY. NO AUTOMATIC BROKER ORDERS.
-      </div>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <span className="font-bold text-zinc-100 text-base">
@@ -600,81 +599,69 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
               <>#{rank} {contract.underlying} {contract.strike} {contract.optionType}</>
             )}
           </span>
-          <span className="ml-2 text-xs text-zinc-500">expiry {contract.expiry ?? "—"}{daysLeft != null ? ` (${daysLeft}d)` : ""}</span>
+          <span className="ml-2 text-xs text-zinc-500">expiry {contract.expiry ?? "—"}{daysLeft != null && Number.isFinite(daysLeft) ? ` (${daysLeft}d)` : ""}</span>
         </div>
         <div className="flex flex-wrap gap-1.5 items-center">
-          {contract.contractRole === "ATM" && (
-            <span className="rounded bg-sky-950/80 border border-sky-500/80 px-2 py-0.5 text-[10px] font-bold text-sky-300 shadow-sm" title="At-The-Money contract (closest strike to spot)">
-              ATM STRIKE
-            </span>
-          )}
-          {contract.contractRole === "ITM_1" && (
-            <span className="rounded bg-emerald-950/80 border border-emerald-500/80 px-2 py-0.5 text-[10px] font-bold text-emerald-300 shadow-sm" title="One strike In-The-Money (higher delta, reduced time decay)">
-              1-ITM STRIKE
-            </span>
-          )}
-          {contract.contractRole === "OTM_1" && (
-            <span className="rounded bg-amber-950/80 border border-amber-500/80 px-2 py-0.5 text-[10px] font-bold text-amber-300 shadow-sm" title="One strike Out-Of-The-Money (gamma leverage, lower premium)">
-              1-OTM STRIKE
-            </span>
-          )}
-          <span className={tw.pill("zinc")}>INTRADAY (2–4h)</span>
+          {contract.contractRole === "ATM" && <span className={tw.pill("sky")} title="At-the-money: closest strike to spot">ATM</span>}
+          {contract.contractRole === "ITM_1" && <span className={tw.pill("green")} title="One strike in the money: higher delta, less time decay">1 ITM</span>}
+          {contract.contractRole === "OTM_1" && <span className={tw.pill("amber")} title="One strike out of the money: more gamma, lower premium">1 OTM</span>}
           <span className={actionable ? (isBullish ? tw.pill("green") : tw.pill("red")) : tw.pill("zinc")}>{stratLabel}</span>
           <GradeChip grade={grade} />
-          {contract.contractPriceQuality === "CONTRACT_PRICE_LIVE" && <span className={tw.pill("sky")}>LIVE price</span>}
-          {contract.contractPriceQuality !== "CONTRACT_PRICE_LIVE" && (
-            <span className={tw.pill(contract.contractPriceQuality ? "amber" : "zinc")}>
-              {contract.contractPriceQuality
-                ? contract.contractPriceQuality.replace("CONTRACT_PRICE_", "")
-                : (contract.instrumentKey?.includes("MOCK") ? "SIMULATED" : "UNVERIFIED")}
-            </span>
-          )}
+          <span className={tw.pill(contract.contractPriceQuality === "CONTRACT_PRICE_LIVE" ? "sky" : contract.contractPriceQuality ? "amber" : "zinc")}>
+            {contract.contractPriceQuality === "CONTRACT_PRICE_LIVE"
+              ? "LIVE price"
+              : contract.contractPriceQuality
+              ? contract.contractPriceQuality.replace("CONTRACT_PRICE_", "")
+              : (contract.instrumentKey?.includes("MOCK") ? "SIMULATED" : "UNVERIFIED")}
+          </span>
           {contract.isZeroDte && <span className={tw.pill("amber")}>0-DTE</span>}
           {contract.afternoonThetaGuard && <span className={tw.pill("red")}>THETA GUARD</span>}
         </div>
       </div>
-      {isMultiLeg && longLeg && shortLeg ? (
-        <p className="mt-0.5 text-xs text-zinc-500">
-          Long {longLeg.strike} ({longLeg.instrumentKey ?? "—"}) · Short {shortLeg.strike} ({shortLeg.instrumentKey ?? "—"}) · Net Debit {fmt(displayNetDebit)}
-        </p>
-      ) : (
-        <p className="mt-0.5 text-xs text-zinc-500">
-          {contract.instrumentKey ?? "—"} · LTP {fmt(contract.ltp)} · V3 indep. {fmt(contract.independentQuoteLtp)}
-          {contract.ltpDiscrepancy != null ? ` (Δ${fmt(r2(contract.ltpDiscrepancy), "₹")})` : ""}
-        </p>
-      )}
+      <p className="mt-0.5 text-xs text-zinc-500">
+        {isMultiLeg && longLeg && shortLeg
+          ? `Long ${intText(longLeg.strike)} · Short ${intText(shortLeg.strike)} · net debit ${fmt(displayNetDebit)}`
+          : `LTP ${fmt(contract.ltp)}`}
+      </p>
 
-      <div className="mt-2 mb-1 text-[10px] font-semibold uppercase tracking-widest text-zinc-600">A · Trade setup</div>
-      <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
-        <Cell label={isMultiLeg ? "Net Debit" : "Signal entry"} value={fmt(isMultiLeg ? displayNetDebit : contract.entry)} sub="Planned Limit" />
-        <Cell label="Live LTP / Mark" value={fmt(contract.liveLtp ?? contract.independentQuoteLtp ?? contract.ltp)} sub={contract.liveLtp != null ? "Live V3 LTP" : contract.ltpDiscrepancy != null ? `Δ${fmt(r2(contract.ltpDiscrepancy), "₹")}` : "Market LTP"} />
-        <Cell label="Stop Loss" value={fmt(contract.stop)} tone="text-red-300" sub="Safety Cutoff" />
-        <Cell label="Target 1" value={fmt(contract.target1)} tone="text-green-300" sub="1st Profit Goal" />
-        <Cell label="Target 2" value={fmt(contract.target2)} tone="text-green-300" sub="Runner Goal" />
-        <Cell label="R:R" value={`${contract.rr}x`} tone={contract.rr >= 1.5 ? "text-green-300" : "text-zinc-100"} sub="Profit Multiple" />
+      <div className="mt-3 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+        <Cell label={isMultiLeg ? "Net debit" : "Entry"} value={fmt(isMultiLeg ? displayNetDebit : contract.entry)} />
+        <Cell label="Live LTP" value={fmt(contract.liveLtp ?? contract.independentQuoteLtp ?? contract.ltp)} />
+        <Cell label="Stop loss" value={fmt(contract.stop)} tone="text-red-300" />
+        <Cell label="Target 1" value={fmt(contract.target1)} tone="text-green-300" />
+        <Cell label="Target 2" value={fmt(contract.target2)} tone="text-green-300" />
+        <Cell label="R:R" value={xText(contract.rr)} tone={contract.rr >= 1.5 ? "text-green-300" : "text-zinc-100"} />
       </div>
 
-      <KvGroup title="B · Risk &amp; capital">
-        <Kv label="Entry range" value={`${fmt(contract.entryLow)} – ${fmt(contract.entryHigh)}`} />
+      {/* Max loss, capital and breakeven stay visible; the rest of the card sits behind the toggle below. */}
+      <div className="mt-2 grid grid-cols-1 gap-1.5 text-xs sm:grid-cols-3">
         <Kv label="Max loss (1 lot)" value={fmt(contract.maxLoss)} />
+        <Kv label="Capital (1 lot)" value={lotSize != null ? fmt(r2(effectiveCapitalUnit * lotSize)) : "—"} />
         <Kv label="Breakeven" value={fmt(contract.breakeven)} />
+      </div>
+
+      <details className="mt-2.5">
+        <summary className="cursor-pointer text-xs text-zinc-400 hover:text-zinc-200">More details: risk, liquidity, data quality and sizing</summary>
+        <div className="mt-2 space-y-2">
+
+      <KvGroup title="Risk &amp; capital">
+        <Kv label="Entry range" value={`${fmt(contract.entryLow)} – ${fmt(contract.entryHigh)}`} />
         <Kv
-          label={isCall ? "Call Writer Wall (Res)" : "Put Writer Wall (Sup)"}
+          label={isCall ? "Call writer wall (resistance)" : "Put writer wall (support)"}
           value={
             (isCall ? contract.resistance : contract.support) != null
-              ? `₹${isCall ? contract.resistance : contract.support} (${Math.round(contract.srRoom)} pts room)`
+              ? `${fmt(isCall ? contract.resistance : contract.support)} (${intText(Math.round(contract.srRoom))} pts room)`
               : "—"
           }
         />
         <Kv label="Lot size" value={lotSize != null ? `${lotSize} units` : "—"} />
-        <Kv label="Capital (1 lot)" value={lotSize != null ? fmt(r2(effectiveCapitalUnit * lotSize)) : "—"} />
       </KvGroup>
 
       {isMultiLeg && longLeg && shortLeg ? (
-        <KvGroup title="C · Spread liquidity &amp; legs">
+        <KvGroup title="Spread liquidity and legs">
           <Kv label="Long leg" value={`${longLeg.strike} ${contract.optionType} · LTP ${fmt(longLeg.ltp)} · Bid/Ask ${fmt(longLeg.bid)} / ${fmt(longLeg.ask)}`} />
           <Kv label="Short leg" value={`${shortLeg.strike} ${contract.optionType} · LTP ${fmt(shortLeg.ltp)} · Bid/Ask ${fmt(shortLeg.bid)} / ${fmt(shortLeg.ask)}`} />
-          <Kv label="Spread width" value={`₹${Math.abs(longLeg.strike - shortLeg.strike)}`} />
+          <Kv label="Spread width" value={fmt(Math.abs(longLeg.strike - shortLeg.strike))} />
           <Kv label="Net spread debit" value={fmt(displayNetDebit)} />
           <Kv label="Tier 1 Eligibility" value="Passed (OI ≥ 50, Vol ≥ 5)" />
           <Kv
@@ -687,7 +674,7 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
           />
         </KvGroup>
       ) : (
-        <KvGroup title="C · Contract liquidity (Two-Tier)">
+        <KvGroup title="Contract liquidity">
           <Kv label="Tier 1 Eligibility" value="Passed ✓ (OI ≥ 50, Vol ≥ 5)" />
           <Kv
             label="Tier 2 Quality Gate"
@@ -697,22 +684,25 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
                 : "Eligible Only (Sub-1k OI or Low Vol)"
             }
           />
-          <Kv label="OI / Volume" value={`${contract.oi.toLocaleString("en-IN")} / ${contract.volume.toLocaleString("en-IN")}`} />
+          <Kv label="OI / volume" value={`${intText(contract.oi)} / ${intText(contract.volume)}`} />
           <Kv label="Bid / Ask" value={`${fmt(contract.bid)} / ${fmt(contract.ask)}`} />
           <Kv label="Spread" value={contract.spreadPct != null && Number.isFinite(contract.spreadPct) ? `${contract.spreadPct.toFixed(2)}%` : "—"} />
         </KvGroup>
       )}
 
-      <KvGroup title="D · Model &amp; data quality">
+      <KvGroup title="Model and data quality">
         <Kv label="IV" value={contract.iv != null && Number.isFinite(contract.iv) ? `${contract.iv.toFixed(1)}%` : "—"} />
         <KvWrap label="IV provenance" value={contract.ivProvenance ?? "UNAVAILABLE"} />
         <Kv label="Delta (Δ)" value={contract.delta != null && Number.isFinite(contract.delta) ? contract.delta.toFixed(3) : "—"} />
         <KvWrap label="Greeks provenance" value={contract.greeksProvenance ?? "UNAVAILABLE"} />
         <Kv label="Exchange LTT" value={contract.lastTradeTime ? new Date(contract.lastTradeTime).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }) + " IST" : "—"} />
         <KvWrap label="Analytics provenance" value={contract.analyticsProvenance ?? "UNAVAILABLE"} />
+        <Kv label="Independent V3 LTP" value={fmt(contract.independentQuoteLtp)} />
+        <Kv label="LTP gap vs V3" value={contract.ltpDiscrepancy != null ? fmt(r2(contract.ltpDiscrepancy)) : "—"} />
+        <KvWrap label="Instrument key" value={contract.instrumentKey ?? "—"} />
       </KvGroup>
 
-      <KvGroup title="E · Recommendation quality">
+      <KvGroup title="Recommendation quality">
         <Kv label="Score" value={`${contract.opportunityScore}/100`} />
         <Kv label="Signal agreement" value={`${contract.confidence}/100 (${contract.signalAgreement}/${contract.signalAgreementOf})`} />
         <Kv
@@ -869,6 +859,8 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
         lotSize={lotSize}
         unitPrice={isMultiLeg ? contract.netDebit : contract.ltp}
       />
+        </div>
+      </details>
 
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
         {isMultiLeg ? (
@@ -879,8 +871,8 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
         <CopyOrderSlipButton
           slipText={
             isMultiLeg
-              ? `ORDER: LIMIT ONLY (DO NOT USE MARKET ORDER) | ${stratLabel} ${contract.underlying} ${contract.expiry} | Net Debit: ₹${effectiveCapitalUnit} | SL: ₹${contract.stop} | T1: ₹${contract.target1} | T2: ₹${contract.target2} | Lot: ${lotSize ?? 65} | ⏱️ TIME-STOP: Exit after 45-60m if stagnant (Theta Guard)`
-              : `ORDER: LIMIT ONLY (NO MARKET ORDER) | BUY ${contract.underlying} ${contract.strike} ${contract.optionType} | LIMIT PRICE: ₹${contract.entry} (Entry Range: ₹${contract.entryLow} - ₹${contract.entryHigh}) | SL: ₹${contract.stop} | T1: ₹${contract.target1} | T2: ₹${contract.target2} | Lot: ${lotSize ?? 65} | ⏱️ TIME-STOP: Exit after 45-60m if T1 not reached (Theta Guard)`
+              ? `ORDER: LIMIT ONLY (DO NOT USE MARKET ORDER) | ${stratLabel} ${contract.underlying} ${contract.expiry} | Net Debit: ₹${numText(effectiveCapitalUnit)} | SL: ₹${numText(contract.stop)} | T1: ₹${numText(contract.target1)} | T2: ₹${numText(contract.target2)} | Lot: ${lotSize ?? 65} | ⏱️ TIME-STOP: Exit after 45-60m if stagnant (Theta Guard)`
+              : `ORDER: LIMIT ONLY (NO MARKET ORDER) | BUY ${contract.underlying} ${contract.strike} ${contract.optionType} | LIMIT PRICE: ₹${numText(contract.entry)} (Entry Range: ₹${numText(contract.entryLow)} - ₹${numText(contract.entryHigh)}) | SL: ₹${numText(contract.stop)} | T1: ₹${numText(contract.target1)} | T2: ₹${numText(contract.target2)} | Lot: ${lotSize ?? 65} | ⏱️ TIME-STOP: Exit after 45-60m if T1 not reached (Theta Guard)`
           }
         />
         <a
@@ -933,17 +925,17 @@ function NewsPanel({ nd }: { nd: NonNullable<OptionsOpportunityResult["newsDiagn
         News diagnostics
         {" · "}<span className={fColor}>{nd.freshness}</span>
         {" · "}<span className={sColor}>{nd.overall}</span>
-        {nd.factorAvailable ? <span className="text-zinc-500"> · {nd.factorScore.toFixed(1)}/10 pts contributed</span> : <span className="text-zinc-600"> · not included in score</span>}
+        {nd.factorAvailable ? <span className="text-zinc-500"> · {numText(nd.factorScore, 1)}/10 pts contributed</span> : <span className="text-zinc-500"> · not included in score</span>}
         {nd.eventRiskLevel !== "NONE" && <span className={riskColor}> · {nd.eventRiskLevel} event risk −{nd.eventRiskPenalty} pts</span>}
         {nd.newsConflictsWithMarket && <span className="ml-1 text-amber-300">⚠ conflicts market</span>}
       </summary>
       <div className="mt-2 grid grid-cols-2 gap-1 sm:grid-cols-3">
         <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Provider status</div><div className="mt-0.5 font-mono text-zinc-300">{nd.providerStatus}</div></div>
         <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Freshness</div><div className={`mt-0.5 font-mono ${fColor}`}>{nd.freshness}</div></div>
-        <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Newest article</div><div className="mt-0.5 font-mono text-zinc-300">{nd.newestArticleAt ? new Date(nd.newestArticleAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }) + " IST" : "—"}</div></div>
+        <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Newest article</div><div className="mt-0.5 font-mono text-zinc-300">{istTime(nd.newestArticleAt)}</div></div>
         <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Sentiment</div><div className={`mt-0.5 font-mono ${sColor}`}>{nd.overall} ({signedText(nd.score)}, {numText(nd.confidence * 100, 0)}% conf)</div></div>
         <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Articles</div><div className="mt-0.5 font-mono text-zinc-300">{nd.articleCount} relevant of {nd.uniqueCount} unique ({nd.fetchedCount} fetched) · {nd.bullishCount}↑ {nd.bearishCount}↓</div></div>
-        <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Factor in score</div><div className={`mt-0.5 font-mono ${nd.factorAvailable ? "text-emerald-400" : "text-zinc-500"}`}>{nd.factorAvailable ? `YES — ${nd.factorScore.toFixed(1)}/10 pts` : "NO — excluded"}</div></div>
+        <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Factor in score</div><div className={`mt-0.5 font-mono ${nd.factorAvailable ? "text-emerald-400" : "text-zinc-500"}`}>{nd.factorAvailable ? `YES — ${numText(nd.factorScore, 1)}/10 pts` : "NO — excluded"}</div></div>
         <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Conflicts market</div><div className={`mt-0.5 font-mono ${nd.newsConflictsWithMarket ? "text-amber-300" : "text-zinc-500"}`}>{nd.newsConflictsWithMarket ? "YES — news opposes market direction" : "NO"}</div></div>
         <div className="rounded bg-zinc-900 px-1.5 py-1"><div className="text-zinc-500">Event risk level</div><div className={`mt-0.5 font-mono ${riskColor}`}>{nd.eventRiskLevel}{nd.eventRiskPenalty > 0 ? ` (−${nd.eventRiskPenalty} pts)` : ""}</div></div>
         {nd.eventRiskReason && <div className="col-span-2 rounded bg-zinc-900 px-1.5 py-1 sm:col-span-3"><div className="text-zinc-500">Event risk reason</div><div className="mt-0.5 text-amber-300">{nd.eventRiskReason}</div></div>}
@@ -952,7 +944,7 @@ function NewsPanel({ nd }: { nd: NonNullable<OptionsOpportunityResult["newsDiagn
       {nd.doubleCountingNote && (
         <p className="mt-1.5 rounded bg-amber-950/30 px-2 py-1 text-amber-400/80">⚠ Double-counting note: {nd.doubleCountingNote}</p>
       )}
-      <p className="mt-1 text-zinc-600">
+      <p className="mt-1 text-zinc-500">
         Stock engine: news NOT consumed (single batch-quote call, no news API). Options engine: news consumed via RSS + NewsAPI (NewsAPI free plan has ~24h delay; RSS is real-time).
         LIVE provider ≠ LIVE factor — the factor is excluded when news source ≠ market data source.
       </p>
@@ -991,8 +983,8 @@ function OptionsIndexSection({ result, altResult, now, scoreBands }: { result: O
           )}
         </div>
         <div className="flex flex-wrap gap-1.5">
-          <span className={`${tw.pill("zinc")} ${statusColor} !border-current`}>
-            {rec === "NO_TRADE" ? "NO TRADE" : rec.replace("_", " ")}
+          <span className={`${tw.pill("zinc")} ${statusColor} border-current!`}>
+            {rec === "NO_TRADE" ? "NO TRADE" : rec.replace(/_/g, " ")}
           </span>
           {rec !== "NO_TRADE" && eligibility === "ACTIONABLE_CANDIDATE_PRESENT" && (
             <span className={tw.pill("sky")}>CANDIDATE PRESENT</span>
@@ -1025,7 +1017,7 @@ function OptionsIndexSection({ result, altResult, now, scoreBands }: { result: O
       </div>
 
       {/* Market context */}
-      <div className="grid grid-cols-2 gap-1 text-xs sm:grid-cols-4 mb-3">
+      <div className="grid grid-cols-2 gap-1 text-xs sm:grid-cols-3 mb-3">
         <Kv label="Direction" value={result.marketDirection} />
         <Kv label="Regime" value={result.marketRegime} />
         <Kv label="Spot" value={fmt(result.spot)} />
@@ -1046,13 +1038,16 @@ function OptionsIndexSection({ result, altResult, now, scoreBands }: { result: O
               : "—"
           }
         />
-        {result.pcrOi != null && <Kv label="PCR OI" value={result.pcrOi.toFixed(3)} />}
-        {result.lotSize != null && <Kv label="Lot size" value={`${result.lotSize} units`} />}
       </div>
 
-      {/* Data quality row */}
-      <div className="mb-3 rounded-lg border border-zinc-800 bg-zinc-950/50 p-2">
-        <p className="text-[11px] font-semibold text-zinc-400 mb-1.5">Data quality</p>
+      {/* Data quality: the coverage warning stays visible; the detail sits behind the toggle */}
+      {counts.requestedKeys > 0 && counts.unavailableKeys / counts.requestedKeys > 0.5 && (
+        <p className="mb-2 rounded border border-amber-700/40 bg-amber-950/20 px-2 py-1.5 text-[11px] text-amber-300">
+          ⚠ {Math.round((counts.unavailableKeys / counts.requestedKeys) * 100)}% contracts UNAVAILABLE — Upstox V3 live prices have limited coverage for {result.underlying === "CRUDEOIL" || result.underlying === "NATURALGAS" ? "MCX-listed" : "BSE-listed"} ({result.underlying}) contracts. Evaluation accuracy is reduced; this is a provider limitation, not an engine failure.
+        </p>
+      )}
+      <details className="mb-3 rounded-lg border border-zinc-800 bg-zinc-950/50 p-2">
+        <summary className="cursor-pointer text-[11px] font-semibold text-zinc-400 hover:text-zinc-200">Data quality and provider coverage</summary>
         <div className="grid grid-cols-2 gap-1 text-[11px] sm:grid-cols-3">
           {Object.entries(result.dataQuality).map(([k, v]) => {
             const label = k === "market" ? "Underlying market" : k === "optionChain" ? "Option chain" : k;
@@ -1083,22 +1078,17 @@ function OptionsIndexSection({ result, altResult, now, scoreBands }: { result: O
             </div>
           </div>
         </div>
-        <p className="mt-1.5 text-[10px] text-zinc-600">
+        <p className="mt-1.5 text-[10px] text-zinc-500">
           Coverage: {counts.coveredKeys}/{counts.requestedKeys} · {counts.liveKeys} LIVE · {counts.agingKeys} AGING · {counts.staleKeys} STALE · {counts.unavailableKeys} UNAVAILABLE · {counts.mismatchedKeys} MISMATCHED{counts.requestedKeys > 0 && counts.mismatchedKeys > 0 ? ` (${((counts.mismatchedKeys / counts.requestedKeys) * 100).toFixed(1)}%)` : ""}
           {" · "}contractsEvaluated: {result.contractsEvaluated} · contractsRejected: {result.contractsRejected}
         </p>
-        {counts.requestedKeys > 0 && counts.unavailableKeys / counts.requestedKeys > 0.5 && (
-          <p className="mt-0.5 text-[10px] text-amber-500/80">
-            ⚠ {Math.round((counts.unavailableKeys / counts.requestedKeys) * 100)}% contracts UNAVAILABLE — Upstox V3 live prices have limited coverage for {result.underlying === "CRUDEOIL" || result.underlying === "NATURALGAS" ? "MCX-listed" : "BSE-listed"} ({result.underlying}) contracts. Evaluation accuracy is reduced; this is a provider limitation, not an engine failure.
-          </p>
-        )}
-        <p className="mt-0.5 text-[10px] text-zinc-600">
+        <p className="mt-0.5 text-[10px] text-zinc-500">
           OI/volume are bounded REST analytics, not an atomic or exchange-synchronised snapshot. Option chain source STALE = /v2/option/chain carries no LTT (provider limitation); per-contract V3 LTT verified independently. MISMATCH = V3 LTP vs chain LTP delta &gt; 2% + 1 tick; a small mismatch count is normal in live markets.
         </p>
         <p className="mt-0.5 text-[10px] text-amber-500/70">
           Options Data Audit INSUFFICIENT status is a separate collection process (≥5 live sessions needed). It does not mean this candidate failed live eligibility.
         </p>
-      </div>
+      </details>
 
       {/* News diagnostics */}
       {result.newsDiagnostic && <NewsPanel nd={result.newsDiagnostic} />}
@@ -1213,25 +1203,26 @@ function RejectedOptionRow({ item }: { item: RejectedContract }) {
 
 // ── Outcomes ──────────────────────────────────────────────────────────────────
 
-const outcomeIcon: Record<string, string> = {
-  OPEN: "●", TARGET1_HIT: "T1", TARGET2_HIT: "T2", STOP_HIT: "SL", EXPIRED: "EX", INVALIDATED: "IV",
+// Plain-English label for the stored outcome code.
+const OUTCOME_TAG: Record<OutcomeState, string> = {
+  OPEN: "Open", TARGET1_HIT: "Target 1 hit", TARGET2_HIT: "Target 2 hit", STOP_HIT: "Stop hit", EXPIRED: "Expired", INVALIDATED: "Invalidated",
 };
 
 function OutcomeRow({ r }: { r: OpportunityRecord }) {
   return (
     <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-2">
       <div className="flex items-center gap-3">
-        <span className="w-7 text-center text-xs font-bold text-zinc-500">{outcomeIcon[r.outcome] ?? "?"}</span>
+        <span className="w-24 shrink-0 text-xs font-semibold text-zinc-300">{OUTCOME_TAG[r.outcome] ?? "Unknown"}</span>
         <div>
           <span className="font-medium text-zinc-200">{r.underlying}</span>
-          {r.strike && <span className="ml-1.5 text-xs text-zinc-500">{r.strike} {r.optionType}</span>}
+          {r.strike != null && <span className="ml-1.5 text-xs text-zinc-500">{r.strike} {r.optionType}</span>}
           {r.symbol && <span className="ml-1.5 text-xs text-zinc-500">{r.symbol}</span>}
         </div>
         {r.grade && <GradeChip grade={r.grade as OpportunityGrade} />}
       </div>
       <div className="text-right text-xs text-zinc-400">
-        <div>R:R {r.rr}</div>
-        <div>{new Date(r.trackedAt).toLocaleDateString("en-IN")}</div>
+        <div>R:R {numText(r.rr)}</div>
+        <div>{Number.isFinite(Date.parse(r.trackedAt)) ? new Date(r.trackedAt).toLocaleDateString("en-IN") : "—"}</div>
       </div>
     </div>
   );
@@ -1245,7 +1236,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   // A lab-only view skips the exec scanner and its market data load.
   if (filter === "lab-candle-5m" || filter === "lab-scalp-2m") {
     return (
-      <div className="mx-auto max-w-[90rem] space-y-8">
+      <div className="mx-auto max-w-360 space-y-8">
         <ProfileFilterBar basePath="/opportunities" active={filter} />
         <LabOpportunitySection filter={filter} />
       </div>
@@ -1340,7 +1331,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   });
 
   return (
-    <div className="mx-auto max-w-[90rem] space-y-8">
+    <div className="mx-auto max-w-360 space-y-8">
       <ProfileFilterBar basePath="/opportunities" active={filter} />
       {filter === "all" && <LabOpportunitySection filter="all" />}
 
@@ -1350,7 +1341,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           <p className="app-kicker">Unified recommendation review</p>
           <h1 className="mt-2 text-2xl font-bold text-zinc-100 sm:text-3xl">Opportunities</h1>
           <p className="mt-2 text-sm text-zinc-400">
-            Opportunity Engine v20.2 · read-only · no real orders · scanned {scannedAt} IST
+            Opportunity Engine v20.2 · scanned {scannedAt} IST
           </p>
           {/* G5: one data-source label for everything on this page. MOCK, MIXED, UNAVAILABLE and LIVE are shown as they are. */}
           <p className="mt-1 text-xs font-mono text-zinc-400">
@@ -1402,19 +1393,19 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           <p className="mb-2 text-xs text-zinc-500">
             {intradayResult.stocksScanned} scanned ({intradayResult.universe}) · {intradayResult.stocksAvailable} with data · {intradayEligible.length} eligible · {intradayResult.topOpportunities.length - intradayEligible.length} rejected in top results · freshness: {intradayResult.freshness}
           </p>
-          <div className="mb-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3 text-xs">
-            <div className="flex flex-wrap items-center gap-2 mb-1.5">
-              <span className={tw.pill("green")}>LIVE SCANNER</span>
-              <span className={tw.pill("sky")}>PAPER TRACKING</span>
+          <details className="mb-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3 text-xs">
+            <summary className="cursor-pointer">
+              <span className={tw.pill("green")}>LIVE SCANNER</span>{" "}
+              <span className={tw.pill("sky")}>PAPER TRACKING</span>{" "}
               <span className="font-semibold text-zinc-200">Strategy v1 — Intraday Momentum</span>
-            </div>
-            <p className="text-zinc-300">
+            </summary>
+            <p className="mt-2 text-zinc-300">
               Live multi-factor scanning: 20-day high/low breakout, relative strength vs NIFTY index, day range position, and volume expansion.
             </p>
             <p className="mt-1 text-zinc-500 text-[11px]">
               Forward paper evaluation active (<strong className="text-zinc-400">intraday-eval-1</strong>) · Manual review only · Historical replay reference: <span className="font-mono text-zinc-400">PF 0.69 / negative after trading costs</span>.
             </p>
-          </div>
+          </details>
 
           <SectorMatrixWidget matrix={intradayResult.sectorMatrix} />
 
@@ -1471,20 +1462,20 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           )}
         </SubSection>
 
-        <SubSection title="Positional Stocks (retired)" tone="text-zinc-300">
-          <p className="mb-2 rounded bg-red-900/20 border border-red-700/30 px-2 py-1.5 text-xs text-red-300">
+        <details className="mt-4 text-xs text-zinc-400">
+          <summary className="cursor-pointer hover:text-zinc-200">Positional stocks (retired)</summary>
+          <p className="mt-2 rounded border border-red-700/30 bg-red-900/20 px-2 py-1.5 text-red-300">
             {POSITIONAL_RETIRED_NOTE}
           </p>
-        </SubSection>
+        </details>
 
         <p className="mt-4 text-xs text-zinc-500">
-          Long-term stock picks live in <a href="/long-term" className="text-sky-400 underline underline-offset-2">Long-Term Stocks</a>. This page covers intraday, MCX and swing-v1 setups only.
+          Long-term stock picks live in <Link href="/long-term" className="text-sky-400 underline underline-offset-2">Long-Term Stocks</Link>. This page covers intraday, MCX and swing-v1 setups only.
         </p>
       </Section>
 
       {/* ── B. OPTIONS RECOMMENDATIONS ────────────────────────────────── */}
       <Section id="sec-options" title="B. Options Recommendations (Indices &amp; Commodities)" tone="text-zinc-100">
-        <SafetyNotice />
         <div className="mt-2 mb-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3 text-xs">
           <div className="flex flex-wrap items-center gap-2 mb-1">
             <span className={tw.pill("zinc")}>HOLDING HORIZON: INTRADAY TACTICAL</span>
@@ -1495,9 +1486,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           </p>
         </div>
         <p className="mt-1 mb-4 text-xs text-zinc-500">
-          Separated by index · CE = LONG CALL (bullish) · PE = LONG PUT (bearish) ·
-          Grade A/B = strong/tradable · C = watch-only · REJECT = failed gates ·
-          R:R, entry, stop, targets are engine outputs — not recomputed here.
+          CE = long call (bullish) · PE = long put (bearish) · Grade C = watch-only · REJECT = failed gates. Entry, stop and targets are engine outputs.
         </p>
         <div className="space-y-6">
           {indexOptions.map((o, idx) => (
@@ -1510,7 +1499,10 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
       </Section>
 
       {/* ── C. REJECTED / NO TRADE ────────────────────────────────────── */}
-      <Section id="sec-rejected" title="C. Rejected &amp; No-Trade Details" tone="text-zinc-100">
+      <details id="sec-rejected" className="scroll-mt-4">
+        <summary className="cursor-pointer">
+          <h2 className={`${tw.sectionHead} text-zinc-100`}>C. Rejected &amp; No-Trade Details</h2>
+        </summary>
         <p className="mb-4 text-xs text-zinc-500">
           Exact rejection reasons per contract and per index. Rejected contracts are excluded from recommendation sections above.
         </p>
@@ -1589,7 +1581,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
             </div>
           );
         })()}
-      </Section>
+      </details>
 
       {/* Recent tracked outcomes */}
       {outcomes.length > 0 && (

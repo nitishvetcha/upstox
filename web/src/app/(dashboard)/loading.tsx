@@ -4,7 +4,7 @@ export default function DashboardLoading() {
   return (
     <div className="space-y-6 animate-pulse">
       {/* Top Loading Header Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-sky-900/50 bg-gradient-to-r from-sky-950/40 via-zinc-900/50 to-zinc-900/40 p-4 shadow-lg backdrop-blur-sm">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-sky-900/50 bg-linear-to-r from-sky-950/40 via-zinc-900/50 to-zinc-900/40 p-4 shadow-lg backdrop-blur-sm">
         <div className="flex items-center gap-3">
           <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-sky-500/20 text-sky-400 border border-sky-500/30">
             <RefreshCw size={20} className="animate-spin text-sky-400" />

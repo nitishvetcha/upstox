@@ -82,9 +82,9 @@ function ProgressWatcher() {
   if (!loading && progress === 0) return null;
 
   return (
-    <div className="fixed top-0 left-0 right-0 z-[9999] h-[3px] bg-transparent pointer-events-none">
+    <div className="fixed top-0 left-0 right-0 z-9999 h-[3px] bg-transparent pointer-events-none">
       <div
-        className="h-full bg-gradient-to-r from-sky-500 via-teal-400 to-indigo-500 shadow-[0_0_12px_rgba(56,189,248,0.8)] transition-all duration-200 ease-out"
+        className="h-full bg-linear-to-r from-sky-500 via-teal-400 to-indigo-500 shadow-[0_0_12px_rgba(56,189,248,0.8)] transition-all duration-200 ease-out"
         style={{
           width: `${progress}%`,
           opacity: progress === 100 ? 0 : 1,

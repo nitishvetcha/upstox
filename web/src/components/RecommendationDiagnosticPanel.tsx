@@ -46,7 +46,7 @@ export function RecommendationDiagnosticPanel({ d }: { d: RecommendationDiagnost
               <span className={`w-3 shrink-0 ${COLOR[c.status]}`}>{ICON[c.status]}</span>
               <span className="shrink-0 text-zinc-300 sm:w-44">{c.name}</span>
               <span className={`shrink-0 sm:w-28 ${COLOR[c.status]}`}>{c.status}</span>
-              <span className="min-w-0 basis-full break-words text-zinc-500 sm:basis-auto sm:flex-1">{c.reason}</span>
+              <span className="min-w-0 basis-full wrap-break-word text-zinc-500 sm:basis-auto sm:flex-1">{c.reason}</span>
             </li>
           ))}
         </ul>

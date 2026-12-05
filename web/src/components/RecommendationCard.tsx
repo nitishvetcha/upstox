@@ -116,7 +116,7 @@ export function RecommendationCard({ a }: { a: Analysis }) {
             <span className="text-xs text-zinc-500">{expl.label} · not a win probability</span>
           </div>
           <details className="rounded border border-zinc-800 bg-zinc-950/40 p-2 text-xs text-zinc-400">
-            <summary className="inline-flex min-h-[24px] cursor-pointer items-center py-1 text-zinc-300">What does this score mean?</summary>
+            <summary className="inline-flex min-h-6 cursor-pointer items-center py-1 text-zinc-300">What does this score mean?</summary>
             <ul className="mt-1 space-y-1">{expl.lines.map((l) => <li key={l}>• {l}</li>)}</ul>
           </details>
           {a.plan ? (

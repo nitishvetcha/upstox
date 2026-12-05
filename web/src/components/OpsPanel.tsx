@@ -90,7 +90,7 @@ export async function OpsPanel({ now }: { now: number }) {
       </div>
       <div className="mt-3">
         <div className="mb-1 text-[11px] uppercase tracking-wider text-zinc-500">
-          Options data audit ({audit.version}) · <Link href="/options-audit" className="inline-flex min-h-[24px] items-center normal-case tracking-normal text-sky-300 underline">details</Link>
+          Options data audit ({audit.version}) · <Link href="/options-audit" className="inline-flex min-h-6 items-center normal-case tracking-normal text-sky-300 underline">details</Link>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {audit.indices.map((i) => (

@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { mockSnapshotTradeInputs } from "../../lib/testFixtures/mockSnapshotTradeInputs.ts";
 import { buildLabAnalysis } from "../../lib/lab/premium.ts";
 import type { Snapshot } from "../../lib/types.ts";
+import { profileOf } from "../../lib/lab/profiles.ts";
 
 const NOW = new Date("2026-10-05T07:00:00Z");
 
@@ -95,5 +96,22 @@ describe("PaperTrading section page profile isolation", () => {
       searchParams: Promise.resolve({ profile: "all" }),
     }));
     assert.ok(allHtml.includes("Open Positions (2)"));
+  });
+
+  it("shows the KPI strip labels and a closed trade's exit reason as a badge", async () => {
+    const { getPaperTradingEngine } = await import("../../lib/services/paperStore.ts");
+    const engine = getPaperTradingEngine();
+    const lab = engine.getTrades().find((t) => profileOf(t) === "lab-candle-5m" && t.status === "OPEN");
+    assert.ok(lab, "the seeded lab trade is open");
+    engine.closeTrade(lab, "TARGET_HIT", undefined, NOW);
+
+    const html = renderToStaticMarkup(await SectionPage({
+      params: Promise.resolve({ section: "paper-trading" }),
+      searchParams: Promise.resolve({ profile: "lab-candle-5m" }),
+    }));
+    for (const label of ["Capital", "Net P&amp;L", "Win rate", "Open risk", "Closed Trade History (1)"]) {
+      assert.ok(html.includes(label), `"${label}" is shown`);
+    }
+    assert.ok(html.includes(">TARGET</span>"), "the closed trade shows its exit reason as a badge");
   });
 });

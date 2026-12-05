@@ -133,14 +133,15 @@ export async function runOnce(
         }
       }
 
-      const input = await getPriceInput(opp);
-      // No usable LIVE quote: an expired unlinked option closes EOD_UNPRICED, since its contract has no quote to wait for.
-      const hasLiveQuote = !!input && Number.isFinite(input.currentPrice) && input.currentPrice > 0 && (!input.source || input.source === "LIVE");
-      if (!hasLiveQuote && closeExpiredUnpriced(opp, now)) {
+      // An expired unlinked option closes EOD_UNPRICED before any quote is read: its contract no longer trades, so a LIVE
+      // quote that arrives after expiry cannot price the exit. Checking first also skips the quote fetch.
+      if (closeExpiredUnpriced(opp, now)) {
         run.updated++;
         run.eodUnpriced = (run.eodUnpriced ?? 0) + 1;
         continue;
       }
+
+      const input = await getPriceInput(opp);
       if (!input) {
         trackSkip("price_unavailable");
         continue;
@@ -175,6 +176,7 @@ export async function runOnce(
         else if (result.toStatus === "STOP_HIT") run.stopHits++;
         else if (result.toStatus === "INVALIDATED") run.invalidations++;
         else if (result.toStatus === "EXPIRED") run.expirations++;
+        else if (result.toStatus === "EOD_UNPRICED") run.eodUnpriced = (run.eodUnpriced ?? 0) + 1;
       }
     } catch (e) {
       run.errors.push(`${opp.id}: ${(e as Error).message}`);

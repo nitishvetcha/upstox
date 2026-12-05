@@ -273,7 +273,7 @@ export function RecommendationJournal() {
   const filtered = applyFilters(entries, filters);
 
   const FilterBtn = ({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) => (
-    <button onClick={onClick} aria-pressed={active} className={`min-h-[24px] min-w-[24px] rounded border px-2 py-1 text-xs transition ${active ? "border-blue-600 bg-blue-900/30 text-blue-300" : "border-zinc-700 text-zinc-500 hover:border-zinc-500 hover:text-zinc-300"}`}>{label}</button>
+    <button onClick={onClick} aria-pressed={active} className={`min-h-6 min-w-6 rounded border px-2 py-1 text-xs transition ${active ? "border-blue-600 bg-blue-900/30 text-blue-300" : "border-zinc-700 text-zinc-500 hover:border-zinc-500 hover:text-zinc-300"}`}>{label}</button>
   );
 
   return (
