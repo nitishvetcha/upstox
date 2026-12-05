@@ -10,8 +10,16 @@ import {
   sendSwingPickAlert,
   sendDailyWrapHeartbeat,
   clearAlertCache,
+  escapeTelegramHtml,
+  splitTelegramText,
+  rememberAlert,
+  wasAlertRemembered,
+  persistAlertKeys,
+  hydrateAlertKeys,
+  sendTelegramMessage,
 } from "./notificationService.ts";
 import type { PaperOpportunity } from "./paperOpportunityStore.ts";
+import type { DurableIo } from "./durableState.ts";
 
 function createDummyOpportunity(overrides?: Partial<PaperOpportunity>): PaperOpportunity {
   return {
@@ -287,5 +295,157 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
       delete process.env.TELEGRAM_BOT_TOKEN;
       delete process.env.TELEGRAM_CHAT_ID;
     }
+  });
+});
+
+// Formatting, delivery failures and restart dedupe. The Bot API is stubbed: every post is recorded, nothing leaves the test.
+describe("notificationService — formatting, delivery retries and restart dedupe", () => {
+  const realFetch = globalThis.fetch;
+  const originalEnv = { token: process.env.TELEGRAM_BOT_TOKEN, chat: process.env.TELEGRAM_CHAT_ID, db: process.env.DATABASE_URL };
+  let posts: Array<Record<string, unknown>> = [];
+  let respond: (call: number) => Response = () => new Response("{}", { status: 200 });
+  let throwWith: Error | null = null;
+
+  beforeEach(() => {
+    clearAlertCache();
+    posts = [];
+    throwWith = null;
+    respond = () => new Response("{}", { status: 200 });
+    process.env.NOTIFICATION_ENABLED = "true";
+    process.env.NOTIFICATION_MIN_GRADE = "A";
+    process.env.TELEGRAM_BOT_TOKEN = "123:TEST_TOKEN";
+    process.env.TELEGRAM_CHAT_ID = "42";
+    delete process.env.DISCORD_WEBHOOK_URL;
+    delete process.env.DATABASE_URL; // no durable store here: persistence is a no-op
+    globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
+      if (throwWith) throw throwWith;
+      posts.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return respond(posts.length);
+    }) as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.NOTIFICATION_ENABLED;
+    delete process.env.NOTIFICATION_MIN_GRADE;
+    for (const [name, value] of [["TELEGRAM_BOT_TOKEN", originalEnv.token], ["TELEGRAM_CHAT_ID", originalEnv.chat], ["DATABASE_URL", originalEnv.db]] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  // An in-memory durable store standing in for the database.
+  function memoryIo(store: Map<string, unknown>): DurableIo {
+    return {
+      enabled: () => true,
+      load: async (name) => ({ ok: true, value: store.get(name) ?? null }),
+      save: async (name, value) => {
+        store.set(name, value);
+        return true;
+      },
+    };
+  }
+
+  it("escapes HTML-significant characters in the reasons, so Telegram accepts the alert", async () => {
+    const res = await notifyOpportunitySignal(
+      createDummyOpportunity({ id: "fmt-1", grade: "A+", reasons: ["IV < 20th pct & OI rising", "RVOL > 2x"] }),
+    );
+    assert.equal(res.telegram, true, res.error);
+    const text = String(posts[0]!.text);
+    assert.match(text, /IV &lt; 20th pct &amp; OI rising/);
+    assert.match(text, /RVOL &gt; 2x/);
+    assert.doesNotMatch(text, /&(?!amp;|lt;|gt;|#\d+;)/, "every ampersand is an entity");
+    assert.match(text, /<b>/, "our own tags are untouched");
+  });
+
+  it("an exit alert escapes its outcome text for Telegram", async () => {
+    const res = await notifyTradeExit(createDummyOpportunity({ id: "exit-esc-1" }), "STOP <LOSS> & gap", -20, -1);
+    assert.equal(res.telegram, true, res.error);
+    assert.match(String(posts[0]!.text), /Outcome:<\/b> STOP &lt;LOSS&gt; &amp; gap/);
+  });
+
+  it("a configured channel that fails releases the pick, so the next scan retries it", async () => {
+    respond = () => new Response("{}", { status: 400 });
+    const pick = createDummyOpportunity({ id: "retry-1", grade: "A+" });
+    const first = await notifyOpportunitySignal(pick);
+    assert.equal(first.alerted, false);
+    assert.equal(wasAlertRemembered("PICK|retry-1"), false, "a failed send must not block the pick");
+    respond = () => new Response("{}", { status: 200 });
+    const second = await notifyOpportunitySignal(pick);
+    assert.equal(second.alerted, true);
+    assert.equal(wasAlertRemembered("PICK|retry-1"), true);
+  });
+
+  it("a delivered pick stays claimed, so a repeat scan sends nothing", async () => {
+    const pick = createDummyOpportunity({ id: "claim-1", grade: "A+" });
+    assert.equal((await notifyOpportunitySignal(pick)).alerted, true);
+    const again = await notifyOpportunitySignal(pick);
+    assert.equal(again.reason, "Already alerted for this pick");
+    assert.equal(posts.length, 1);
+  });
+
+  it("a 429 from Telegram waits as instructed and retries once", async () => {
+    respond = (call) =>
+      call === 1
+        ? new Response(JSON.stringify({ ok: false, error_code: 429, parameters: { retry_after: 0 } }), { status: 429 })
+        : new Response("{}", { status: 200 });
+    const res = await sendTelegramMessage("hello");
+    assert.equal(res.success, true);
+    assert.equal(posts.length, 2, "one retry after the rate-limit answer");
+  });
+
+  it("a second 429 gives up with its error: no endless retry", async () => {
+    respond = () => new Response(JSON.stringify({ ok: false, error_code: 429, parameters: { retry_after: 0 } }), { status: 429 });
+    const res = await sendTelegramMessage("hello");
+    assert.equal(res.success, false);
+    assert.match(res.error ?? "", /^Chat 42: 429/);
+    assert.equal(posts.length, 2);
+  });
+
+  it("a message over the 4096-character limit is sent as parts that each fit, in order", async () => {
+    const text = Array.from({ length: 12 }, (_, i) => `line ${i} ${"x".repeat(999)}`).join("\n");
+    const res = await sendTelegramMessage(text);
+    assert.equal(res.success, true);
+    assert.ok(posts.length >= 3);
+    for (const p of posts) assert.ok(String(p.text).length <= 4096);
+    assert.equal(posts.map((p) => String(p.text)).join("\n"), text, "no line is lost or reordered");
+  });
+
+  it("splitTelegramText cuts a single oversize line into exact pieces", () => {
+    const line = "y".repeat(9000);
+    const parts = splitTelegramText(line, 4000);
+    assert.deepEqual(parts.map((p) => p.length), [4000, 4000, 1000]);
+    assert.equal(parts.join(""), line);
+  });
+
+  it("escapeTelegramHtml escapes ampersands before angle brackets, so no entity is double-escaped", () => {
+    assert.equal(escapeTelegramHtml("a & b < c > d"), "a &amp; b &lt; c &gt; d");
+  });
+
+  it("the bot token never appears in a returned error", async () => {
+    throwWith = new Error("request to https://api.telegram.org/bot123:TEST_TOKEN/sendMessage failed");
+    const res = await sendTelegramMessage("hello");
+    assert.equal(res.success, false);
+    assert.doesNotMatch(res.error ?? "", /TEST_TOKEN/);
+    assert.match(res.error ?? "", /\[token\]/);
+  });
+
+  it("a pick claimed before a restart still suppresses its alert after the restart", async () => {
+    const store = new Map<string, unknown>();
+    rememberAlert("PICK|restart-1", Date.now());
+    assert.equal(await persistAlertKeys(memoryIo(store)), true);
+    clearAlertCache(); // the process restarts: the in-memory cache is empty
+    assert.equal(wasAlertRemembered("PICK|restart-1"), false);
+    assert.equal(await hydrateAlertKeys(memoryIo(store)), 1);
+    const res = await notifyOpportunitySignal(createDummyOpportunity({ id: "restart-1", grade: "A+" }));
+    assert.equal(res.reason, "Already alerted for this pick");
+    assert.equal(posts.length, 0, "nothing is resent after the restart");
+  });
+
+  it("keys older than 24 hours are not restored after a restart", async () => {
+    const stale = Date.now() - 25 * 60 * 60 * 1000;
+    const store = new Map<string, unknown>([["telegram_alert_keys", { "PICK|old": stale }]]);
+    assert.equal(await hydrateAlertKeys(memoryIo(store)), 0);
+    assert.equal(wasAlertRemembered("PICK|old"), false);
   });
 });

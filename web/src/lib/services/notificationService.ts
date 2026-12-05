@@ -153,6 +153,74 @@ export function isGradeEligible(grade: OpportunityGrade, minGrade: "A+" | "A" | 
   return false;
 }
 
+// Telegram parses the HTML: one stray "<" or "&" in a dynamic value rejects the whole message. Escape every dynamic value.
+export function escapeTelegramHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// Telegram refuses a message over 4096 characters. Split on line breaks so each line, and the tags on it, stay whole.
+export function splitTelegramText(text: string, max = 4000): string[] {
+  const chunks: string[] = [];
+  let current = "";
+  const flush = () => {
+    if (current !== "") chunks.push(current);
+    current = "";
+  };
+  for (const line of text.split("\n")) {
+    if (line.length > max) {
+      flush();
+      for (let i = 0; i < line.length; i += max) chunks.push(line.slice(i, i + max));
+      continue;
+    }
+    const next = current === "" ? line : `${current}\n${line}`;
+    if (next.length > max) {
+      flush();
+      current = line;
+    } else {
+      current = next;
+    }
+  }
+  flush();
+  return chunks.length > 0 ? chunks : [text];
+}
+
+// One Bot API call. Telegram answers 429 with the seconds to wait: pause that long (at most 5 s) and retry once.
+async function postTelegram(token: string, payload: Record<string, unknown>): Promise<{ ok: true } | { ok: false; error: string }> {
+  const send = () => fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(6000),
+  });
+  try {
+    let res = await send();
+    if (res.status === 429) {
+      const body = (await res.json().catch(() => null)) as { parameters?: { retry_after?: number } } | null;
+      const waitSeconds = Math.min(Math.max(body?.parameters?.retry_after ?? 1, 0), 5);
+      await new Promise((resolve) => setTimeout(resolve, waitSeconds * 1000));
+      res = await send();
+    }
+    if (!res.ok) return { ok: false, error: `${res.status} (${(await res.text().catch(() => "")).slice(0, 300)})` };
+    return { ok: true };
+  } catch (err) {
+    // The bot token sits in the request URL, so it must never reach an error string or a log.
+    return { ok: false, error: (err as Error).message.split(token).join("[token]") };
+  }
+}
+
+// The alert claim (rememberAlert) is kept when something was delivered. When a configured channel failed, the claim is
+// released so the next scan retries the pick. With no channel configured there is nothing to retry, so it stays claimed.
+async function settleAlert(key: string, cfg: NotificationConfig, delivered: boolean, error?: string): Promise<void> {
+  if (delivered) {
+    await persistAlertKeys().catch(() => false); // a restart right after the send must not resend the alert
+    return;
+  }
+  if ((cfg.telegramBotToken && cfg.telegramChatId) || cfg.discordWebhookUrl) {
+    alertCache.delete(key);
+    logEvent("error", "alert_not_delivered", { key, error: (error ?? "").slice(0, 300) });
+  }
+}
+
 /** Sends an HTML-formatted message to Telegram Bot API. Supports single ID, group ID, or comma-separated recipient IDs, and optional inline keyboard. */
 export async function sendTelegramMessage(
   text: string,
@@ -178,39 +246,26 @@ export async function sendTelegramMessage(
 
   let anySuccess = false;
   const errors: string[] = [];
+  const chunks = splitTelegramText(text);
 
   for (const chatId of chatIds) {
-    try {
-      const url = `https://api.telegram.org/bot${token}/sendMessage`;
-      const payload: Record<string, unknown> = {
-        chat_id: chatId,
-        text,
-        parse_mode: "HTML",
-        disable_web_page_preview: true,
-      };
-      if (replyMarkup) {
-        payload.reply_markup = replyMarkup;
+    let delivered = true;
+    for (const [i, chunk] of chunks.entries()) {
+      const payload: Record<string, unknown> = { chat_id: chatId, text: chunk, parse_mode: "HTML", disable_web_page_preview: true };
+      // The keyboard sits under the whole message, so it goes on the last part of a split message.
+      if (replyMarkup && i === chunks.length - 1) payload.reply_markup = replyMarkup;
+      const result = await postTelegram(token, payload);
+      if (!result.ok) {
+        errors.push(`Chat ${chatId}: ${result.error}`);
+        delivered = false;
+        break;
       }
-
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(6000),
-      });
-
-      if (!res.ok) {
-        const errBody = await res.text().catch(() => "");
-        errors.push(`Chat ${chatId}: ${res.status} (${errBody})`);
-      } else {
-        anySuccess = true;
-      }
-    } catch (err) {
-      errors.push(`Chat ${chatId}: ${(err as Error).message}`);
     }
+    if (delivered) anySuccess = true;
   }
 
   if (!anySuccess) {
+    logEvent("error", "telegram_send_failed", { error: errors.join("; ").slice(0, 300) });
     return { success: false, error: errors.join("; ") };
   }
 
@@ -353,13 +408,18 @@ export async function notifyOpportunitySignal(
   const emoji = isBullish ? "🟢" : "🔴";
   const gradeBadge = item.grade === "A+" ? "⭐ GRADE A+" : `GRADE ${item.grade}`;
 
+  // Dynamic text is escaped for the Telegram HTML parser only. The Discord embed below is plain markdown.
+  const tgUnderlying = escapeTelegramHtml(underlying);
+  const tgStrategy = escapeTelegramHtml(String(strategy));
+  const tgChartUrl = escapeTelegramHtml(getTradingViewChartUrl(underlying, "15"));
+
   // 1. Telegram HTML format
   const tgHtml = [
     `🧪 <b>[PAPER VALIDATION — DO NOT TRADE LIVE]</b>`,
-    `<b>${emoji} ${gradeBadge} SIGNAL · ${underlying}</b>`,
-    `<b>Segment:</b> ${MCX_SYMBOLS.has(underlying.toUpperCase()) ? "MCX Commodity" : "NSE Index F&O"}`,
+    `<b>${emoji} ${gradeBadge} SIGNAL · ${tgUnderlying}</b>`,
+    `<b>Segment:</b> ${MCX_SYMBOLS.has(underlying.toUpperCase()) ? "MCX Commodity" : "NSE Index F&amp;O"}`,
     `<b>Signal Time:</b> ${signalTimeIst} | <b>Alert Sent:</b> ${alertSentIst}`,
-    `<b>Contract:</b> ${underlying} ${strike} ${optType} (<code>${strategy}</code>)`,
+    `<b>Contract:</b> ${tgUnderlying} ${strike} ${escapeTelegramHtml(String(optType))} (<code>${tgStrategy}</code>)`,
     `<b>Score:</b> ${score}/100 | <b>Confidence:</b> ${item.confidence}%`,
     ``,
     `📊 <b>Trade Plan:</b>`,
@@ -375,9 +435,9 @@ export async function notifyOpportunitySignal(
     `🛡 <b>Rules:</b>`,
     `• Place LIMIT order at ₹${entry.toFixed(1)}. No market orders.`,
     `• <b>45m Theta Stop:</b> Exit by ${thetaExitTime} if T1 not reached.`,
-    item.reasons && item.reasons.length > 0 ? `• <i>${item.reasons.slice(0, 2).join(" · ")}</i>` : "",
+    item.reasons && item.reasons.length > 0 ? `• <i>${escapeTelegramHtml(item.reasons.slice(0, 2).join(" · "))}</i>` : "",
     ``,
-    `📈 <b>Chart:</b> <a href="${getTradingViewChartUrl(underlying, "15")}">TradingView Live ${underlying}</a>`,
+    `📈 <b>Chart:</b> <a href="${tgChartUrl}">TradingView Live ${tgUnderlying}</a>`,
   ].filter(Boolean).join("\n");
 
   // 2. Discord Embed format
@@ -429,9 +489,11 @@ export async function notifyOpportunitySignal(
     sendTelegramMessage(tgHtml, cfg, inlineKeyboard),
     sendDiscordWebhook(discordEmbed, cfg),
   ]);
+  const delivered = tgRes.success || dcRes.success;
+  await settleAlert(pickKey, cfg, delivered, tgRes.error || dcRes.error);
 
   return {
-    alerted: tgRes.success || dcRes.success,
+    alerted: delivered,
     telegram: tgRes.success,
     discord: dcRes.success,
     error: tgRes.error || dcRes.error,
@@ -472,8 +534,8 @@ export async function notifyTradeExit(
     : `POSITION CLOSED: ${opp.underlying} ${opp.strike || ""} ${opp.optionType || ""}`;
 
   const tgHtml = [
-    `<b>${emoji} ${titleText}</b>`,
-    `<b>Outcome:</b> ${exitReason}`,
+    `<b>${emoji} ${escapeTelegramHtml(titleText)}</b>`,
+    `<b>Outcome:</b> ${escapeTelegramHtml(exitReason)}`,
     `<b>Realized P&L:</b> ${realizedPnl >= 0 ? "+" : ""}₹${realizedPnl.toFixed(1)}/unit`,
     `<b>Realized R:</b> <b>${realizedR >= 0 ? "+" : ""}${realizedR.toFixed(2)}R</b>`,
     `<b>Exit Price:</b> ₹${(opp.exitPrice ?? opp.lastLivePrice ?? 0).toFixed(1)} (Entry: ₹${opp.entry.toFixed(1)})`,
@@ -495,9 +557,11 @@ export async function notifyTradeExit(
     sendTelegramMessage(tgHtml, cfg),
     sendDiscordWebhook(discordEmbed, cfg),
   ]);
+  const delivered = tgRes.success || dcRes.success;
+  await settleAlert(dedupKey, cfg, delivered, tgRes.error || dcRes.error);
 
   return {
-    alerted: tgRes.success || dcRes.success,
+    alerted: delivered,
     telegram: tgRes.success,
     discord: dcRes.success,
     error: tgRes.error || dcRes.error,
