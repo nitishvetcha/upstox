@@ -7,19 +7,22 @@
 //   3. Sync and reconcile run in `finally`, so opportunity status follows the ledger even when an earlier stage threw.
 //   4. The checkpoint runs last. Its result decides the outcome: a cycle whose cloud copy was not written is a failure.
 //   5. One cycle at a time in this process. A second request gets CONFLICT instead of queueing behind the first.
+//   6. Market stages run only inside an open exchange window (NSE to its 15:30 close, MCX to 23:30) with a usable Upstox
+//      token. A stage that cannot run is recorded as skipped with its reason; the local stages still run.
 // It places no orders. Dependencies are injected so these rules can be tested without a database or market data.
 import { logEvent } from "../ops/structuredLog.ts";
-import { istMinutes, marketStatus } from "../time.ts";
+import { commodityMarketStatus, istMinutes, istToday, isFullExchangeHoliday, marketStatus, MCX_REGULAR_SESSION } from "../time.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 import type { UnderlyingId } from "../types.ts";
 import { getSnapshot } from "./market.ts";
-import { isUnderlyingId } from "./instrumentRegistry.ts";
+import { isCommodityId, isUnderlyingId } from "./instrumentRegistry.ts";
 import { runOpenFlow } from "./paperOpportunityOpenFlow.ts";
 import { runLabCollection } from "../lab/live.ts";
 import { reconcileOptionOpportunities, syncLinkedOpportunities } from "./paperOpportunitySync.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
 import { evaluateOpenSwingPositions, runDailySwingPaperHook, SWING_PAPER_STRATEGY_KEY } from "./swingPaperEodRunner.ts";
 import { recordAutomationRun, supabasePersistenceIssue } from "./supabasePersistence.ts";
+import { tokenStatus, verifyCurrentCredentialCached } from "./upstoxAuth.ts";
 import {
   CHECKPOINT_HEARTBEAT_MS,
   checkpointValidationStateSerialized,
@@ -42,6 +45,8 @@ export interface PaperCycleDeps {
   restore(): Promise<PaperValidationPersistenceResult>;
   // In-memory count, read before restore, so a closed-window cycle never touches Supabase.
   openPositions(): number;
+  // Local token state first, then the cached verification: one network check per cache window, not one per cycle.
+  upstoxUsable(now: Date): Promise<boolean>;
   collect(): Promise<Response>;
   labCollect?(now: Date): Promise<{ created: string[]; errors: string[] }>;
   monitor(): Promise<Response>;
@@ -64,11 +69,17 @@ interface StageResult<T = unknown> {
 }
 
 // A stage that throws is recorded as a failure and never stops the cycle. The reason is logged, not returned.
+// A stage given a skip reason is recorded as ok with that reason, and its work is not run.
 async function runStage<T>(
   stages: Record<string, StageResult>,
   name: string,
   work: () => StageResult<T> | Promise<StageResult<T>>,
+  skipReason: string | null = null,
 ): Promise<StageResult<T>> {
+  if (skipReason !== null) {
+    stages[name] = { ok: true, detail: { skipped: skipReason } };
+    return stages[name] as StageResult<T>;
+  }
   let result: StageResult<T>;
   try {
     result = await work();
@@ -89,15 +100,25 @@ async function checkpointNow(deps: PaperCycleDeps): Promise<CheckpointResult> {
   }
 }
 
-// Weekends, and weekdays 00:05 to 08:49 IST. The first restore of a trading day runs at 08:50.
+// The first cycle of a trading day runs at 08:50 IST, which is when the overnight closed window ends.
+const WAKE_MINUTES = 8 * 60 + 50;
+
+// Closed window: full exchange holidays (weekends included), and nights from MCX close (23:30 IST) until the 08:50 wake-up.
 function isClosedWindow(now: Date): boolean {
-  const { minutes, weekday } = istMinutes(now);
-  return weekday === 0 || weekday === 6 || (minutes >= 5 && minutes < 530);
+  const { minutes } = istMinutes(now);
+  return isFullExchangeHoliday(istToday(now)) || minutes >= MCX_REGULAR_SESSION.close || minutes < WAKE_MINUTES;
+}
+
+// NSE stages run only while NSE is open. Its session ends at 15:30, before the 15:45 limit, and quotes after 15:30 are
+// END_OF_DAY, which the monitor never prices. MCX stages run until its 23:30 close.
+export function activeWindows(now: Date): { nse: boolean; mcx: boolean } {
+  return { nse: marketStatus(now) === "OPEN", mcx: commodityMarketStatus(now) === "OPEN" };
 }
 
 // Swing positions are held overnight by design and are not evaluated outside the session, so they do not count.
+// Intraday stock positions do count: they must be managed until they are closed.
 export function countIntradayOpen(trades: PaperTrade[]): number {
-  return trades.filter((t) => t.status === "OPEN" && t.instrumentType !== "STOCK" && t.strategy !== SWING_PAPER_STRATEGY_KEY).length;
+  return trades.filter((t) => t.status === "OPEN" && t.strategy !== SWING_PAPER_STRATEGY_KEY).length;
 }
 
 // Idle active cycles are recorded once per heartbeat interval. A cycle that changed anything is always recorded.
@@ -108,7 +129,7 @@ export function _resetPaperCycleForTesting(): void {
 
 async function executeCycle(now: Date, deps: PaperCycleDeps): Promise<PaperCycleOutcome> {
   const id = `scheduled_${now.getTime()}`;
-  // Outside trading hours nothing can fill or stop out. With no intraday position open, the cycle makes no call at all.
+  // Outside trading windows with no intraday position open, the cycle makes no call at all.
   if (isClosedWindow(now) && deps.openPositions() === 0) return { kind: "SKIPPED_CLOSED_MARKET", id };
   let phase = "restore";
   try {
@@ -122,27 +143,44 @@ async function executeCycle(now: Date, deps: PaperCycleDeps): Promise<PaperCycle
       return { kind: "BLOCKED", id, reason };
     }
 
+    const windows = activeWindows(now);
+    const inWindow = windows.nse || windows.mcx;
+    const upstox = inWindow ? await deps.upstoxUsable(now) : false;
+    const marketSkip = !inWindow ? "MARKET_CLOSED" : !upstox ? "UPSTOX_TOKEN_UNAVAILABLE" : null;
+    const nseSkip = marketSkip ?? (windows.nse ? null : "NSE_CLOSED");
+
     const stages: Record<string, StageResult> = {};
     let createdIds: string[] = [];
     try {
       phase = "stages";
-      await runStage(stages, "collect", async () => {
-        const response = await deps.collect();
-        const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-        createdIds = Array.isArray(body.createdOpenableOpportunityIds)
-          ? body.createdOpenableOpportunityIds.filter((x): x is string => typeof x === "string")
-          : [];
-        return { ok: response.ok, error: response.ok ? undefined : `HTTP ${response.status}`, detail: body };
-      });
+      await runStage(
+        stages,
+        "collect",
+        async () => {
+          const response = await deps.collect();
+          const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+          createdIds = Array.isArray(body.createdOpenableOpportunityIds)
+            ? body.createdOpenableOpportunityIds.filter((x): x is string => typeof x === "string")
+            : [];
+          return { ok: response.ok, error: response.ok ? undefined : `HTTP ${response.status}`, detail: body };
+        },
+        marketSkip,
+      );
 
       // Lab signals are a separate stage: a failure here is recorded and never stops exec-v1 collection or opening.
+      // Lab runs on NSE only.
       let labIds: string[] = [];
-      await runStage<{ created: string[]; errors: string[] }>(stages, "labCollect", async () => {
-        if (!deps.labCollect) return { ok: true, detail: { created: [], errors: [] } };
-        const lab = await deps.labCollect(now);
-        labIds = lab.created;
-        return { ok: lab.errors.length === 0, error: lab.errors.length > 0 ? "LAB_COLLECT_FAILED" : undefined, detail: lab };
-      });
+      await runStage<{ created: string[]; errors: string[] }>(
+        stages,
+        "labCollect",
+        async () => {
+          if (!deps.labCollect) return { ok: true, detail: { created: [], errors: [] } };
+          const lab = await deps.labCollect(now);
+          labIds = lab.created;
+          return { ok: lab.errors.length === 0, error: lab.errors.length > 0 ? "LAB_COLLECT_FAILED" : undefined, detail: lab };
+        },
+        nseSkip,
+      );
 
       await runStage(stages, "open", async () => {
         const failed: string[] = [];
@@ -168,10 +206,15 @@ async function executeCycle(now: Date, deps: PaperCycleDeps): Promise<PaperCycle
         };
       });
 
-      await runStage(stages, "evaluate", async () => {
-        const result = await deps.evaluateOptions(now);
-        return { ok: result.errors.length === 0, error: result.errors.length > 0 ? "EVALUATE_FAILED" : undefined, detail: result };
-      });
+      await runStage(
+        stages,
+        "evaluate",
+        async () => {
+          const result = await deps.evaluateOptions(now);
+          return { ok: result.errors.length === 0, error: result.errors.length > 0 ? "EVALUATE_FAILED" : undefined, detail: result };
+        },
+        marketSkip,
+      );
 
       const sweep = await runStage(stages, "sweep", () => {
         const result = deps.sweepDeadlines(now);
@@ -180,20 +223,30 @@ async function executeCycle(now: Date, deps: PaperCycleDeps): Promise<PaperCycle
       // The sweep changed the ledger: checkpoint it now rather than at the end of the cycle.
       if ((sweep.detail?.closed ?? 0) > 0) await checkpointNow(deps);
 
-      if (marketStatus(now) === "OPEN") {
-        await runStage(stages, "swingEvaluate", async () => {
-          await deps.evaluateSwing(now);
-          return { ok: true };
-        });
+      if (windows.nse) {
+        await runStage(
+          stages,
+          "swingEvaluate",
+          async () => {
+            await deps.evaluateSwing(now);
+            return { ok: true };
+          },
+          nseSkip,
+        );
       }
 
-      await runStage(stages, "monitor", async () => {
-        const response = await deps.monitor();
-        const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-        return { ok: response.ok, error: response.ok ? undefined : `HTTP ${response.status}`, detail: body };
-      });
+      await runStage(
+        stages,
+        "monitor",
+        async () => {
+          const response = await deps.monitor();
+          const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+          return { ok: response.ok, error: response.ok ? undefined : `HTTP ${response.status}`, detail: body };
+        },
+        marketSkip,
+      );
 
-      await runStage(stages, "swingEod", async () => ({ ok: true, detail: await deps.swingEod(now) }));
+      await runStage(stages, "swingEod", async () => ({ ok: true, detail: await deps.swingEod(now) }), marketSkip);
     } finally {
       await runStage(stages, "sync", () => ({ ok: true, detail: { linked: deps.syncLinked() } }));
       await runStage(stages, "reconcile", () => ({ ok: true, detail: { closed: deps.reconcileOptions(now) } }));
@@ -203,23 +256,28 @@ async function executeCycle(now: Date, deps: PaperCycleDeps): Promise<PaperCycle
     const checkpointed = checkpointResult.ok;
     stages.checkpoint = {
       ok: checkpointed,
-      ...(checkpointResult.skippedUnchanged !== undefined || checkpointResult.prunedOpportunities !== undefined
-        ? {
-            detail: {
-              ...(checkpointResult.skippedUnchanged !== undefined ? { skippedUnchanged: checkpointResult.skippedUnchanged } : {}),
-              ...(checkpointResult.prunedOpportunities !== undefined ? { prunedOpportunities: checkpointResult.prunedOpportunities } : {}),
-            },
-          }
-        : {}),
+      detail: {
+        checkpointBytes: checkpointResult.bytes ?? 0,
+        ...(checkpointResult.skippedUnchanged !== undefined ? { skippedUnchanged: checkpointResult.skippedUnchanged } : {}),
+        ...(checkpointResult.prunedOpportunities !== undefined ? { prunedOpportunities: checkpointResult.prunedOpportunities } : {}),
+      },
       error: checkpointed ? undefined : "CHECKPOINT_UNAVAILABLE",
     };
     const failedStages = Object.keys(stages).filter((name) => !stages[name]!.ok);
+    const telemetry = {
+      restoredFromCache: restore.restoredFromCache === true,
+      checkpointBytes: checkpointResult.bytes ?? 0,
+      skippedUnchanged: checkpointResult.skippedUnchanged === true,
+    };
     const body = {
       collect: stages.collect?.detail,
       monitor: stages.monitor?.detail,
       swingEod: stages.swingEod?.detail,
       recovery: restore,
       checkpointed,
+      telemetry,
+      marketWindows: windows,
+      upstoxUsable: inWindow ? upstox : null,
       stages,
       failedStages,
     };
@@ -273,6 +331,11 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
   return {
     restore: () => restorePaperValidationState(),
     openPositions: () => countIntradayOpen(getPaperTradingEngine().getTrades()),
+    upstoxUsable: async (now) => {
+      // No stored credential: no network call at all. A stored one is verified through the cache.
+      if ((await tokenStatus(now)).status !== "CONFIGURED_UNVERIFIED") return false;
+      return (await verifyCurrentCredentialCached(now)).status === "VERIFIED_CONNECTED";
+    },
     // The route modules load on first use: they import aliased app code that only the Next build resolves.
     collect: async () => {
       const { POST } = await import("../../app/api/paper-opportunities/collect/route.ts");
@@ -286,6 +349,7 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
     labCollect: (now) => runLabCollection(now),
     evaluateOptions: async (now) => {
       const engine = getPaperTradingEngine();
+      const windows = activeWindows(now);
       const underlyings = Array.from(
         new Set(
           engine
@@ -293,7 +357,7 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
             .filter((t) => t.status === "OPEN" && t.instrumentType !== "STOCK" && isUnderlyingId(String(t.index)))
             .map((t) => String(t.index) as UnderlyingId),
         ),
-      );
+      ).filter((u) => (isCommodityId(u) ? windows.mcx : windows.nse));
       const errors: string[] = [];
       let evaluated = 0;
       for (const underlying of underlyings) {

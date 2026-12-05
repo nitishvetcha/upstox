@@ -18,6 +18,7 @@ import {
 } from "./paperOpportunityStore.ts";
 import {
   loadPaperValidationSnapshot,
+  loadPaperValidationVersion,
   savePaperValidationSnapshot,
   supabaseEnabled,
 } from "./supabasePersistence.ts";
@@ -41,6 +42,11 @@ export function readSettlementFiles(dir = DEFAULT_SETTLEMENT_DIR): Record<string
     out[name] = fs.readFileSync(path.join(dir, name), "utf8");
   }
   return out;
+}
+
+// Content hash of the local settlement files. A checkpoint is skipped while it matches the last one this process wrote.
+function settlementFingerprint(files: Record<string, string>): string {
+  return createHash("sha256").update(canonicalJson(files)).digest("hex");
 }
 
 // Union with the durable copy (local wins). Refuses to write when the durable copy cannot be read.
@@ -71,6 +77,9 @@ export async function restoreSettlementEvidence(dir = DEFAULT_SETTLEMENT_DIR, io
 }
 
 export const CHECKPOINT_HEARTBEAT_MS = 30 * 60 * 1000;
+// Cadence of the cloud version check (updated_at only) for a process already restored. Multi-writer safety comes from this
+// check together with the compare-and-swap write.
+export const RESTORE_VERSION_CHECK_MS = 5 * 60 * 1000;
 export const HOT_OPPORTUNITY_MAX_AGE_MS = 48 * 60 * 60 * 1000;
 const PRUNABLE_UNOPENED_STATUSES = new Set([
   "EOD_UNPRICED",
@@ -130,6 +139,8 @@ let persistence: { status: RestoreStatus; known: StoredCounts | null; reason: st
   known: null,
   reason: null,
 };
+let lastVersionCheckMs = 0;
+let settlementCheckpointedFingerprint: string | null = null;
 
 // Why paper state may not be opened or written right now, or null when it may. Only applies when a database is configured.
 export function paperPersistenceBlockedReason(): string | null {
@@ -141,6 +152,8 @@ export function paperPersistenceBlockedReason(): string | null {
 export function _resetPaperPersistenceForTesting(): void {
   persistence = { status: "PENDING", known: null, reason: null };
   checkpointQueue = Promise.resolve({ ok: true });
+  lastVersionCheckMs = 0;
+  settlementCheckpointedFingerprint = null;
 }
 
 export type PaperValidationPersistenceResult = {
@@ -150,6 +163,8 @@ export type PaperValidationPersistenceResult = {
   restoredOpportunities: number;
   reason?: string;
   snapshotUpdatedAt?: string;
+  // True when this restore was served from the in-memory state, with no full row read.
+  restoredFromCache?: boolean;
 };
 
 // Event histories are compared by prefix. The longer history is newer when the shorter one is a prefix of it.
@@ -165,8 +180,25 @@ function planLedgerRestore(local: PaperTradeEvent[], cloud: PaperTradeEvent[]): 
   return cloud.length > local.length ? "ADOPT" : "KEEP";
 }
 
-export async function restorePaperValidationState(): Promise<PaperValidationPersistenceResult> {
+// Once restored, this process checkpoints its in-memory state. The cloud row is re-read only when its version token has
+// changed, and that check runs at most every RESTORE_VERSION_CHECK_MS.
+async function restoredFromMemory(nowMs: number): Promise<PaperValidationPersistenceResult | null> {
+  const known = persistence.known;
+  if (persistence.status !== "RESTORED" || !known || getPaperTradingEngine().ledgerBlockedReason) return null;
+  if (nowMs - lastVersionCheckMs >= RESTORE_VERSION_CHECK_MS) {
+    const version = await loadPaperValidationVersion();
+    // An unreadable version falls through to the full restore, which reports the failure.
+    if (!version.ok || version.updatedAtRaw !== known.updatedAtRaw) return null;
+    lastVersionCheckMs = nowMs;
+  }
+  return { enabled: true, status: "RESTORED", restoredTrades: 0, restoredOpportunities: 0, restoredFromCache: true };
+}
+
+export async function restorePaperValidationState(nowMs = Date.now()): Promise<PaperValidationPersistenceResult> {
   if (!supabaseEnabled()) return { enabled: false, status: "DISABLED", restoredTrades: 0, restoredOpportunities: 0 };
+  const fromMemory = await restoredFromMemory(nowMs);
+  if (fromMemory) return fromMemory;
+  settlementCheckpointedFingerprint = null;
   await restoreSettlementEvidence().catch(() => 0);
 
   const fail = (reason: string, detail?: string): PaperValidationPersistenceResult => {
@@ -191,7 +223,8 @@ export async function restorePaperValidationState(): Promise<PaperValidationPers
         known: { trades: 0, protectedIds: [], updatedAtRaw: null, fingerprint: null, lastWriteAtMs: 0 },
         reason: null,
       };
-      return { enabled: true, status: "RESTORED", restoredTrades: 0, restoredOpportunities: 0 };
+      lastVersionCheckMs = nowMs;
+      return { enabled: true, status: "RESTORED", restoredTrades: 0, restoredOpportunities: 0, restoredFromCache: false };
     }
 
     // Ledger: adopt the cloud history only when it extends the local one. Local ahead or equal: keep local.
@@ -215,7 +248,6 @@ export async function restorePaperValidationState(): Promise<PaperValidationPers
       }
     }
 
-    const nowMs = Date.now();
     const updatedAtMs = Date.parse(snapshot.updatedAt);
     persistence = {
       status: "RESTORED",
@@ -223,17 +255,25 @@ export async function restorePaperValidationState(): Promise<PaperValidationPers
         trades: snapshot.trades.length,
         protectedIds: pruneHotValidationOpportunities(listPaperOpportunities(), nowMs).map((o) => o.id),
         updatedAtRaw: snapshot.updatedAtRaw,
-        fingerprint: computeValidationStateFingerprint(snapshot.trades, snapshot.events, snapshot.opportunities),
+        // The baseline is what the cloud row holds after the same prune a checkpoint applies. Without the prune here, the
+        // first checkpoint after every restore would differ from the baseline and write the row again for no change.
+        fingerprint: computeValidationStateFingerprint(
+          snapshot.trades,
+          snapshot.events,
+          pruneHotValidationOpportunities(snapshot.opportunities, nowMs),
+        ),
         lastWriteAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : nowMs,
       },
       reason: null,
     };
+    lastVersionCheckMs = nowMs;
     return {
       enabled: true,
       status: "RESTORED",
       restoredTrades: plan === "ADOPT" ? snapshot.trades.length : 0,
       restoredOpportunities,
       snapshotUpdatedAt: snapshot.updatedAt,
+      restoredFromCache: false,
     };
   } catch (error) {
     return fail("restore_error", error instanceof Error ? error.message : String(error));
@@ -254,6 +294,8 @@ export interface CheckpointResult {
   ok: boolean;
   skippedUnchanged?: boolean;
   prunedOpportunities?: number;
+  // Payload bytes written to the cloud row this checkpoint; 0 when it was skipped.
+  bytes?: number;
   reason?: string;
 }
 
@@ -295,7 +337,7 @@ export async function checkpointValidationState(
   const fingerprint = computeValidationStateFingerprint(trades, events, opportunities);
   const unchanged = known.fingerprint !== null && fingerprint === known.fingerprint;
   if (!options.forceReset && unchanged && nowMs - known.lastWriteAtMs < CHECKPOINT_HEARTBEAT_MS) {
-    return { ok: true, skippedUnchanged: true, prunedOpportunities };
+    return { ok: true, skippedUnchanged: true, prunedOpportunities, bytes: 0 };
   }
 
   const saved = await savePaperValidationSnapshot(trades, events, opportunities, known.updatedAtRaw);
@@ -314,8 +356,22 @@ export async function checkpointValidationState(
     fingerprint,
     lastWriteAtMs: nowMs,
   };
-  const settlementOk = await checkpointSettlementEvidence().catch(() => false);
-  return { ok: settlementOk, skippedUnchanged: false, prunedOpportunities };
+  const settlementOk = await checkpointSettlementIfChanged();
+  return { ok: settlementOk, skippedUnchanged: false, prunedOpportunities, bytes: saved.bytes };
+}
+
+// Settlement files reach the durable copy only when they changed since this process last wrote them. Each write used to
+// read and rewrite the whole settlement blob, and that happened on every state change.
+async function checkpointSettlementIfChanged(): Promise<boolean> {
+  try {
+    const current = settlementFingerprint(readSettlementFiles());
+    if (current === settlementCheckpointedFingerprint) return true;
+    const ok = await checkpointSettlementEvidence();
+    if (ok) settlementCheckpointedFingerprint = current;
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function checkpointPaperValidationState(options: CheckpointOptions = {}): Promise<boolean> {

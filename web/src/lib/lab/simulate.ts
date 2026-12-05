@@ -49,7 +49,8 @@ export function simulateLabSignal(signal: LabSignal, session: Candle[], barMinut
     const bestR = rOf(dir > 0 ? bar.high : bar.low);
     if (worstR <= stopR) return exit(bar, priceAt(stopR), stopR < 0 ? "STOP_LOSS" : "BREAKEVEN_STOP", stopR);
     if (bestR >= targetR) return exit(bar, priceAt(targetR), "TARGET", targetR);
-    if (breakevenR !== null && bestR >= breakevenR && stopR < 0) stopR = 0;
+    // Arms on the bar's close, as the header states: an intrabar touch of +1R does not move the stop to entry.
+    if (breakevenR !== null && rOf(bar.close) >= breakevenR && stopR < 0) stopR = 0;
     if (minutesAt(bar.timestamp) >= limit) return exit(bar, bar.close, timeReason, rOf(bar.close));
   }
   const last = session[session.length - 1]!;

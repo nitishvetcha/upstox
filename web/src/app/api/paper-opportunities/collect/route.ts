@@ -8,7 +8,7 @@ import { runLiveOpportunityCollection, saveCollectionRun, listCollectionRuns } f
 import { evaluateOptionsOpportunity } from "../../../../lib/engine/opportunityEngine.ts";
 import { scanStocks } from "../../../../lib/engine/stockOpportunityEngine.ts";
 import { getSnapshot, providerMode } from "../../../../lib/services/market.ts";
-import { verifyCurrentCredential } from "../../../../lib/services/upstoxAuth.ts";
+import { verifyCurrentCredentialCached } from "../../../../lib/services/upstoxAuth.ts";
 
 export async function POST(req: Request) {
   const refused = requireOperator(req);
@@ -17,7 +17,8 @@ export async function POST(req: Request) {
   try {
     const mode = providerMode();
     // Collection needs a verified connection: a configured credential is verified here, once, before any collection.
-    const auth = await verifyCurrentCredential();
+    // Cached: the paper cycle calls this every minute, and an uncached check is one Upstox request per call.
+    const auth = await verifyCurrentCredentialCached();
 
     // Provenance gate: check actual authentication state before collection
     if (mode === "mock") {

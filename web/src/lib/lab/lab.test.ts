@@ -147,6 +147,14 @@ describe("simulateLabSignal", () => {
     assert.equal(result?.grossR, 0);
   });
 
+  it("arms the breakeven stop only on a bar close past +1R, not on an intrabar touch", () => {
+    // The second bar touches +1.2R but closes at +0.8R, so it must not arm; the third bar dips to -0.1R and must not stop out.
+    const session = after([[100.5, 99.8, 100.2], [101.2, 100.1, 100.8], [101, 99.9, 100.5]], 5);
+    const result = simulateLabSignal(signal("lab-candle-5m"), session, 5);
+    assert.equal(result?.exitReason, "EOD_SQUARE_OFF");
+    assert.equal(result?.grossR, 0.5);
+  });
+
   it("books the stop before the target when one bar touches both", () => {
     const session = after([[101.8, 98.9, 100]], 5);
     const result = simulateLabSignal(signal("lab-candle-5m"), session, 5);

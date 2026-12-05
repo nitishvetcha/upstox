@@ -38,6 +38,8 @@ export const NSE_HOLIDAYS = new Set<string>([
   "2026-11-10", // Diwali-Balipratipada
   "2026-11-24", // Guru Nanak Jayanti
   "2026-12-25", // Christmas
+  // shortcut: 2027 holds only Republic Day until the NSE 2027 circular is published (not yet out in Dec 2026); add the rest from it.
+  "2027-01-26", // Republic Day
 ]);
 
 // SPECIAL_TIMING sessions (Upstox holidays API, NSE open window in IST minutes). These are trading days, including on
@@ -73,6 +75,7 @@ export const MCX_FULL_HOLIDAYS = new Set<string>([
   "2026-08-15", // Independence Day
   "2026-10-02", // Gandhi Jayanti
   "2026-12-25", // Christmas
+  "2027-01-26", // Republic Day (MCX circular for 2027 not yet published; shortcut as for NSE_HOLIDAYS)
 ]);
 
 // MCX Morning-Only Holidays (morning closed 09:00-17:00, evening session OPEN 17:00-23:30 IST)
@@ -106,6 +109,11 @@ export function commoditySessionWindow(ymd: string): { open: number; close: numb
     return { ...MCX_EVENING_SESSION, isEveningOnly: true };
   }
   return { ...MCX_REGULAR_SESSION, isEveningOnly: false };
+}
+
+// No NSE session and no MCX session at all. Weekends count, so the paper cycle's closed-window gate needs no separate weekend test.
+export function isFullExchangeHoliday(ymd: string): boolean {
+  return !isTradingDay(ymd) && commoditySessionWindow(ymd) === null;
 }
 
 export function commodityMarketStatus(d: Date): MarketStatus {

@@ -4,9 +4,12 @@ import { _resetPaperCycleForTesting, countIntradayOpen, runPaperCycle, type Pape
 import { SWING_PAPER_STRATEGY_KEY } from "./swingPaperEodRunner.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 import type { PaperValidationPersistenceResult } from "./paperValidationPersistence.ts";
+import { isFullExchangeHoliday } from "../time.ts";
 
-// Fixed instant: Thursday 16:00 IST. An active window after the session, so the swing stage is skipped.
+// Fixed instant: Thursday 16:00 IST. NSE is closed and MCX is open, so only the commodity stages run.
 const NOW = new Date("2026-12-03T10:30:00.000Z");
+// Thursday 11:00 IST: NSE and MCX are both open, so every market stage is in its window.
+const NSE_OPEN = new Date("2026-12-03T05:30:00.000Z");
 
 const restored = (): PaperValidationPersistenceResult => ({ enabled: true, status: "RESTORED", restoredTrades: 0, restoredOpportunities: 0 });
 const failedRestore = (reason: string): PaperValidationPersistenceResult => ({
@@ -26,6 +29,10 @@ function makeDeps(overrides: Partial<PaperCycleDeps> = {}) {
       return restored();
     },
     openPositions: () => 0,
+    upstoxUsable: async () => {
+      calls.push("token");
+      return true;
+    },
     collect: async () => {
       calls.push("collect");
       return Response.json({ createdOpenableOpportunityIds: [] });
@@ -84,7 +91,7 @@ test("a failing lab stage is recorded and never stops exec-v1 opening", async ()
       throw new Error("provider down");
     },
   });
-  const outcome = await runPaperCycle(NOW, deps);
+  const outcome = await runPaperCycle(NSE_OPEN, deps);
   assert.equal(outcome.kind, "DONE");
   assert.ok(calls.includes("open:exec-1"));
   assert.equal(outcome.kind === "DONE" ? outcome.status : null, "PARTIAL");
@@ -99,7 +106,7 @@ test("lab opportunities open in the same stage as exec-v1 opportunities with sep
       if (id === "lab-2") throw new Error("lab open failed");
     },
   });
-  const outcome = await runPaperCycle(NOW, deps);
+  const outcome = await runPaperCycle(NSE_OPEN, deps);
   assert.ok(calls.includes("open:exec-1") && calls.includes("open:lab-1") && calls.includes("open:lab-2"));
   assert.equal(outcome.kind, "DONE");
   if (outcome.kind !== "DONE") return;
@@ -219,10 +226,11 @@ test("a weekend cycle with no open intraday position makes no stage call and no 
   }
 });
 
-test("the weekday closed window is 00:05 to 08:49 IST: 00:04 and 08:50 run the cycle", async () => {
+test("the closed window runs from MCX close (23:30 IST) to the 08:50 wake-up on weekdays", async () => {
   const cases: [string, boolean][] = [
-    ["2026-12-02T18:34:00.000Z", false], // Thursday 00:04 IST
-    ["2026-12-02T18:35:00.000Z", true], // Thursday 00:05 IST
+    ["2026-12-03T17:59:00.000Z", false], // Thursday 23:29 IST: MCX is still open
+    ["2026-12-03T18:00:00.000Z", true], // Thursday 23:30 IST
+    ["2026-12-02T18:34:00.000Z", true], // Thursday 00:04 IST
     ["2026-12-03T03:19:00.000Z", true], // Thursday 08:49 IST
     ["2026-12-03T03:20:00.000Z", false], // Thursday 08:50 IST
   ];
@@ -234,16 +242,117 @@ test("the weekday closed window is 00:05 to 08:49 IST: 00:04 and 08:50 run the c
   }
 });
 
+test("a full exchange holiday is skipped with no call, and runs only while an intraday position is open", async () => {
+  // Christmas 2026 (Friday), 11:00 IST: NSE and MCX are both closed for the whole day.
+  const christmas = new Date("2026-12-25T05:30:00.000Z");
+  assert.equal(isFullExchangeHoliday("2026-12-25"), true);
+  assert.equal(isFullExchangeHoliday("2027-01-26"), true, "Republic Day 2027");
+  assert.equal(isFullExchangeHoliday("2026-03-03"), false, "NSE holiday with an MCX evening session is not a full holiday");
+
+  const closed = makeDeps();
+  assert.equal((await runPaperCycle(christmas, closed.deps)).kind, "SKIPPED_CLOSED_MARKET");
+  assert.deepEqual(closed.calls, []);
+
+  const open = makeDeps({ openPositions: () => 1 });
+  assert.equal((await runPaperCycle(christmas, open.deps)).kind, "DONE");
+  assert.equal(open.calls.includes("collect"), false);
+  assert.equal(open.calls.includes("monitor"), false);
+});
+
+test("an NSE holiday with an MCX evening session runs the cycle but makes no market call before 17:00", async () => {
+  // Holi 2026 (Tuesday), 11:00 IST: NSE is closed and MCX has only its evening session.
+  const holi = new Date("2026-03-03T05:30:00.000Z");
+  const { deps, calls } = makeDeps({
+    labCollect: async () => {
+      calls.push("labCollect");
+      return { created: [], errors: [] };
+    },
+  });
+  assert.equal((await runPaperCycle(holi, deps)).kind, "DONE");
+  assert.deepEqual(
+    calls.filter((c) => ["token", "collect", "labCollect", "evaluate", "swingEvaluate", "monitor"].includes(c)),
+    [],
+  );
+});
+
+test("while NSE is open every market stage runs, lab and swing evaluation included", async () => {
+  const { deps, calls } = makeDeps({
+    labCollect: async () => {
+      calls.push("labCollect");
+      return { created: [], errors: [] };
+    },
+  });
+  assert.equal((await runPaperCycle(NSE_OPEN, deps)).kind, "DONE");
+  for (const c of ["token", "collect", "labCollect", "evaluate", "swingEvaluate", "monitor", "swingEod", "sweep", "checkpoint"]) {
+    assert.ok(calls.includes(c), c);
+  }
+});
+
+test("after NSE closes only the MCX stages run: no lab and no swing evaluation", async () => {
+  const { deps, calls } = makeDeps({
+    labCollect: async () => {
+      calls.push("labCollect");
+      return { created: [], errors: [] };
+    },
+  });
+  assert.equal((await runPaperCycle(NOW, deps)).kind, "DONE");
+  assert.ok(calls.includes("collect") && calls.includes("evaluate") && calls.includes("monitor"));
+  assert.equal(calls.includes("labCollect"), false);
+  assert.equal(calls.includes("swingEvaluate"), false);
+});
+
+test("without a usable Upstox token every market stage is skipped with its reason, and the local stages still run", async () => {
+  const { deps, calls } = makeDeps({
+    upstoxUsable: async () => {
+      calls.push("token");
+      return false;
+    },
+  });
+  const outcome = await runPaperCycle(NSE_OPEN, deps);
+  assert.equal(outcome.kind, "DONE");
+  for (const c of ["collect", "evaluate", "monitor", "swingEvaluate", "swingEod"]) assert.equal(calls.includes(c), false, c);
+  for (const c of ["sweep", "sync", "reconcile", "checkpoint"]) assert.ok(calls.includes(c), c);
+  if (outcome.kind !== "DONE") return;
+  const stages = outcome.body.stages as Record<string, { detail?: { skipped?: string } }>;
+  assert.equal(stages.collect?.detail?.skipped, "UPSTOX_TOKEN_UNAVAILABLE");
+  assert.equal(outcome.body.upstoxUsable, false);
+  // A skip is not a failure: the cycle reports no failed stage.
+  assert.deepEqual(outcome.body.failedStages, []);
+});
+
+test("outside every exchange window the token is not checked at all", async () => {
+  // Thursday 08:55 IST: MCX and NSE are in pre-open, so neither is open. Not the closed window either.
+  const preOpen = new Date("2026-12-03T03:25:00.000Z");
+  const { deps, calls } = makeDeps();
+  assert.equal((await runPaperCycle(preOpen, deps)).kind, "DONE");
+  assert.equal(calls.includes("token"), false);
+  assert.equal(calls.includes("collect"), false);
+});
+
+test("the cycle body carries the telemetry: restore source, checkpoint bytes and whether the write was skipped", async () => {
+  const { deps } = makeDeps({
+    restore: async () => ({ ...restored(), restoredFromCache: true }),
+    checkpoint: async () => ({ ok: true, skippedUnchanged: false, prunedOpportunities: 0, bytes: 1234 }),
+  });
+  const outcome = await runPaperCycle(NOW, deps);
+  assert.equal(outcome.kind, "DONE");
+  if (outcome.kind !== "DONE") return;
+  assert.deepEqual(outcome.body.telemetry, { restoredFromCache: true, checkpointBytes: 1234, skippedUnchanged: false });
+  const cp = (outcome.body.stages as Record<string, { detail?: { checkpointBytes?: number } }>).checkpoint;
+  assert.equal(cp?.detail?.checkpointBytes, 1234);
+});
+
 test("an open intraday position keeps a weekend cycle running", async () => {
   const { deps, calls } = makeDeps({ openPositions: () => 1 });
   assert.equal((await runPaperCycle(new Date("2026-12-05T10:30:00.000Z"), deps)).kind, "DONE");
   assert.equal(calls[0], "restore");
 });
 
-test("only open intraday trades count: swing positions and closed trades do not", () => {
+test("only open intraday positions count: swing positions and closed trades do not", () => {
   const trade = (over: Partial<PaperTrade>) =>
     ({ status: "OPEN", instrumentType: "OPTION", strategy: "exec-v1", ...over }) as PaperTrade;
   assert.equal(countIntradayOpen([trade({})]), 1);
+  assert.equal(countIntradayOpen([trade({ instrumentType: "STOCK", strategy: "Long Call" })]), 1, "an intraday stock position still needs managing");
   assert.equal(countIntradayOpen([trade({ instrumentType: "STOCK", strategy: SWING_PAPER_STRATEGY_KEY })]), 0);
   assert.equal(countIntradayOpen([trade({ status: "CLOSED" })]), 0);
 });

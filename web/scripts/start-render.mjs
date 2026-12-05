@@ -231,7 +231,13 @@ function startPaperCycleRunner() {
       } else if (res.ok) {
         const c = data.collect ?? {};
         const m = data.monitor ?? {};
-        console.log(`[PAPER-CYCLE:OK] market=${c.market ?? "OPEN"} created=${c.created ?? 0} dup=${c.duplicates ?? 0} eval=${m.evaluated ?? 0} updated=${m.updated ?? 0} checkpointed=${data.checkpointed ?? false}`);
+        const t = data.telemetry ?? {};
+        // skipped lists the stages that made no market or Upstox call, with the reason (e.g. NSE_CLOSED, UPSTOX_TOKEN_UNAVAILABLE).
+        const skipped = Object.entries(data.stages ?? {})
+          .filter(([, s]) => s?.detail?.skipped)
+          .map(([name, s]) => `${name}:${s.detail.skipped}`)
+          .join(",") || "none";
+        console.log(`[PAPER-CYCLE:OK] market=${c.market ?? "OPEN"} created=${c.created ?? 0} dup=${c.duplicates ?? 0} eval=${m.evaluated ?? 0} updated=${m.updated ?? 0} checkpointed=${data.checkpointed ?? false} checkpointBytes=${t.checkpointBytes ?? 0} restoredFromCache=${t.restoredFromCache ?? false} skippedUnchanged=${t.skippedUnchanged ?? false} skipped=${skipped}`);
         updateRunnerHeartbeat({
           lastCycleAt: new Date().toISOString(),
           market: c.market ?? "OPEN",

@@ -9,6 +9,8 @@ import { runOnce, listMonitorRuns } from "@/lib/services/paperTradeMonitorRunner
 import type { PriceFetcher } from "@/lib/services/paperTradeMonitorRunner";
 import { getSnapshot } from "@/lib/services/market";
 import { optionMonitorInput, optionUnderlyingId } from "@/lib/services/paperPriceInput";
+import { isCommodityId } from "@/lib/services/instrumentRegistry";
+import { commodityMarketStatus, marketStatus } from "@/lib/time";
 
 // Build a price fetcher that uses live Upstox data for each open opportunity.
 function buildPriceFetcher(): PriceFetcher {
@@ -16,11 +18,17 @@ function buildPriceFetcher(): PriceFetcher {
   // metadata of the data actually returned, and redundant API calls are avoided.
   const snapshotCache = new Map<string, { spot: number; premiums: Map<string | null, number> }>();
   const optionSnapshots = new Map<string, Awaited<ReturnType<typeof getSnapshot>> | null>();
+  // NSE and stock quotes are requested only while NSE is open; MCX quotes only while MCX is open. Outside its window an
+  // instrument gets no request and no price, so its position is left for the sweep.
+  const now = new Date();
+  const nseOpen = marketStatus(now) === "OPEN";
+  const mcxOpen = commodityMarketStatus(now) === "OPEN";
 
   return async (opp) => {
     if (opp.instrumentType === "OPTION") {
       const key = optionUnderlyingId(opp.underlying);
       if (!key) return null;
+      if (isCommodityId(key) ? !mcxOpen : !nseOpen) return null;
       if (!optionSnapshots.has(key)) {
         try {
           optionSnapshots.set(key, await getSnapshot(key));
@@ -35,6 +43,7 @@ function buildPriceFetcher(): PriceFetcher {
     }
 
     if (opp.instrumentType === "STOCK") {
+      if (!nseOpen) return null;
       // First check cache of scanned top opportunities
       const cached = snapshotCache.get("stocks");
       let price = opp.instrumentKey ? (cached?.premiums.get(opp.instrumentKey) ?? null) : null;

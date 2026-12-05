@@ -291,7 +291,27 @@ export async function loadPaperValidationSnapshot(): Promise<PaperValidationLoad
   }
 }
 
-export type PaperValidationSave = { ok: true; updatedAtRaw: string } | { ok: false; reason: "CONFLICT" | "UNAVAILABLE" };
+// The version token alone (updated_at as Postgres text). A restored process uses it to decide whether the full row is due.
+export type PaperValidationVersion = { ok: true; updatedAtRaw: string | null } | { ok: false; issue: string };
+
+export async function loadPaperValidationVersion(): Promise<PaperValidationVersion> {
+  try {
+    const client = db();
+    if (!client) return { ok: false, issue: "DATABASE_URL_MISSING" };
+    await ensureSchema();
+    const result = await client.query<{ updated_at_raw: string }>(
+      `SELECT updated_at::text AS updated_at_raw FROM paper_validation_state WHERE state_key = $1`,
+      [PAPER_VALIDATION_STATE_KEY],
+    );
+    lastPersistenceIssue = null;
+    return { ok: true, updatedAtRaw: result.rows[0]?.updated_at_raw ?? null };
+  } catch (error) {
+    lastPersistenceIssue = classifyPersistenceError(error);
+    return { ok: false, issue: lastPersistenceIssue };
+  }
+}
+
+export type PaperValidationSave = { ok: true; updatedAtRaw: string; bytes: number } | { ok: false; reason: "CONFLICT" | "UNAVAILABLE" };
 
 // A complete, versioned snapshot is written as one statement. expectedUpdatedAtRaw is the version this write replaces,
 // null when the row must not exist yet. The write is a compare-and-swap: if another writer changed the row since, nothing
@@ -325,7 +345,9 @@ export async function savePaperValidationSnapshot(
     lastPersistenceIssue = null;
     const written = result.rows[0]?.updated_at_raw;
     if (!written) return { ok: false, reason: "CONFLICT" };
-    return { ok: true, updatedAtRaw: written };
+    // Payload size of the three JSON columns, for the cycle's per-cycle telemetry.
+    const bytes = values.slice(1).reduce((n, json) => n + Buffer.byteLength(json), 0);
+    return { ok: true, updatedAtRaw: written, bytes };
   } catch (error) {
     lastPersistenceIssue = classifyPersistenceError(error);
     return { ok: false, reason: "UNAVAILABLE" };
