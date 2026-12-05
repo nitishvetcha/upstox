@@ -59,6 +59,16 @@ export type StrategyType = "LONG_CALL" | "LONG_PUT" | "BULL_CALL_SPREAD" | "BEAR
 export type OpportunityGrade = "A+" | "A" | "B" | "C" | "REJECT" | "UNGRADED";
 export type ContractRole = "ATM" | "ITM_1" | "OTM_1" | "EXTENDED";
 
+// Net risk/reward after fees and slippage. Below it, or unavailable (null or NaN), a non-REJECT candidate is Grade C watch-only.
+export const MIN_ACTIONABLE_NET_RR = 1.5;
+export function applyNetRrGate(grade: OpportunityGrade, netRr: number | null): { grade: OpportunityGrade; reason: string | null } {
+  if (grade === "REJECT" || (netRr !== null && netRr >= MIN_ACTIONABLE_NET_RR)) return { grade, reason: null };
+  const reason = netRr === null || Number.isNaN(netRr)
+    ? "Net risk/reward after slippage and charges is unavailable: watch-only"
+    : `Net risk/reward after slippage and charges is ${netRr}x, below ${MIN_ACTIONABLE_NET_RR}x: watch-only`;
+  return { grade: "C", reason };
+}
+
 export function gradeOpportunity(
   score: number, rr: number, confidence: number, liveSources: number,
 ): OpportunityGrade {
@@ -923,13 +933,9 @@ export function evaluateOptionsOpportunity(
       finalGrade = "C";
       gradeReasons.push(`Gross risk/reward ${pts.rr}x below 1.5x paper-actionability minimum: watch-only`);
     }
-    const singleNetRr = singlePayoff.payoff?.estimatedValues.netRewardToRisk ?? null;
-    if (finalGrade !== "REJECT" && (singleNetRr === null || singleNetRr < 1.5)) {
-      finalGrade = "C";
-      gradeReasons.push(singleNetRr === null
-        ? "Net risk/reward after slippage and charges is unavailable: watch-only"
-        : `Net risk/reward after slippage and charges is ${singleNetRr}x, below 1.5x: watch-only`);
-    }
+    const singleNetRrGate = applyNetRrGate(finalGrade, singlePayoff.payoff?.estimatedValues.netRewardToRisk ?? null);
+    finalGrade = singleNetRrGate.grade;
+    if (singleNetRrGate.reason !== null) gradeReasons.push(singleNetRrGate.reason);
     if (finalGrade !== "REJECT" && ivp === null) {
       finalGrade = "C";
       gradeReasons.push("IV percentile history unavailable: volatility regime is not eligible for an actionable grade");
@@ -1142,13 +1148,9 @@ export function evaluateOptionsOpportunity(
               finalSpreadGrade = "C";
               spreadGradeReasons.push(`Gross risk/reward ${spPayoff.grossRewardToRisk}x below 1.5x paper-actionability minimum: watch-only`);
             }
-            const spreadNetRr = spPayoff.estimatedValues.netRewardToRisk;
-            if (finalSpreadGrade !== "REJECT" && (spreadNetRr === null || spreadNetRr < 1.5)) {
-              finalSpreadGrade = "C";
-              spreadGradeReasons.push(spreadNetRr === null
-                ? "Net risk/reward after slippage and charges is unavailable: watch-only"
-                : `Net risk/reward after slippage and charges is ${spreadNetRr}x, below 1.5x: watch-only`);
-            }
+            const spreadNetRrGate = applyNetRrGate(finalSpreadGrade, spPayoff.estimatedValues.netRewardToRisk);
+            finalSpreadGrade = spreadNetRrGate.grade;
+            if (spreadNetRrGate.reason !== null) spreadGradeReasons.push(spreadNetRrGate.reason);
             if (finalSpreadGrade !== "REJECT" && ivp === null) {
               finalSpreadGrade = "C";
               spreadGradeReasons.push("IV percentile history unavailable: volatility regime is not eligible for an actionable grade");
