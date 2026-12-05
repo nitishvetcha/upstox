@@ -9,7 +9,8 @@
 //   5. One cycle at a time in this process. A second request gets CONFLICT instead of queueing behind the first.
 // It places no orders. Dependencies are injected so these rules can be tested without a database or market data.
 import { logEvent } from "../ops/structuredLog.ts";
-import { marketStatus } from "../time.ts";
+import { istMinutes, marketStatus } from "../time.ts";
+import type { PaperTrade } from "../paperTypes.ts";
 import type { UnderlyingId } from "../types.ts";
 import { getSnapshot } from "./market.ts";
 import { isUnderlyingId } from "./instrumentRegistry.ts";
@@ -17,9 +18,10 @@ import { runOpenFlow } from "./paperOpportunityOpenFlow.ts";
 import { runLabCollection } from "../lab/live.ts";
 import { reconcileOptionOpportunities, syncLinkedOpportunities } from "./paperOpportunitySync.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
-import { evaluateOpenSwingPositions, runDailySwingPaperHook } from "./swingPaperEodRunner.ts";
+import { evaluateOpenSwingPositions, runDailySwingPaperHook, SWING_PAPER_STRATEGY_KEY } from "./swingPaperEodRunner.ts";
 import { recordAutomationRun, supabasePersistenceIssue } from "./supabasePersistence.ts";
 import {
+  CHECKPOINT_HEARTBEAT_MS,
   checkpointValidationStateSerialized,
   restorePaperValidationState,
   type CheckpointResult,
@@ -30,6 +32,7 @@ export type CycleStatus = "SUCCESS" | "PARTIAL" | "ERROR";
 
 export type PaperCycleOutcome =
   | { kind: "CONFLICT" }
+  | { kind: "SKIPPED_CLOSED_MARKET"; id: string }
   | { kind: "BLOCKED"; id: string; reason: string }
   | { kind: "CHECKPOINT_FAILED"; id: string; persistenceIssue: unknown }
   | { kind: "DONE"; id: string; status: "SUCCESS" | "PARTIAL"; body: Record<string, unknown> }
@@ -37,6 +40,8 @@ export type PaperCycleOutcome =
 
 export interface PaperCycleDeps {
   restore(): Promise<PaperValidationPersistenceResult>;
+  // In-memory count, read before restore, so a closed-window cycle never touches Supabase.
+  openPositions(): number;
   collect(): Promise<Response>;
   labCollect?(now: Date): Promise<{ created: string[]; errors: string[] }>;
   monitor(): Promise<Response>;
@@ -84,8 +89,27 @@ async function checkpointNow(deps: PaperCycleDeps): Promise<CheckpointResult> {
   }
 }
 
+// Weekends, and weekdays 00:05 to 08:49 IST. The first restore of a trading day runs at 08:50.
+function isClosedWindow(now: Date): boolean {
+  const { minutes, weekday } = istMinutes(now);
+  return weekday === 0 || weekday === 6 || (minutes >= 5 && minutes < 530);
+}
+
+// Swing positions are held overnight by design and are not evaluated outside the session, so they do not count.
+export function countIntradayOpen(trades: PaperTrade[]): number {
+  return trades.filter((t) => t.status === "OPEN" && t.instrumentType !== "STOCK" && t.strategy !== SWING_PAPER_STRATEGY_KEY).length;
+}
+
+// Idle active cycles are recorded once per heartbeat interval. A cycle that changed anything is always recorded.
+let lastIdleRecordMs = 0;
+export function _resetPaperCycleForTesting(): void {
+  lastIdleRecordMs = 0;
+}
+
 async function executeCycle(now: Date, deps: PaperCycleDeps): Promise<PaperCycleOutcome> {
   const id = `scheduled_${now.getTime()}`;
+  // Outside trading hours nothing can fill or stop out. With no intraday position open, the cycle makes no call at all.
+  if (isClosedWindow(now) && deps.openPositions() === 0) return { kind: "SKIPPED_CLOSED_MARKET", id };
   let phase = "restore";
   try {
     const restore = await deps.restore();
@@ -209,7 +233,22 @@ async function executeCycle(now: Date, deps: PaperCycleDeps): Promise<PaperCycle
     }
     const status = failedStages.length === 0 ? "SUCCESS" : "PARTIAL";
     if (status === "PARTIAL") logEvent("warn", "paper_cycle_partial", { id, failedStages });
-    await deps.record(id, status, body);
+    const labCreated = (stages.labCollect?.detail as { created?: string[] } | undefined)?.created?.length ?? 0;
+    const updated = (stages.monitor?.detail as { updated?: number } | undefined)?.updated ?? 0;
+    const closed =
+      ((stages.sweep?.detail as { closed?: number } | undefined)?.closed ?? 0) +
+      ((stages.reconcile?.detail as { closed?: number } | undefined)?.closed ?? 0);
+    const idle =
+      failedStages.length === 0 &&
+      checkpointResult.skippedUnchanged === true &&
+      createdIds.length === 0 &&
+      labCreated === 0 &&
+      updated === 0 &&
+      closed === 0;
+    if (!idle || now.getTime() - lastIdleRecordMs >= CHECKPOINT_HEARTBEAT_MS) {
+      if (idle) lastIdleRecordMs = now.getTime();
+      await deps.record(id, status, body);
+    }
     return { kind: "DONE", id, status, body: { id, status, ...body } };
   } catch (err) {
     logEvent("error", "paper_cycle_failed", { id, phase, error: err instanceof Error ? err.message : String(err) });
@@ -233,6 +272,7 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
   const operator = { authorization: `Bearer ${process.env.OPERATOR_TOKEN ?? ""}` };
   return {
     restore: () => restorePaperValidationState(),
+    openPositions: () => countIntradayOpen(getPaperTradingEngine().getTrades()),
     // The route modules load on first use: they import aliased app code that only the Next build resolves.
     collect: async () => {
       const { POST } = await import("../../app/api/paper-opportunities/collect/route.ts");

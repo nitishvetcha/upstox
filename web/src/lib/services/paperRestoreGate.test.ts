@@ -249,3 +249,113 @@ test("pruneHotValidationOpportunities drops >48h terminal unopened opportunities
     ["old-linked-keep", "old-priced-exit-keep", "old-open-keep", "recent-expired-keep"],
   );
 });
+
+// One opportunity directory per test, removed afterwards.
+async function withOpportunityDir(run: (dir: string) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(path.join(tmpdir(), "paper-opps-gate-"));
+  const prev = process.env.PAPER_OPPORTUNITY_DIR;
+  process.env.PAPER_OPPORTUNITY_DIR = dir;
+  try {
+    await run(dir);
+  } finally {
+    process.env.PAPER_OPPORTUNITY_DIR = prev;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Restores with Date.now pinned to the restore instant, the way a cycle sees it.
+async function restoreAt(restoreMs: number): Promise<void> {
+  const origNow = Date.now;
+  Date.now = () => restoreMs;
+  try {
+    assert.equal((await restorePaperValidationState()).status, "RESTORED");
+  } finally {
+    Date.now = origNow;
+  }
+}
+
+test("pruning aged-out terminal opportunities checkpoints without refusal, then stays unchanged", async () => {
+  resetPersistence();
+  await withOpportunityDir(async () => {
+    const restoreMs = Date.parse("2026-12-04T10:00:00.000Z");
+    const closedAt = new Date(restoreMs - 60 * 60_000).toISOString(); // closed an hour before the restore
+    const fresh = new Date(restoreMs - 5 * 60_000).toISOString();
+    const opportunities = [
+      ...Array.from({ length: 19 }, (_, i) =>
+        makeOpp({ id: `terminal-${i}`, status: "EXPIRED", closedAt, updatedAt: closedAt, openedPaperTradeId: null }),
+      ),
+      makeOpp({ id: "linked", status: "STOP_HIT", closedAt, updatedAt: closedAt, openedPaperTradeId: "pt_1" }),
+      ...Array.from({ length: 3005 }, (_, i) =>
+        makeOpp({ id: `open-${i}`, status: "OPEN", closedAt: null, createdAt: fresh, updatedAt: fresh }),
+      ),
+    ];
+    const client = fakeDb({
+      select: { updated_at: new Date(restoreMs), updated_at_raw: "2026-12-04 10:00:00+00", trades: [], events: [], opportunities },
+    });
+    _setPoolForTesting(client);
+    await restoreAt(restoreMs);
+
+    // 49 hours on, the 19 terminal rows are past 48h. They leave the write, and that is not a shrink.
+    const later = restoreMs + 49 * 60 * 60_000;
+    const pruned = await checkpointValidationState({}, later);
+    assert.equal(pruned.ok, true);
+    assert.equal(pruned.reason, undefined);
+    assert.equal(pruned.prunedOpportunities, 19);
+    assert.equal(client.writes.length, 1);
+    const stored = JSON.parse(client.writes[0]!.params[3] as string) as PaperOpportunity[];
+    assert.equal(stored.length, 3006);
+
+    // Nothing changed since that write, so the next checkpoint is skipped inside the heartbeat interval.
+    const again = await checkpointValidationState({}, later + 60_000);
+    assert.equal(again.ok, true);
+    assert.equal(again.skippedUnchanged, true);
+    assert.equal(client.writes.length, 1);
+  });
+});
+
+test("a checkpoint is refused, with no write, when a protected opportunity has vanished locally", async () => {
+  resetPersistence();
+  await withOpportunityDir(async (dir) => {
+    const restoreMs = Date.parse("2026-12-04T10:00:00.000Z");
+    const fresh = new Date(restoreMs - 10 * 60_000).toISOString();
+    const client = fakeDb({
+      select: {
+        updated_at: new Date(restoreMs),
+        updated_at_raw: "2026-12-04 10:00:00+00",
+        trades: [],
+        events: [],
+        opportunities: [makeOpp({ id: "opp-open", status: "OPEN", closedAt: null, createdAt: fresh, updatedAt: fresh })],
+      },
+    });
+    _setPoolForTesting(client);
+    await restoreAt(restoreMs);
+
+    rmSync(path.join(dir, "popp_opp-open.json"));
+    const refused = await checkpointValidationState({}, restoreMs + 60_000);
+    assert.equal(refused.ok, false);
+    assert.match(refused.reason ?? "", /protected opportunities/);
+    assert.equal(client.writes.length, 0);
+  });
+});
+
+test("a restored state whose keys come back in another order is not rewritten while nothing changed", async () => {
+  resetPersistence();
+  await withOpportunityDir(async () => {
+    const restoreMs = Date.parse("2026-12-04T10:00:00.000Z");
+    const fresh = new Date(restoreMs - 10 * 60_000).toISOString();
+    const local = makeOpp({ id: "opp-local", status: "OPEN", closedAt: null, createdAt: fresh, updatedAt: fresh });
+    savePaperOpportunity(local);
+    // JSONB returns each object's keys in its own order. The cloud copy of the same record is reversed here.
+    const fromJsonb = Object.fromEntries(Object.entries(local).reverse()) as PaperOpportunity;
+    const client = fakeDb({
+      select: { updated_at: new Date(restoreMs), updated_at_raw: "2026-12-04 10:00:00+00", trades: [], events: [], opportunities: [fromJsonb] },
+    });
+    _setPoolForTesting(client);
+    await restoreAt(restoreMs);
+
+    const unchanged = await checkpointValidationState({}, restoreMs + 60_000);
+    assert.equal(unchanged.ok, true);
+    assert.equal(unchanged.skippedUnchanged, true);
+    assert.equal(client.writes.length, 0);
+  });
+});

@@ -224,6 +224,10 @@ function startPaperCycleRunner() {
       if (res.status === 409) {
         // The previous cycle is still running in this process: skipping is correct, not a failure.
         console.log("[PAPER-CYCLE:SKIP] previous cycle still running");
+      } else if (data.skippedClosedMarket) {
+        // Weekend or overnight window with no intraday position: the cycle made no Supabase or Upstox call.
+        console.log("[PAPER-CYCLE:SKIP] closed window, no open intraday position");
+        updateRunnerHeartbeat({ lastCycleAt: new Date().toISOString(), market: "CLOSED" });
       } else if (res.ok) {
         const c = data.collect ?? {};
         const m = data.monitor ?? {};

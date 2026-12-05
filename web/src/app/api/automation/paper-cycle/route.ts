@@ -32,6 +32,9 @@ export async function POST(request: Request) {
       );
     case "ERROR":
       return Response.json({ id: outcome.id, error: "paper cycle failed", stage: outcome.stage }, { status: 502 });
+    case "SKIPPED_CLOSED_MARKET":
+      // Intentional: no trading window and nothing open. Not a failure, so never a 5xx.
+      return Response.json({ ok: true, skippedClosedMarket: true });
     case "DONE":
       return Response.json(outcome.body);
   }

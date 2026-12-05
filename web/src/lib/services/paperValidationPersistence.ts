@@ -7,7 +7,8 @@
 //   2. A failed restore blocks both checkpoints and new trades until a later restore succeeds.
 //   3. Restore merges, it never replaces a newer local state: the ledger is adopted only when the cloud history extends
 //      the local one, and opportunities are merged by id (newer updatedAt wins).
-//   4. Writes are compare-and-swap on the stored updated_at, and a checkpoint that lowers the stored counts is refused.
+//   4. Writes are compare-and-swap on the stored updated_at. A checkpoint that lowers the trade count, or drops an opportunity
+//      protected at restore, is refused.
 import { getPaperTradingEngine } from "./paperStore.ts";
 import { sameLedgerEvent, savePaperLedger, validateLedgerConsistency } from "./paperLedgerStore.ts";
 import {
@@ -92,6 +93,16 @@ export function pruneHotValidationOpportunities(
   });
 }
 
+// Keys sorted at every depth. A JSONB round trip returns the same objects with their keys reordered, and the raw JSON
+// would then hash differently, so an unchanged state would be rewritten on every cycle.
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v !== null && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : v,
+  );
+}
+
 export function computeValidationStateFingerprint(
   trades: PaperTrade[],
   events: PaperTradeEvent[],
@@ -99,7 +110,7 @@ export function computeValidationStateFingerprint(
 ): string {
   const sortedOpportunities = [...opportunities].sort((a, b) => a.id.localeCompare(b.id));
   return createHash("sha256")
-    .update(JSON.stringify({ trades, events, opportunities: sortedOpportunities }))
+    .update(canonicalJson({ trades, events, opportunities: sortedOpportunities }))
     .digest("hex");
 }
 
@@ -108,7 +119,8 @@ export function computeValidationStateFingerprint(
 type RestoreStatus = "PENDING" | "RESTORED" | "FAILED";
 interface StoredCounts {
   trades: number;
-  opportunities: number;
+  // Opportunities the stored state holds, after pruning at the baseline. Aging out of the window is not a loss; a missing one is.
+  protectedIds: string[];
   updatedAtRaw: string | null;
   fingerprint: string | null;
   lastWriteAtMs: number;
@@ -176,7 +188,7 @@ export async function restorePaperValidationState(): Promise<PaperValidationPers
       // No cloud row yet: the first checkpoint creates it from whatever this process holds.
       persistence = {
         status: "RESTORED",
-        known: { trades: 0, opportunities: 0, updatedAtRaw: null, fingerprint: null, lastWriteAtMs: 0 },
+        known: { trades: 0, protectedIds: [], updatedAtRaw: null, fingerprint: null, lastWriteAtMs: 0 },
         reason: null,
       };
       return { enabled: true, status: "RESTORED", restoredTrades: 0, restoredOpportunities: 0 };
@@ -209,7 +221,7 @@ export async function restorePaperValidationState(): Promise<PaperValidationPers
       status: "RESTORED",
       known: {
         trades: snapshot.trades.length,
-        opportunities: pruneHotValidationOpportunities(snapshot.opportunities, nowMs).length,
+        protectedIds: pruneHotValidationOpportunities(listPaperOpportunities(), nowMs).map((o) => o.id),
         updatedAtRaw: snapshot.updatedAtRaw,
         fingerprint: computeValidationStateFingerprint(snapshot.trades, snapshot.events, snapshot.opportunities),
         lastWriteAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : nowMs,
@@ -267,8 +279,15 @@ export async function checkpointValidationState(
   const opportunities = pruneHotValidationOpportunities(allOpportunities, nowMs);
   const prunedOpportunities = allOpportunities.length - opportunities.length;
   const known = persistence.known;
-  if (!options.forceReset && (trades.length < known.trades || opportunities.length < known.opportunities)) {
-    const reason = `would lower stored counts: trades ${known.trades} to ${trades.length}, opportunities ${known.opportunities} to ${opportunities.length}`;
+  // Aging out of the 48h window is intentional pruning, not a shrink. Refused: fewer trades, or a protected opportunity
+  // that has vanished from the local store.
+  const present = new Set(allOpportunities.map((o) => o.id));
+  const missing = known.protectedIds.filter((id) => !present.has(id));
+  if (!options.forceReset && (trades.length < known.trades || missing.length > 0)) {
+    const reason =
+      trades.length < known.trades
+        ? `would lower stored trades: ${known.trades} to ${trades.length}`
+        : `would drop ${missing.length} protected opportunities from the local store (first: ${missing[0]})`;
     refuse(reason);
     return { ok: false, reason };
   }
@@ -290,7 +309,7 @@ export async function checkpointValidationState(
   }
   persistence.known = {
     trades: trades.length,
-    opportunities: opportunities.length,
+    protectedIds: opportunities.map((o) => o.id),
     updatedAtRaw: saved.updatedAtRaw,
     fingerprint,
     lastWriteAtMs: nowMs,
