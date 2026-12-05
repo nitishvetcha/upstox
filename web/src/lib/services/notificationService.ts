@@ -212,7 +212,7 @@ async function postTelegram(token: string, payload: Record<string, unknown>): Pr
 // released so the next scan retries the pick. With no channel configured there is nothing to retry, so it stays claimed.
 async function settleAlert(key: string, cfg: NotificationConfig, delivered: boolean, error?: string): Promise<void> {
   if (delivered) {
-    await persistAlertKeys().catch(() => false); // a restart right after the send must not resend the alert
+    void persistAlertKeys().catch(() => false); // started now, not awaited: a slow or unreachable database must not hold up the caller
     return;
   }
   if ((cfg.telegramBotToken && cfg.telegramChatId) || cfg.discordWebhookUrl) {
