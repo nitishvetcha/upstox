@@ -150,7 +150,7 @@ export function evaluateTradeRisk(
 
   // Check event risk (structured level EXTREME only)
   const eventLevel = snapshot.news.detail?.eventRisk?.level;
-  if (eventLevel === "EXTREME") {
+  if (eventLevel === "EXTREME" && config.blockExtremeEventRisk !== false) {
     reasons.push("EXTREME_EVENT_RISK");
     humanReasons.push("EXTREME event risk active: new trades blocked");
   }

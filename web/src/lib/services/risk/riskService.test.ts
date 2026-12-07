@@ -117,6 +117,13 @@ test("RK-10. EXTREME event risk blocks new trades", () => {
   assert.ok(r.reasons.includes("EXTREME_EVENT_RISK"));
 });
 
+test("RK-10b. lab config (blockExtremeEventRisk: false) lets an EXTREME event day through; exec-v1 still blocks", () => {
+  const extreme = (s: Snapshot) => { s.news.detail = { ...s.news.detail!, eventRisk: { level: "EXTREME", status: "DETECTED", reason: "x", events: [] } } as typeof s.news.detail; };
+  const lab = evaluateTradeRisk(plan(), snapshot(extreme), undefined, { ...CFG, blockExtremeEventRisk: false }, NOW);
+  assert.ok(!lab.reasons.includes("EXTREME_EVENT_RISK"));
+  assert.ok(risk(plan(), snapshot(extreme)).reasons.includes("EXTREME_EVENT_RISK"));
+});
+
 test("RK-11. end-of-day market data is never a live execution (END_OF_DAY_DATA)", () => {
   const r = risk(plan(), snapshot((s) => { s.sources.market = { ...s.sources.market, source: "END_OF_DAY" }; }));
   assert.ok(r.reasons.includes("END_OF_DAY_DATA"));

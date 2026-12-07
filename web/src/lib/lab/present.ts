@@ -2,8 +2,9 @@
 // client chart share one implementation. Chart prices are the underlying's; the option premium stays in text.
 import type { Candle } from "../types.ts";
 import { numText } from "../displayNumbers.ts";
-import { istMinute, runningVwap, SQUARE_OFF_MIN } from "./bars.ts";
+import { istMinute, runningVwap } from "./bars.ts";
 import { ENTRY_CUTOFF_MIN } from "./candle5m.ts";
+import { ENTRY_CUTOFF_MIN as SCALP_ENTRY_CUTOFF_MIN } from "./scalp2m.ts";
 import {
   isLabProfile, LAB_PER_TRADE_RISK, LAB_RULES, LAB_SINGLE_LOT_RISK, profileOf,
   type LabPatternName, type LabProfile, type LabSizing, type StrategyProfile,
@@ -77,7 +78,7 @@ export function sizingText(sizing: LabSizing | null | undefined): string {
 
 export const CANDLE_ENTRY_CUTOFF_TEXT = `${hhmm(ENTRY_CUTOFF_MIN)} IST`;
 
-// Shown on the 5m section after the 14:15 IST entry cutoff, so a quiet 5m section never looks broken.
+// Shown on the 5m section after the 13:30 IST entry cutoff, so a quiet 5m section never looks broken.
 export function candleCutoffNote(now: Date): string | null {
   return istMinute(now.toISOString()) >= ENTRY_CUTOFF_MIN
     ? `New 5m entries paused after ${CANDLE_ENTRY_CUTOFF_TEXT} — active trades still managed until 15:15 IST`
@@ -87,7 +88,7 @@ export function candleCutoffNote(now: Date): string | null {
 // One line at the top of the lab section: when the scanner last ran and until when each profile takes new entries.
 export function scanStatusText(lastScanAt: string | null): string {
   const last = lastScanAt ? `${hhmm(istMinute(lastScanAt))} IST` : "not yet on this server";
-  return `Last scan ${last} · Active until ${CANDLE_ENTRY_CUTOFF_TEXT} (5m) / ${hhmm(SQUARE_OFF_MIN - 1)} IST (2m)`;
+  return `Last scan ${last} · Active until ${CANDLE_ENTRY_CUTOFF_TEXT} (5m) / ${hhmm(SCALP_ENTRY_CUTOFF_MIN)} IST (2m)`;
 }
 
 export interface ChartModel {

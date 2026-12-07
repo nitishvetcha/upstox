@@ -15,7 +15,7 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
   );
   const newest = [...records].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, MAX_CARDS);
   const count = records.length > MAX_CARDS ? `newest ${MAX_CARDS} of ${records.length}` : String(records.length);
-  // The 5m section says why it is quiet after its 14:15 IST entry cutoff; active trades are still managed.
+  // The 5m section says why it is quiet after its 13:30 IST entry cutoff; active trades are still managed.
   const cutoffNote = filter === "all" || filter === "lab-candle-5m" ? candleCutoffNote(new Date()) : null;
   return (
     <section aria-label="Strategy Lab recommendations" className="space-y-4">

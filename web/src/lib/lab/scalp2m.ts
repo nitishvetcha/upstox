@@ -6,15 +6,17 @@
 // VWAP_RECLAIM_2M is switched off (2026-12 decision 1B): on the stored history it carried most of the profile's loss.
 // Stops are structural, capped at 2 ATR. The option spread gate (bid-ask <= 0.8% of LTP) lives in buildLabAnalysis.
 import type { Candle } from "../types.ts";
-import { averageVolume, boundStop, confluenceReasons, istDate, istMinute, runningVwap, sessionIndicators, SQUARE_OFF_MIN } from "./bars.ts";
+import { averageVolume, boundStop, confluenceReasons, istDate, istMinute, runningVwap, sessionIndicators } from "./bars.ts";
 import type { LabSignal } from "./profiles.ts";
 
+// No new 2m entries at or after 15:00 IST; open trades are still managed to the square-off.
+export const ENTRY_CUTOFF_MIN = 15 * 60;
 const STRONG_BODY_SHARE = 0.6;
-const OPPOSING_WICK_MAX = 0.35;
+const OPPOSING_WICK_MAX = 0.25;
 const SWING_BARS = 5;
 const COOLDOWN_BARS = 4;
-const ANTI_CHASE_ATR = 1.4;
-const MOMENTUM_VOLUME = 1.0;
+const ANTI_CHASE_ATR = 1.2;
+const MOMENTUM_VOLUME = 1.2;
 const STOP_CAP_ATR = 2;
 
 // A strong candle in `direction` (1 long, -1 short): the body leads, and the wick against it is small.
@@ -46,7 +48,7 @@ export function scanScalp2m(session: Candle[]): LabSignal[] {
   for (let i = 1; i < session.length; i++) {
     const bar = session[i]!;
     const prev = session[i - 1]!;
-    if (istMinute(bar.timestamp) >= SQUARE_OFF_MIN) break;
+    if (istMinute(bar.timestamp) >= ENTRY_CUTOFF_MIN) break;
 
     const vwap = runningVwap(session, i);
     const atr = ind.atr[i] ?? null;
@@ -57,8 +59,8 @@ export function scanScalp2m(session: Candle[]): LabSignal[] {
 
     const avg = averageVolume(session, i, 10, 1);
     const volumeRatio = bar.volume !== null && avg !== null && avg > 0 ? bar.volume / avg : null;
-    const longTrend = e9 > e21 && (vwap === null || bar.close > vwap) && rsi >= 52 && rsi <= 78;
-    const shortTrend = e9 < e21 && (vwap === null || bar.close < vwap) && rsi >= 22 && rsi <= 48;
+    const longTrend = e9 > e21 && (vwap === null || bar.close > vwap) && rsi >= 54 && rsi <= 76;
+    const shortTrend = e9 < e21 && (vwap === null || bar.close < vwap) && rsi >= 24 && rsi <= 46;
     const longReasons = confluenceReasons("LONG", rsi, volumeRatio, atr, vwap !== null);
     const shortReasons = confluenceReasons("SHORT", rsi, volumeRatio, atr, vwap !== null);
 

@@ -14,6 +14,8 @@ export interface RiskConfig {
   maxLotsPerTrade: number; // Hard lot cap per trade
   // Only when set (lab profiles): if not even one lot fits riskPerTradePercent, one lot may risk up to this % of capital.
   singleLotRiskPercent?: number;
+  // Only when set to false (lab profiles): an EXTREME event day does not block new trades. Unset means blocked.
+  blockExtremeEventRisk?: boolean;
   optionSlippagePercent: number; // Default adverse slippage (%) when entry/exit values are not set
   entrySlippagePercent: number; // Adverse slippage on the entry fill (%). Assumption, configurable.
   exitSlippagePercent: number; // Adverse slippage on each exit fill, stop and target (%). Assumption, configurable.
@@ -74,6 +76,7 @@ export function getRiskConfig(override?: Partial<RiskConfig>): RiskConfig {
     minRiskRewardCredit: override?.minRiskRewardCredit ?? DEFAULT_RISK_CONFIG.minRiskRewardCredit ?? 0.4,
     maxLotsPerTrade: override?.maxLotsPerTrade ?? DEFAULT_RISK_CONFIG.maxLotsPerTrade,
     ...(override?.singleLotRiskPercent !== undefined ? { singleLotRiskPercent: override.singleLotRiskPercent } : {}),
+    ...(override?.blockExtremeEventRisk !== undefined ? { blockExtremeEventRisk: override.blockExtremeEventRisk } : {}),
     optionSlippagePercent,
     entrySlippagePercent: override?.entrySlippagePercent ?? envEntrySlippage ?? optionSlippagePercent,
     exitSlippagePercent: override?.exitSlippagePercent ?? envExitSlippage ?? optionSlippagePercent,

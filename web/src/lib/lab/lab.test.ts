@@ -56,15 +56,15 @@ describe("scanCandle5m", () => {
     assert.equal(scanCandle5m(session).filter((s) => s.kind === "OR_BREAKOUT").length, 0);
   });
 
-  it("opens no new 5-minute entry at or after 14:15 IST, but still fires one bar before the cutoff", () => {
+  it("opens no new 5-minute entry at or after 13:30 IST, but still fires one bar before the cutoff", () => {
     const breakoutAt = (minute: number) => [
       bar(OPEN, 100, 100.5, 99.5, 100, 1000),
       bar(OPEN + 5, 100, 100.2, 98.8, 99, 1000),
       bar(OPEN + 10, 99.1, 100.4, 99, 100.2, 1000),
       bar(minute, 100.3, 101.6, 100.2, 101.4, 2000),
     ];
-    assert.equal(scanCandle5m(breakoutAt(14 * 60 + 10)).length, 1);
-    assert.deepEqual(scanCandle5m(breakoutAt(14 * 60 + 15)), []);
+    assert.equal(scanCandle5m(breakoutAt(13 * 60 + 25)).length, 1);
+    assert.deepEqual(scanCandle5m(breakoutAt(13 * 60 + 30)), []);
   });
 
   it("fires an engulfing reclaim on price alone when no futures volume has arrived yet", () => {
@@ -92,11 +92,11 @@ describe("scanCandle5m", () => {
     assert.equal(sig?.kind, "ENGULF_VWAP");
     assert.equal(sig?.direction, "LONG");
     assert.equal(sig?.stop, 99.5);
-    assert.deepEqual(scanCandle5m(build(130)), [], "1.3x is above the 1.15x surge but below the engulfing 1.4x floor");
+    assert.deepEqual(scanCandle5m(build(130)), [], "1.3x clears the pattern floor but not the engulfing 1.4x floor");
     assert.deepEqual(scanCandle5m(build(110)), []);
   });
 
-  it("fires an inside-bar breakout on at least 1.15x the average volume, after a directional mother bar", () => {
+  it("fires an inside-bar breakout on at least 1.3x the average volume, after a directional mother bar", () => {
     // Closes stay inside the 101 opening-range high, so only the inside-bar branch can fire.
     // Base closes alternate so RSI stays below the 78 cap; the inside bar is 0.6 wide, under 0.8 ATR.
     const build = (breakVolume: number) => {
@@ -113,6 +113,7 @@ describe("scanCandle5m", () => {
     assert.equal(sig?.direction, "LONG");
     assert.equal(sig?.stop, 99.9);
     assert.equal(sig?.orbHigh, 101);
+    assert.deepEqual(scanCandle5m(build(125)), [], "1.25x is below the 1.3x floor");
     assert.deepEqual(scanCandle5m(build(110)), []);
   });
 });
@@ -162,6 +163,16 @@ describe("scanScalp2m", () => {
       bar(OPEN + 22, 101.1, 101.45, 101.05, 101.4, 90),
     ];
     assert.deepEqual(scanScalp2m(session), []);
+  });
+
+  it("opens no new 2m entry at or after 15:00 IST, but still fires on the bar before it", () => {
+    const at = (a: number, b: number): Candle[] => [
+      ...rising(100),
+      bar(a, 100.9, 101.15, 100.85, 101.1, 100),
+      bar(b, 101.1, 101.45, 101.05, 101.4, 150),
+    ];
+    assert.equal(scanScalp2m(at(894, 896)).length, 1); // 14:56 IST: fires
+    assert.deepEqual(scanScalp2m(at(898, 900)), []); // 15:00 IST: no entry
   });
 
   it("rejects the breakout when the lead candle has a wick of 35% or more against it", () => {

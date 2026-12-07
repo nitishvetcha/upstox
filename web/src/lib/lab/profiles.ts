@@ -154,6 +154,8 @@ export function labRiskOverride(
     // Pinned, not env-driven: RISK_PER_TRADE_PERCENT must never change the lab's ₹5,000 per-trade risk.
     riskPerTradePercent: 1,
     singleLotRiskPercent: LAB_SINGLE_LOT_RISK_PERCENT,
+    // Lab keeps trading on EXTREME event days; the opportunity is tagged instead (collector.ts). exec-v1 still blocks.
+    blockExtremeEventRisk: false,
     // Up to 4 open lab positions, each at most 1% (₹5,000) of the lab capital: open risk can reach 4%.
     maxConcurrentPositions: 4,
     maxOpenRiskPercent: 4,

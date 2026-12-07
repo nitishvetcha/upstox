@@ -179,7 +179,8 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
             grade: "UNGRADED",
             signalAgreement: 0,
             regime: direction,
-            eventRisk: null,
+            // Lab trades on EXTREME days (no block); the tag records it for review.
+            eventRisk: snapshot.news.detail?.eventRisk?.level === "EXTREME" ? "EXTREME" : null,
             reasons: [`${signal.patternName} ${signal.direction} on the ${rules.timeframe} bar at ${signal.signalTime}`, ...(signal.reasons ?? [])],
             reasonCodes: [],
             strategyVersion: LAB_STRATEGY_VERSION,

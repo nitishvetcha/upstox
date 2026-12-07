@@ -1,13 +1,13 @@
 // lab-candle-5m: 5-minute signals for one IST session (pure). Signals repeat through the session, at least 4 bars apart per direction.
 // Every pattern needs the same trend confluence. LONG: EMA9 >= EMA21 and EMA9 rising, and close > VWAP when a session VWAP exists. SHORT: the mirror.
-//   ORB_5M_BREAKOUT         fresh 5m close beyond the 09:15-09:30 range, body >= 55%, volume >= 1.15x when present,
+//   ORB_5M_BREAKOUT         fresh 5m close beyond the 09:15-09:30 range, body >= 55%, volume >= 1.3x when present,
 //                           RSI 52-76 (24-48 short), close within 1.5 ATR of the range edge (anti-chase)
 //   VWAP_ENGULFING_5M       engulfing bar, body >= 60%, reaches VWAP (EMA21 when there is no VWAP) and closes back in trend, volume >= 1.4x when present
-//   INSIDE_BAR_5M_BREAKOUT  inside bar narrower than 0.8 ATR after a directional mother bar, broken out in trend, volume >= 1.15x when present
+//   INSIDE_BAR_5M_BREAKOUT  inside bar narrower than 0.8 ATR after a directional mother bar, broken out in trend, volume >= 1.3x when present
 // Engulfing and inside-bar signals also need a fresh level: their stop sits at least 0.25 ATR from the last stop in that direction.
 // RSI above 78 blocks new longs on those two patterns, RSI below 22 blocks new shorts. Stops are structural, capped at 2.5 ATR.
 // VWAP and volume are optional: with no futures volume yet (partial live data) the price, EMA and RSI rules still evaluate.
-// No new entries from 14:15 IST (the window closes an hour before the 15:15 square-off). Open trades are still managed.
+// No new entries from 13:30 IST (the window closes an hour before the 15:15 square-off). Open trades are still managed.
 import type { Candle } from "../types.ts";
 import {
   averageVolume, bodyShare, boundStop, confluenceReasons, istDate, istMinute, runningVwap, sessionIndicators,
@@ -16,15 +16,15 @@ import {
 import type { LabSignal } from "./profiles.ts";
 
 const OR_END = SESSION_OPEN_MIN + 15; // 09:30
-// No new entries from 14:15 IST (the candle lab's entry window closes an hour before the 15:15 square-off). Open trades are still managed.
-export const ENTRY_CUTOFF_MIN = 14 * 60 + 15;
+// No new entries from 13:30 IST (the candle lab's entry window closes an hour before the 15:15 square-off). Open trades are still managed.
+export const ENTRY_CUTOFF_MIN = 13 * 60 + 30;
 const COOLDOWN_BARS = 4;
 const FRESH_LEVEL_ATR = 0.25;
 const ANTI_CHASE_ATR = 1.5;
 const STOP_CAP_ATR = 2.5;
 const EXHAUSTED_LONG_RSI = 78;
 const EXHAUSTED_SHORT_RSI = 22;
-const PATTERN_VOLUME = 1.15;
+const PATTERN_VOLUME = 1.3;
 // Engulfing keeps the stricter 1.4x: at 1.15x it doubled the losing trades (backtest 2026-12-07, 7fc75a31 vs the 1.4x A/B).
 const ENGULF_VOLUME = 1.4;
 
