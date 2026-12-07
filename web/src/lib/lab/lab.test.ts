@@ -79,7 +79,7 @@ describe("scanCandle5m", () => {
     assert.ok(sig?.reasons?.includes("No VWAP (no volume yet)"));
   });
 
-  it("fires a VWAP-rejection bullish engulfing only with at least 1.15x average volume", () => {
+  it("fires a VWAP-rejection bullish engulfing only with at least 1.4x average volume", () => {
     // Base closes oscillate 100 / 99.8 so RSI stays below the 78 exhaustion cap after the engulfing bar.
     const build = (engulfVolume: number) => {
       const session: Candle[] = [];
@@ -92,6 +92,7 @@ describe("scanCandle5m", () => {
     assert.equal(sig?.kind, "ENGULF_VWAP");
     assert.equal(sig?.direction, "LONG");
     assert.equal(sig?.stop, 99.5);
+    assert.deepEqual(scanCandle5m(build(130)), [], "1.3x is above the 1.15x surge but below the engulfing 1.4x floor");
     assert.deepEqual(scanCandle5m(build(110)), []);
   });
 
