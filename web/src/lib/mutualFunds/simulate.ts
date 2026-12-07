@@ -1,7 +1,10 @@
-// SIP, lumpsum and top-up simulations. Mode A replays a fund's real NAVs; Mode B projects at an assumed CAGR.
-// Money is in rupees. Rates are decimals. Pre-tax, except the Mode B LTCG estimate.
+// SIP, lumpsum and top-up simulations on real NAVs. Money is in rupees. Rates are decimals. Pre-tax.
+// Custom plans and forward estimates live in scenario.ts.
 import { indexOnOrAfter, shiftYears, yearsBetween, type NavPoint } from "./nav.ts";
 import { xirr, type CashFlow } from "./xirr.ts";
+
+export const LTCG_RATE = 0.125;
+export const LTCG_EXEMPT = 125_000; // per financial year; applied once at the horizon exit
 
 export type TopUpMode = "NONE" | "UPFRONT" | "ANNUAL" | "DIP";
 
@@ -35,16 +38,25 @@ export function checkPlan(o: PlanOptions): string | null {
   return null;
 }
 
-// Replays the plan over the last `years` years of real NAVs. Null when the history does not cover the window.
-export function simulatePlan(series: readonly NavPoint[], o: PlanOptions): PlanResult | null {
-  if (series.length < 2 || checkPlan(o) !== null) return null;
-  const end = series[series.length - 1]!;
-  const startDate = shiftYears(end.date, -o.years);
+// The window of the last `years` years of NAVs: its first date and index. Null when the history does not cover it.
+export function windowStart(series: readonly NavPoint[], years: number): { startDate: string; startIdx: number } | null {
+  if (series.length < 2) return null;
+  const startDate = shiftYears(series[series.length - 1]!.date, -years);
   const startIdx = indexOnOrAfter(series, startDate);
   if (startIdx < 0 || startIdx >= series.length - 1) return null;
-  const start = series[startIdx]!;
   // History must begin within a week of the window start; otherwise the window is not covered and the answer would be invented.
-  if (yearsBetween(startDate, start.date) * 365.25 > 7) return null;
+  if (yearsBetween(startDate, series[startIdx]!.date) * 365.25 > 7) return null;
+  return { startDate, startIdx };
+}
+
+// Replays the plan over the last `years` years of real NAVs. Null when the history does not cover the window.
+export function simulatePlan(series: readonly NavPoint[], o: PlanOptions): PlanResult | null {
+  if (checkPlan(o) !== null) return null;
+  const win = windowStart(series, o.years);
+  if (!win) return null;
+  const { startDate, startIdx } = win;
+  const end = series[series.length - 1]!;
+  const start = series[startIdx]!;
 
   const flows: CashFlow[] = [];
   let units = 0;
@@ -96,70 +108,4 @@ export function simulatePlan(series: readonly NavPoint[], o: PlanOptions): PlanR
     xirr: xirr(flows),
     purchases: flows.length - 1,
   };
-}
-
-// ---- Mode B: forward projection at an assumed CAGR ----
-
-export const LTCG_RATE = 0.125;
-export const LTCG_EXEMPT = 125_000; // per financial year; applied once here, at the horizon exit
-
-export interface ProjectionInput {
-  years: number; // 1 to 25
-  expectedCagr: number; // 0.08 to 0.18
-  monthlySip: number;
-  lumpsum: number;
-  annualTopUp: number; // paid at each anniversary after the first year
-}
-
-export interface ProjectionRow {
-  label: "SIP" | "LUMPSUM" | "SIP_TOPUP";
-  invested: number;
-  finalValue: number;
-  gain: number;
-  ltcg: number;
-  netValue: number;
-  netGain: number;
-}
-
-export function checkProjection(i: ProjectionInput): string | null {
-  if (!Number.isInteger(i.years) || i.years < 1 || i.years > 25) return "years must be a whole number from 1 to 25";
-  if (!(i.expectedCagr >= 0.08 && i.expectedCagr <= 0.18)) return "expected CAGR must be between 8% and 18%";
-  for (const v of [i.monthlySip, i.lumpsum, i.annualTopUp]) {
-    if (!Number.isFinite(v) || v < 0) return "amounts must be zero or more";
-  }
-  if (i.monthlySip === 0 && i.lumpsum === 0 && i.annualTopUp === 0) return "enter an amount";
-  return null;
-}
-
-// SIP instalments land at the start of each month and compound monthly at the rate that gives the expected CAGR.
-function sipFuture(i: ProjectionInput, topUp: number): { invested: number; value: number } {
-  const months = i.years * 12;
-  const r = (1 + i.expectedCagr) ** (1 / 12) - 1;
-  let value = 0;
-  let invested = 0;
-  for (let m = 0; m < months; m++) {
-    if (m > 0 && m % 12 === 0) {
-      value += topUp;
-      invested += topUp;
-    }
-    value = (value + i.monthlySip) * (1 + r);
-    invested += i.monthlySip;
-  }
-  return { invested, value };
-}
-
-export function projectOptions(i: ProjectionInput): ProjectionRow[] {
-  const row = (label: ProjectionRow["label"], invested: number, finalValue: number): ProjectionRow => {
-    const gain = finalValue - invested;
-    const ltcg = LTCG_RATE * Math.max(0, gain - LTCG_EXEMPT);
-    return { label, invested, finalValue, gain, ltcg, netValue: finalValue - ltcg, netGain: gain - ltcg };
-  };
-  const sip = sipFuture(i, 0);
-  const sipTop = sipFuture(i, i.annualTopUp);
-  const lump = i.lumpsum * (1 + i.expectedCagr) ** i.years;
-  return [
-    row("SIP", sip.invested, sip.value),
-    row("LUMPSUM", i.lumpsum, lump),
-    row("SIP_TOPUP", sipTop.invested, sipTop.value),
-  ];
 }

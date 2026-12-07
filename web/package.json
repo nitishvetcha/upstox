@@ -23,7 +23,7 @@
     "validate:walk-forward": "node --import tsx scripts/run-walk-forward-validation.ts",
     "typecheck": "tsc --noEmit",
     "preflight": "tsc --noEmit && npm test && npm run build",
-    "test:dom": "node --import tsx --test src/app/saved-picks/savedPicks.dom.test.tsx \"src/app/(dashboard)/readiness/readiness.dom.test.tsx\" \"src/app/(dashboard)/opportunity-journal/opportunityJournal.dom.test.tsx\" src/components/lab/ProfileFilterBar.dom.test.tsx src/components/mutualFunds/mutualFunds.dom.test.tsx src/components/lab/paperTradingSection.dom.test.tsx src/components/LongTermTab.dom.test.tsx src/components/Sidebar.dom.test.tsx",
+    "test:dom": "node --import tsx --test src/app/saved-picks/savedPicks.dom.test.tsx \"src/app/(dashboard)/readiness/readiness.dom.test.tsx\" \"src/app/(dashboard)/opportunity-journal/opportunityJournal.dom.test.tsx\" src/components/lab/ProfileFilterBar.dom.test.tsx src/components/mutualFunds/mutualFunds.dom.test.tsx src/components/mutualFunds/SipLumpsumPanel.dom.test.tsx src/components/lab/paperTradingSection.dom.test.tsx src/components/LongTermTab.dom.test.tsx src/components/Sidebar.dom.test.tsx",
     "test:integration": "node --import tsx --test src/lib/integration/openRoute.integration.ts src/lib/integration/openRouteSuccess.integration.ts src/lib/integration/openRouteLedgerFailure.integration.ts src/lib/integration/openRouteParallel.integration.ts src/lib/integration/securityRegression.integration.ts"
   },
   "engines": {

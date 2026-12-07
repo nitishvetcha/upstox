@@ -45,10 +45,13 @@ test("the comparison table shows no pick when there is none, and shows a dash fo
   assert.match(html, /<td class="py-2 pr-3 text-right">—<\/td>/);
 });
 
-test("the SIP panel opens on the real-fund backtest and asks for a fund before it can run", () => {
-  const html = renderToStaticMarkup(React.createElement(SipLumpsumPanel, { code: null, fundName: null }));
-  assert.match(html, /Real fund backtest/);
-  assert.match(html, /Select a fund to backtest\./);
+test("the plan builder opens on real NAV history with two default plans, and asks for a fund before it can compare", () => {
+  const html = renderToStaticMarkup(React.createElement(SipLumpsumPanel, { code: null, fundName: null, cagr3y: null }));
+  assert.match(html, /Real fund NAV history/);
+  assert.match(html, /₹1,00,000 one-time/);
+  assert.match(html, /₹10,000\/mo SIP/);
+  assert.match(html, /\+ Add Plan/);
+  assert.match(html, /Select a fund to compare plans\./);
 });
 
 test("the detail card shows NAV and its day change, year-by-year returns, gross growth, and a better alternative", () => {

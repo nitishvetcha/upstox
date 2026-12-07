@@ -1,8 +1,8 @@
-// SIP, lumpsum and top-up math on real-NAV replays, plus the forward projection and its LTCG estimate. Synthetic NAV paths, so the answers are known.
+// SIP, lumpsum and top-up math on real-NAV replays. Synthetic NAV paths, so the answers are known.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { yearsBetween, type NavPoint } from "./nav.ts";
-import { checkPlan, checkProjection, projectOptions, simulatePlan, type PlanOptions } from "./simulate.ts";
+import { checkPlan, simulatePlan, type PlanOptions } from "./simulate.ts";
 
 function daily(start: string, count: number, navAt: (i: number) => number): NavPoint[] {
   const out: NavPoint[] = [];
@@ -68,31 +68,4 @@ test("Plan checks: years must be 1, 3, 5 or 10; a plan needs a SIP or a top-up t
   assert.match(checkPlan(plan({ monthlyAmount: 0 })) ?? "", /enter a SIP or a top-up/);
   assert.equal(checkPlan(plan({ monthlyAmount: 0, topUp: { mode: "UPFRONT", amount: 5000, dipPercent: 5 } })), null);
   assert.equal(checkPlan(plan({ monthlyAmount: 1000 })), null);
-});
-
-test("Projection: a lumpsum at 12% for 10 years compounds exactly, and the LTCG estimate deducts 12.5% above the ₹1.25 lakh exemption", () => {
-  const [, lump] = projectOptions({ years: 10, expectedCagr: 0.12, monthlySip: 0, lumpsum: 100_000, annualTopUp: 0 });
-  const fv = 100_000 * 1.12 ** 10;
-  assert.ok(Math.abs(lump!.finalValue - fv) < 1e-6);
-  assert.ok(Math.abs(lump!.ltcg - 0.125 * (fv - 100_000 - 125_000)) < 1e-6);
-  assert.ok(Math.abs(lump!.netValue - (fv - lump!.ltcg)) < 1e-6);
-});
-
-test("Projection: a SIP at a 12% CAGR for one year matches the closed-form future value of monthly instalments", () => {
-  const [sip] = projectOptions({ years: 1, expectedCagr: 0.12, monthlySip: 10_000, lumpsum: 0, annualTopUp: 0 });
-  const r = 1.12 ** (1 / 12) - 1;
-  const fv = 10_000 * (1 + r) * ((1 + r) ** 12 - 1) / r;
-  assert.equal(sip!.invested, 120_000);
-  assert.ok(Math.abs(sip!.finalValue - fv) < 0.5);
-});
-
-test("Projection: no LTCG is charged when the gain stays inside the ₹1.25 lakh exemption", () => {
-  const [, lump] = projectOptions({ years: 1, expectedCagr: 0.08, monthlySip: 0, lumpsum: 100_000, annualTopUp: 0 });
-  assert.equal(lump!.ltcg, 0);
-});
-
-test("Projection inputs are bounded: years 1 to 25 and expected CAGR 8% to 18%", () => {
-  assert.match(checkProjection({ years: 26, expectedCagr: 0.12, monthlySip: 1000, lumpsum: 0, annualTopUp: 0 }) ?? "", /years/);
-  assert.match(checkProjection({ years: 10, expectedCagr: 0.25, monthlySip: 1000, lumpsum: 0, annualTopUp: 0 }) ?? "", /CAGR/);
-  assert.equal(checkProjection({ years: 10, expectedCagr: 0.12, monthlySip: 1000, lumpsum: 0, annualTopUp: 0 }), null);
 });
