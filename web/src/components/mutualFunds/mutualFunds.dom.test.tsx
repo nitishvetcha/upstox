@@ -6,13 +6,18 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FundComparisonTable } from "./FundComparisonTable.tsx";
 import { SipLumpsumPanel } from "./SipLumpsumPanel.tsx";
-import type { FundAnalytics } from "../../lib/mutualFunds/analytics.ts";
+import type { FundReport } from "../../lib/mutualFunds/reports.ts";
 
-const fund = (over: Partial<FundAnalytics>): FundAnalytics => ({
+const fund = (over: Partial<FundReport>): FundReport => ({
   schemeCode: 1, schemeName: "Fund", category: "Equity Scheme - Flexi Cap Fund", plan: "DIRECT", latestNav: 96.3596, latestNavDate: "2026-12-04",
   historyYears: 13.5, cagr1y: 0.12, cagr3y: 0.18, cagr5y: 0.2, cagr10y: null,
+  navChange: { abs: 0.42, pct: 0.0044 },
+  annualReturns: [{ year: 2026, ret: 0.05 }, { year: 2025, ret: 0.14 }],
+  gross: [{ years: 3, lumpsum: { invested: 100000, value: 167000, gainPct: 0.67 }, sip: { invested: 360000, value: 520000, xirr: 0.19 } }],
+  rollingAboveRiskFreeShare: 0.94,
   rolling3y: { count: 2000, avg: 0.17, min: -0.02, max: 0.34, positiveShare: 0.93 },
-  maxDrawdown: -0.31, volatility: 0.16, consistencyScore: 72, consistencyParts: null, ...over,
+  maxDrawdown: -0.31, volatility: 0.16, consistencyScore: 72, consistencyParts: null,
+  reasons: ["Beat 6.0% in 94% of 3-year rolling windows"], betterAlternative: null, ...over,
 });
 
 test("the comparison table names the best risk-adjusted pick, flags a Regular plan, and shows the Direct badge", () => {
@@ -43,4 +48,21 @@ test("the SIP panel opens on the real-fund backtest and asks for a fund before i
   const html = renderToStaticMarkup(React.createElement(SipLumpsumPanel, { code: null, fundName: null }));
   assert.match(html, /Real fund backtest/);
   assert.match(html, /Select a fund to backtest\./);
+});
+
+test("the detail card shows NAV and its day change, year-by-year returns, gross growth, and a better alternative", () => {
+  const alt = { schemeCode: 9, schemeName: "Better Flexi Fund - Direct Growth", scoreDelta: 8, extraSipValue5y: 123456 };
+  const html = renderToStaticMarkup(React.createElement(FundComparisonTable, {
+    funds: [fund({ schemeName: "Regular Flexi - Regular Plan - Growth", plan: "REGULAR", betterAlternative: alt })],
+    bestCode: null,
+  }));
+  assert.match(html, /Flexi Cap Fund/); // the category section heading
+  assert.match(html, /1-day \+₹0\.4200/);
+  assert.match(html, />2026 YTD: \+5\.00%</);
+  assert.match(html, />2025: \+14\.00%</);
+  assert.match(html, /₹1,67,000 \(67\.0%\)/);
+  assert.match(html, /Beat 6\.0% in 94% of 3-year rolling windows/);
+  assert.match(html, /Better alternative:/);
+  assert.match(html, /\+8 pts/);
+  assert.match(html, /₹1,23,456 more gross on ₹10,000\/month SIP over 5 years/);
 });

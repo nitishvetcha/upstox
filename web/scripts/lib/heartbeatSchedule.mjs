@@ -39,3 +39,15 @@ export function recordHeartbeatSent(sent, due) {
   sent.add(due.key);
   return sent;
 }
+
+// The monthly mutual fund pick: one POST per weekday at 09:30 IST. The route decides the day of month and the
+// once-per-month send, so this only spaces the requests out, as the heartbeat does.
+export const MONTHLY_PICK_WINDOW = Object.freeze({ slot: "MONTHLY_MF_PICK", fromMin: 9 * 60 + 30, toMin: 9 * 60 + 40 });
+
+export function dueMonthlyPick(nowMs, sent) {
+  const { ymd, minute, weekday } = istClock(nowMs);
+  if (weekday === 0 || weekday === 6) return null;
+  if (minute < MONTHLY_PICK_WINDOW.fromMin || minute >= MONTHLY_PICK_WINDOW.toMin) return null;
+  const key = `${MONTHLY_PICK_WINDOW.slot}|${ymd}`;
+  return sent.has(key) ? null : { slot: MONTHLY_PICK_WINDOW.slot, key, ymd };
+}

@@ -1,6 +1,7 @@
-// Side-by-side comparison of up to three funds. Figures come from lib/mutualFunds/analytics; nothing is recomputed here.
+// Side-by-side comparison of up to three funds, then per-category detail cards: NAV, year-by-year returns, gross growth,
+// reasons and any better alternative. Figures come from lib/mutualFunds; nothing is recomputed here.
 import { Badge, Card, SectionTitle, num } from "@/components/ui";
-import type { FundAnalytics } from "@/lib/mutualFunds/analytics";
+import type { FundReport } from "@/lib/mutualFunds/reports";
 
 // Fractions in, percentages out. A missing figure shows as "—", never NaN.
 export const pct = (v: number | null | undefined, d = 2) => (typeof v === "number" && Number.isFinite(v) ? `${num(v * 100, d)}%` : "—");
@@ -10,12 +11,12 @@ export function categoryName(category: string | null): string {
   return category.replace(/^Equity Scheme - /, "").replace(/^Hybrid Scheme - /, "").replace(/^Other Scheme - /, "");
 }
 
-export function FundComparisonTable({ funds, bestCode }: { funds: FundAnalytics[]; bestCode: number | null }) {
-  if (funds.length === 0) return null;
+const inr = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? `₹${Math.round(v).toLocaleString("en-IN")}` : "—");
+
+function Comparison({ funds, bestCode }: { funds: FundReport[]; bestCode: number | null }) {
   const best = bestCode === null ? null : funds.find((f) => f.schemeCode === bestCode) ?? null;
   return (
-    <Card className="p-4">
-      <SectionTitle hint="Historical figures from real NAV history. Past returns do not predict future returns.">Fund comparison</SectionTitle>
+    <>
       {best && (
         <div className="mb-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-300">
           <span className="font-semibold">Best Risk-Adjusted Pick:</span> {best.schemeName} · Consistency {best.consistencyScore}/100
@@ -71,6 +72,100 @@ export function FundComparisonTable({ funds, bestCode }: { funds: FundAnalytics[
           </tbody>
         </table>
       </div>
+    </>
+  );
+}
+
+// One fund's detail: NAV and its day change, calendar-year returns, gross growth, reasons and the better alternative.
+function FundDetail({ f }: { f: FundReport }) {
+  const alt = f.betterAlternative;
+  return (
+    <div className="rounded-lg border border-zinc-800 p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium text-zinc-100">{f.schemeName}</span>
+        {f.plan === "DIRECT" ? <Badge tone="bull">Direct · Growth</Badge> : f.plan === "REGULAR" ? <Badge tone="warn">Regular</Badge> : null}
+      </div>
+      <div className="mt-2 text-sm text-zinc-300">
+        NAV {f.latestNav !== null ? `₹${num(f.latestNav, 4)}` : "—"} on {f.latestNavDate ?? "—"}
+        {f.navChange && (
+          <span className={f.navChange.abs >= 0 ? " text-emerald-300" : " text-red-300"}>
+            {" "}· 1-day {f.navChange.abs >= 0 ? "+" : "−"}₹{num(Math.abs(f.navChange.abs), 4)} ({pct(f.navChange.pct)})
+          </span>
+        )}
+      </div>
+
+      <div className="mt-2 flex flex-wrap gap-2 text-xs">
+        {f.annualReturns.map((r, i) => (
+          <span key={r.year} className="rounded bg-zinc-800 px-2 py-1 text-zinc-200">
+            {r.year}
+            {i === 0 ? " YTD" : ""}: {r.ret === null ? "—" : `${r.ret >= 0 ? "+" : ""}${pct(r.ret)}`}
+          </span>
+        ))}
+      </div>
+
+      <table className="mt-3 w-full text-left text-xs tabular-nums">
+        <thead className="text-zinc-500">
+          <tr>
+            <th className="py-1 pr-3 font-medium">Horizon</th>
+            <th className="py-1 pr-3 text-right font-medium">₹1,00,000 one-time</th>
+            <th className="py-1 pr-3 text-right font-medium">₹10,000/mo SIP</th>
+            <th className="py-1 text-right font-medium">SIP XIRR</th>
+          </tr>
+        </thead>
+        <tbody className="text-zinc-300">
+          {f.gross.map((g) => (
+            <tr key={g.years} className="border-t border-zinc-800">
+              <td className="py-1 pr-3">{g.years}Y</td>
+              <td className="py-1 pr-3 text-right">
+                {g.lumpsum ? `${inr(g.lumpsum.value)} (${pct(g.lumpsum.gainPct, 1)})` : "—"}
+              </td>
+              <td className="py-1 pr-3 text-right">{g.sip ? `${inr(g.sip.value)} on ${inr(g.sip.invested)}` : "—"}</td>
+              <td className="py-1 text-right">{pct(g.sip?.xirr)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {f.reasons.length > 0 && (
+        <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-zinc-300">
+          {f.reasons.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+      )}
+
+      {alt && (
+        <div className="mt-3 rounded-md border border-sky-700/50 bg-sky-950/30 px-3 py-2 text-xs text-sky-200">
+          <span className="font-semibold">Better alternative:</span> {alt.schemeName} · +{alt.scoreDelta} pts
+          {alt.extraSipValue5y !== null && ` · about ${inr(alt.extraSipValue5y)} more gross on ₹10,000/month SIP over 5 years`}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function FundComparisonTable({ funds, bestCode }: { funds: FundReport[]; bestCode: number | null }) {
+  if (funds.length === 0) return null;
+  // Category sections, in the order the funds were selected.
+  const sections = new Map<string, FundReport[]>();
+  for (const f of funds) {
+    const key = categoryName(f.category);
+    sections.set(key, [...(sections.get(key) ?? []), f]);
+  }
+  return (
+    <Card className="p-4">
+      <SectionTitle hint="Historical figures from real NAV history. Past returns do not predict future returns.">Fund comparison</SectionTitle>
+      <Comparison funds={funds} bestCode={bestCode} />
+      {[...sections.entries()].map(([category, list]) => (
+        <section key={category} className="mt-5">
+          <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-400">{category}</h3>
+          <div className="grid gap-3 md:grid-cols-2">
+            {list.map((f) => (
+              <FundDetail key={f.schemeCode} f={f} />
+            ))}
+          </div>
+        </section>
+      ))}
     </Card>
   );
 }

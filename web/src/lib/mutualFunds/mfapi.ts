@@ -6,7 +6,7 @@ import type { SchemeMeta } from "./analytics.ts";
 const BASE = "https://api.mfapi.in/mf";
 export const SEARCH_TTL_MS = 24 * 60 * 60 * 1000;
 export const NAV_TTL_MS = 6 * 60 * 60 * 1000;
-export const MAX_CACHE_ENTRIES = 60;
+export const MAX_CACHE_ENTRIES = 50;
 const TIMEOUT_MS = 8_000;
 
 export class MfInputError extends Error {}

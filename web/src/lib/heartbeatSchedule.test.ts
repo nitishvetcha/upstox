@@ -1,7 +1,7 @@
 // Daily heartbeat scheduler: each slot is sent once per IST date, never on a weekend, and never once per minute of its window.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { dueHeartbeatSlot, recordHeartbeatSent } from "../../scripts/lib/heartbeatSchedule.mjs";
+import { dueHeartbeatSlot, dueMonthlyPick, recordHeartbeatSent } from "../../scripts/lib/heartbeatSchedule.mjs";
 
 // IST calendar: 2026-12-03 is a Thursday, 2026-12-04 a Friday, 2026-12-05 a Saturday, 2026-12-06 a Sunday.
 const THU = "2026-12-03";
@@ -49,5 +49,19 @@ describe("daily heartbeat schedule", () => {
   it("never fires on a weekend", () => {
     assert.equal(dueHeartbeatSlot(ist(SAT, "15:46"), new Set()), null);
     assert.equal(dueHeartbeatSlot(ist(SUN, "09:12"), new Set()), null);
+  });
+});
+
+describe("monthly mutual fund pick tick", () => {
+  it("is due once per weekday at 09:30 to 09:39 IST, and not on a weekend", () => {
+    assert.deepEqual(dueMonthlyPick(ist(THU, "09:30"), new Set()), { slot: "MONTHLY_MF_PICK", key: `MONTHLY_MF_PICK|${THU}`, ymd: THU });
+    assert.equal(dueMonthlyPick(ist(THU, "09:29"), new Set()), null);
+    assert.equal(dueMonthlyPick(ist(THU, "09:40"), new Set()), null);
+    assert.equal(dueMonthlyPick(ist(SAT, "09:35"), new Set()), null);
+  });
+
+  it("is not due again once its key is recorded for the day", () => {
+    const sent = recordHeartbeatSent(new Set(), dueMonthlyPick(ist(FRI, "09:31"), new Set()));
+    assert.equal(dueMonthlyPick(ist(FRI, "09:35"), sent), null);
   });
 });

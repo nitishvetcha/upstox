@@ -88,8 +88,8 @@ export interface RollingStats {
   positiveShare: number; // share of 3-year windows that ended with a positive CAGR
 }
 
-// Every point that has a point three years earlier gives one 3-year CAGR. Null when no window exists yet.
-export function rollingThreeYear(series: readonly NavPoint[]): RollingStats | null {
+// Every point that has a point three years earlier gives one 3-year CAGR.
+export function rollingWindowCagrs(series: readonly NavPoint[]): number[] {
   const values: number[] = [];
   for (const p of series) {
     const i = indexOnOrBefore(series, shiftYears(p.date, -3));
@@ -97,6 +97,44 @@ export function rollingThreeYear(series: readonly NavPoint[]): RollingStats | nu
     const s = series[i]!;
     values.push(cagrOf(s.nav, p.nav, yearsBetween(s.date, p.date)));
   }
+  return values;
+}
+
+// Share of 3-year windows whose CAGR beat `rate`. Null when no window exists yet.
+export function rollingShareAbove(series: readonly NavPoint[], rate: number): number | null {
+  const values = rollingWindowCagrs(series);
+  return values.length ? values.filter((v) => v > rate).length / values.length : null;
+}
+
+// Latest move against the previous NAV, in rupees and as a fraction. Null with fewer than two NAVs.
+export function dayChange(series: readonly NavPoint[]): { abs: number; pct: number } | null {
+  if (series.length < 2) return null;
+  const prev = series[series.length - 2]!;
+  const last = series[series.length - 1]!;
+  return { abs: last.nav - prev.nav, pct: last.nav / prev.nav - 1 };
+}
+
+export interface YearReturn {
+  year: number;
+  ret: number | null; // calendar-year return as a fraction; null when the history does not cover the whole year
+}
+
+// The latest `count` calendar years, newest first. The newest is year-to-date: from the last NAV of the prior year.
+export function calendarYearReturns(series: readonly NavPoint[], count: number): YearReturn[] {
+  if (series.length === 0) return [];
+  const latestYear = Number(series[series.length - 1]!.date.slice(0, 4));
+  const out: YearReturn[] = [];
+  for (let y = latestYear; y > latestYear - count; y--) {
+    const endIdx = y === latestYear ? series.length - 1 : indexOnOrBefore(series, `${y}-12-31`);
+    const startIdx = indexOnOrBefore(series, `${y - 1}-12-31`);
+    const ok = startIdx >= 0 && endIdx > startIdx;
+    out.push({ year: y, ret: ok ? series[endIdx]!.nav / series[startIdx]!.nav - 1 : null });
+  }
+  return out;
+}
+
+export function rollingThreeYear(series: readonly NavPoint[]): RollingStats | null {
+  const values = rollingWindowCagrs(series);
   if (values.length === 0) return null;
   const sum = values.reduce((a, b) => a + b, 0);
   return {

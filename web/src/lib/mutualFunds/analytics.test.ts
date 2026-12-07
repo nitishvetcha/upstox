@@ -48,6 +48,7 @@ test("Consistency Score: null without three years of history", () => {
 test("Best risk-adjusted pick: the highest score wins; with fewer than two scored funds there is no pick", () => {
   const make = (code: number, score: number | null): FundAnalytics => ({
     schemeCode: code, schemeName: `F${code}`, category: null, plan: "DIRECT", latestNav: 1, latestNavDate: "2026-01-01", historyYears: 5,
+    navChange: null, annualReturns: [], gross: [], rollingAboveRiskFreeShare: null,
     cagr1y: null, cagr3y: null, cagr5y: null, cagr10y: null, rolling3y: null, maxDrawdown: null, volatility: null,
     consistencyScore: score, consistencyParts: null,
   });

@@ -3,8 +3,9 @@ export const dynamic = "force-dynamic";
 // Mutual fund research: scheme search, per-fund analytics and real-NAV backtests. Read-only public data, cached in memory only.
 // The raw NAV series never leaves the server; the page receives the figures derived from it.
 import { requireOperator } from "@/lib/operatorSession";
-import { analyseFund } from "@/lib/mutualFunds/analytics";
+import { rankSearchHits } from "@/lib/mutualFunds/alternatives";
 import { checkCode, mfClient, MfInputError } from "@/lib/mutualFunds/mfapi";
+import { fundReports } from "@/lib/mutualFunds/reports";
 import { checkPlan, simulatePlan, type PlanOptions, type TopUpMode } from "@/lib/mutualFunds/simulate";
 
 const MAX_COMPARE = 3;
@@ -51,15 +52,11 @@ export async function GET(request: Request) {
   if (refused) return refused;
   const p = new URL(request.url).searchParams;
   try {
-    if (p.has("q")) return Response.json({ results: await mfClient.search(p.get("q") ?? "") });
+    if (p.has("q")) return Response.json({ results: rankSearchHits(await mfClient.search(p.get("q") ?? "")) });
     if (p.has("codes")) {
       const codes = (p.get("codes") ?? "").split(",").filter(Boolean).map((c) => checkCode(Number(c)));
       if (codes.length === 0 || codes.length > MAX_COMPARE) throw new MfInputError(`compare 1 to ${MAX_COMPARE} funds`);
-      const funds = await Promise.all(codes.map(async (code) => {
-        const h = await mfClient.history(code);
-        return analyseFund(h.meta, h.series);
-      }));
-      return Response.json({ funds });
+      return Response.json({ funds: await fundReports(codes) });
     }
     if (p.has("code")) return await backtest(p);
     return Response.json({ error: "give q, codes or code" }, { status: 400 });

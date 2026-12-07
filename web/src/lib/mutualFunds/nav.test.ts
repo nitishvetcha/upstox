@@ -1,7 +1,7 @@
 // NAV maths: parsing, CAGR, rolling 3-year returns, maximum drawdown and volatility. Synthetic series, so every answer is known.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { annualisedVolatility, maxDrawdown, parseNavRows, rollingThreeYear, shiftYears, trailingCagr, type NavPoint } from "./nav.ts";
+import { annualisedVolatility, calendarYearReturns, dayChange, maxDrawdown, parseNavRows, rollingShareAbove, rollingThreeYear, shiftYears, trailingCagr, type NavPoint } from "./nav.ts";
 
 // Points every `stepDays` days from `start`, with NAV given by `navAt(i)`.
 function series(start: string, count: number, navAt: (i: number) => number, stepDays = 7): NavPoint[] {
@@ -75,4 +75,33 @@ test("Rolling 3-year: null when there is less than three years of history", () =
 
 test("shiftYears moves a calendar date by whole years", () => {
   assert.equal(shiftYears("2026-12-04", -3), "2023-12-04");
+});
+
+test("calendar-year returns: each full year from its last NAV of the year before, and the latest year to date", () => {
+  const daily: NavPoint[] = [
+    { date: "2024-12-31", nav: 100 },
+    { date: "2025-06-30", nav: 120 },
+    { date: "2025-12-31", nav: 110 },
+    { date: "2026-03-31", nav: 132 },
+  ];
+  const rounded = calendarYearReturns(daily, 3).map((r) => ({ year: r.year, ret: r.ret === null ? null : Math.round(r.ret * 1e6) / 1e6 }));
+  assert.deepEqual(rounded, [
+    { year: 2026, ret: 0.2 }, // 110 at end of 2025 to 132
+    { year: 2025, ret: 0.1 }, // 100 at end of 2024 to 110
+    { year: 2024, ret: null }, // no NAV before 2024 year-end: not covered
+  ]);
+});
+
+test("day change: latest NAV against the one before, and null with a single NAV", () => {
+  const change = dayChange([{ date: "2026-12-03", nav: 100 }, { date: "2026-12-04", nav: 101 }]);
+  assert.ok(change && Math.abs(change.abs - 1) < 1e-9 && Math.abs(change.pct - 0.01) < 1e-9);
+  assert.equal(dayChange([{ date: "2026-12-04", nav: 101 }]), null);
+});
+
+test("share of 3-year windows that beat a hurdle rate", () => {
+  // 3-year CAGR of about 7.2% in every window (100 to 124 over 3 years, then growth in steps)
+  const steady = series("2019-01-07", 260, (i) => 100 * 1.07 ** (i / 52));
+  assert.ok(Math.abs((rollingShareAbove(steady, 0.06) ?? 0) - 1) < 1e-9, "every window beats 6%");
+  assert.equal(rollingShareAbove(steady, 0.08), 0, "no window beats 8%");
+  assert.equal(rollingShareAbove(series("2025-01-01", 40, () => 100), 0.06), null, "no 3-year window yet");
 });

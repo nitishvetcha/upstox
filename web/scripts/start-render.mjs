@@ -12,7 +12,7 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { dueHeartbeatSlot, recordHeartbeatSent } from "./lib/heartbeatSchedule.mjs";
+import { dueHeartbeatSlot, dueMonthlyPick, recordHeartbeatSent } from "./lib/heartbeatSchedule.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -531,10 +531,35 @@ function startDailyHeartbeatRunner() {
   }, 60_000);
 }
 
+// 4d. Monthly Top Mutual Fund Pick: one POST per weekday at 09:30 IST. The route sends once per IST month (days 1-7).
+const monthlyPickSent = new Set(); // "SLOT|YYYY-MM-DD" keys POSTed by this process
+
+function startMonthlyMfPickRunner() {
+  const schedulerToken = process.env.SCHEDULER_TOKEN;
+  if (!schedulerToken) return;
+  setInterval(async () => {
+    const due = shuttingDown ? null : dueMonthlyPick(Date.now(), monthlyPickSent);
+    if (!due) return;
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/cron/monthly-mf-pick`, {
+        method: "POST",
+        headers: { "x-scheduler-token": schedulerToken },
+        signal: AbortSignal.timeout(60000),
+      });
+      recordHeartbeatSent(monthlyPickSent, due);
+      const data = await res.json().catch(() => ({}));
+      console.log(`[MF-PICK] sent=${data.sent ?? false} reason=${data.reason ?? "unknown"}`);
+    } catch (e) {
+      if (!shuttingDown) console.warn(`[MF-PICK:ERROR] ${e.message}`);
+    }
+  }, 60_000);
+}
+
 startPaperCycleRunner();
 startStockScanRunner();
 startSwingScanRunner();
 startDailyHeartbeatRunner();
+startMonthlyMfPickRunner();
 startLongTermWeeklyRunner();
 startKeepAlivePinger();
 startBotRunner();

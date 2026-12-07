@@ -2,22 +2,27 @@
 // Mutual Funds page body: choose up to three funds (curated watchlist or live AMFI search), compare them, then run the SIP panel.
 import { useEffect, useState } from "react";
 import { Card, SectionTitle } from "@/components/ui";
-import { bestRiskAdjusted, type FundAnalytics } from "@/lib/mutualFunds/analytics";
-import { classifyPlan, MF_CATEGORY_LABEL, MF_WATCHLIST, type MfCategory } from "@/lib/mutualFunds/schemes";
+import { bestRiskAdjusted } from "@/lib/mutualFunds/analytics";
+import type { OptionKind } from "@/lib/mutualFunds/alternatives";
+import { MF_CATEGORY_LABEL, MF_WATCHLIST, type MfCategory, type MfPlan } from "@/lib/mutualFunds/schemes";
+import type { FundReport } from "@/lib/mutualFunds/reports";
 import { FundComparisonTable } from "./FundComparisonTable";
 import { SipLumpsumPanel } from "./SipLumpsumPanel";
 
 const MAX_SELECTED = 3;
 const CATEGORIES = Object.keys(MF_CATEGORY_LABEL) as MfCategory[];
 
+// Search results arrive ranked by the server: Direct-Growth first.
 interface SearchHit {
   schemeCode: number;
   schemeName: string;
+  plan: MfPlan;
+  option: OptionKind;
 }
 
 export function MutualFundsView() {
   const [selected, setSelected] = useState<number[]>([]);
-  const [funds, setFunds] = useState<FundAnalytics[]>([]);
+  const [funds, setFunds] = useState<FundReport[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -34,7 +39,7 @@ export function MutualFundsView() {
     setError(null);
     fetch(`/api/mutual-funds?codes=${selected.join(",")}`, { cache: "no-store" })
       .then(async (res) => {
-        const body = (await res.json()) as { funds?: FundAnalytics[]; error?: string };
+        const body = (await res.json()) as { funds?: FundReport[]; error?: string };
         if (!res.ok || !body.funds) throw new Error(body.error ?? "could not load these funds");
         return body.funds;
       })
@@ -128,12 +133,13 @@ export function MutualFundsView() {
           <ul className="mt-3 divide-y divide-zinc-800 rounded-md border border-zinc-800 text-sm">
             {hits.map((h) => {
               const on = selected.includes(h.schemeCode);
-              const plan = classifyPlan(h.schemeName);
               return (
                 <li key={h.schemeCode} className="flex items-center justify-between gap-3 px-3 py-2">
                   <span className="min-w-0 text-zinc-200">
                     {h.schemeName}
-                    {plan === "REGULAR" && <span className="ml-2 text-xs text-amber-300">Regular plan</span>}
+                    <span className={`ml-2 text-xs ${h.plan === "DIRECT" ? "text-emerald-300" : h.plan === "REGULAR" ? "text-amber-300" : "text-zinc-400"}`}>
+                      {h.plan === "DIRECT" ? "Direct" : h.plan === "REGULAR" ? "Regular" : "Plan unknown"} · {h.option === "GROWTH" ? "Growth" : "IDCW"}
+                    </span>
                   </span>
                   <button
                     type="button"
