@@ -15,7 +15,7 @@ function closedLab(id: string, realizedPnL: number) {
   const oppId = `o-${id}`;
   return {
     opp: liveOpp(oppId, { strategyProfile: "lab-candle-5m", openedPaperTradeId: id }),
-    trade: trade(id, { opportunityId: oppId, strategyProfile: "lab-candle-5m", status: "TARGET_HIT", exitTimestamp: T, realizedPnL, transactionCosts: 2 }),
+    trade: trade(id, { opportunityId: oppId, strategyProfile: "lab-candle-5m", status: "TARGET_HIT", exitTimestamp: T, exitPrice: 105, realizedPnL, transactionCosts: 2 }),
   };
 }
 
@@ -71,6 +71,20 @@ describe("labComparison", () => {
     assert.equal(candle!.costedTrades, 1);
     assert.equal(candle!.netR, 2);
     assert.deepEqual(candle!.excluded, {});
+  });
+});
+
+describe("labComparison: linked trades closed on a last-known mark", () => {
+  it("counts a linked lab trade in Costed, Net R, win rate and PF instead of dropping it as stale_exit_mark", () => {
+    const marked = closedLab("t-mark", 50); // +2R, exit priced at the last known mark
+    const markedTrade = { ...marked.trade, legs: [{ exitFillSource: "LTP_FALLBACK" }] } as unknown as PaperTrade;
+    const loss = closedLab("t-loss", -25); // -1R
+    const [candle] = labComparison([marked.opp, loss.opp], [markedTrade, loss.trade]);
+    assert.equal(candle!.costedTrades, 2);
+    assert.equal(candle!.excluded.stale_exit_mark, undefined);
+    assert.equal(candle!.netR, 1);
+    assert.equal(candle!.winRate, 0.5);
+    assert.equal(candle!.profitFactor, 2);
   });
 });
 

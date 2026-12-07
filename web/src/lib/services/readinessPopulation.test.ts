@@ -126,3 +126,43 @@ test("current readiness reports legacy rows separately and never mixes them into
 test("an IST calendar day runs from local midnight to the next local midnight", () => {
   assert.deepEqual(istDayWindow("2026-12-03"), { from: "2026-12-02T18:30:00.000Z", to: "2026-12-03T18:30:00.000Z" });
 });
+
+const LAB = { strategyProfile: "lab-scalp-2m" };
+const priced = { entryPrice: 100, exitPrice: 105 };
+
+test("Strategy Lab: a linked trade closed on a last-known mark is costed with its ledger P&L, not dropped as stale_exit_mark", () => {
+  const closed = trade({ ...priced, legs: [{ exitFillSource: "LTP_FALLBACK" }] });
+  const opp = signal({ ...LAB, openedPaperTradeId: closed.id, status: "TARGET1_HIT" });
+  const [lab] = classifyPopulation({ opportunities: [opp], trades: [closed], from: EXEC_V1_EFFECTIVE_FROM, linkedMarksCount: true });
+  assert.deepEqual(lab!.outcome, { kind: "COSTED", realizedR: 0.9, closedAt: "2026-12-03T05:00:00.000Z" });
+  // The exec-v1 population keeps the verified-quote rule for the same trade.
+  const [exec] = classifyPopulation({ opportunities: [opp], trades: [closed], from: EXEC_V1_EFFECTIVE_FROM });
+  assert.deepEqual(exec!.outcome, { kind: "EXCLUDED", reason: "stale_exit_mark" });
+});
+
+test("Strategy Lab: a linked trade with no valid exit price is unpriced, not costed", () => {
+  const unpriced = trade({ ...priced, exitPrice: null, legs: [{ exitFillSource: "LTP_FALLBACK" }] });
+  const [lab] = classifyPopulation({
+    opportunities: [signal({ ...LAB, openedPaperTradeId: unpriced.id, status: "EOD_UNPRICED" })],
+    trades: [unpriced],
+    from: EXEC_V1_EFFECTIVE_FROM,
+    linkedMarksCount: true,
+  });
+  assert.deepEqual(lab!.outcome, { kind: "EXCLUDED", reason: "unpriced" });
+});
+
+test("exec-v1 readiness: a closed live stock trade counts in EQUITY_STOCKS, and an MCX trade in its own commodity card", () => {
+  const stockOpp = signal({ instrumentType: "STOCK", underlying: "RELIANCE", openedPaperTradeId: "t-stock" });
+  const stock = trade({ id: "t-stock", index: "RELIANCE", instrumentType: "STOCK", opportunityId: stockOpp.id, ...priced });
+  const crudeOpp = signal({ id: "opp-crude", instrumentType: "OPTION", underlying: "CRUDEOIL", openedPaperTradeId: "t-crude" });
+  const crude = trade({ id: "t-crude", index: "CRUDEOIL", opportunityId: crudeOpp.id, ...priced });
+  const reports = buildPaperReadinessReport({ opportunities: [stockOpp, crudeOpp], trades: [stock, crude], from: EXEC_V1_EFFECTIVE_FROM });
+  const equity = reports.find((r) => r.strategy === "EQUITY_STOCKS")!;
+  const mcx = reports.find((r) => r.strategy === "MCX_CRUDEOIL")!;
+  // A setup counts toward Trades only after its 30-trade quarantine, so a single costed trade is held, not dropped.
+  assert.equal(equity.costedLedgerRecords, 1);
+  assert.equal(equity.quarantinedTrades, 1);
+  assert.equal(equity.completedTrades, 0);
+  assert.equal(mcx.costedLedgerRecords, 1);
+  assert.equal(mcx.linkageErrors, 0);
+});

@@ -33,7 +33,8 @@ export function labComparison(opportunities: PaperOpportunity[], trades: PaperTr
   return LAB_PROFILES.map((profile) => {
     const ownOpps = opportunities.filter((o) => profileOf(o) === profile);
     const ownTrades = trades.filter((t) => profileOf(t) === profile);
-    const records = classifyPopulation({ opportunities: ownOpps, trades: ownTrades });
+    // Linked lab trades count even when their exit was a last-known mark; exec-v1 readiness keeps the verified-quote rule.
+    const records = classifyPopulation({ opportunities: ownOpps, trades: ownTrades, linkedMarksCount: true });
     const realized = records.flatMap((r) => (r.outcome.kind === "COSTED" ? [r.outcome.realizedR] : []));
     const excluded: Record<string, number> = {};
     for (const r of records) if (r.outcome.kind === "EXCLUDED") excluded[r.outcome.reason] = (excluded[r.outcome.reason] ?? 0) + 1;
