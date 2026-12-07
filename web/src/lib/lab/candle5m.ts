@@ -1,24 +1,29 @@
-// lab-candle-5m: 5-minute signals for one IST session (pure). Three patterns, one signal per direction per session:
-//   ORB_5M_BREAKOUT         a 5m close beyond the 09:15-09:30 opening range
-//   VWAP_ENGULFING_5M       an engulfing bar that rejects session VWAP on >= 1.5x the 20-bar average volume
-//   INSIDE_BAR_5M_BREAKOUT  a close beyond an inside bar's range on >= 1.5x the 20-bar average volume
-// Index spot carries no volume, so the collector supplies futures volume. Without volume only the ORB branch can fire.
+// lab-candle-5m: 5-minute signals for one IST session (pure). Signals repeat through the session, at least 4 bars apart per direction.
+// Every pattern needs the same trend confluence. LONG: close > VWAP, EMA9 >= EMA21 and EMA9 rising. SHORT: the mirror.
+//   ORB_5M_BREAKOUT         fresh 5m close beyond the 09:15-09:30 range, body >= 55%, volume >= 1.3x when present,
+//                           RSI 52-76 (24-48 short), close within 1.5 ATR of the range edge (anti-chase)
+//   VWAP_ENGULFING_5M       engulfing bar, body >= 60%, reaches VWAP or EMA21 and closes back in trend, volume >= 1.4x
+//   INSIDE_BAR_5M_BREAKOUT  inside bar narrower than 0.8 ATR after a directional mother bar, broken out in trend, volume >= 1.3x
+// Engulfing and inside-bar signals also need a fresh level: their stop sits at least 0.25 ATR from the last stop in that direction.
+// RSI above 78 blocks new longs on those two patterns, RSI below 22 blocks new shorts. Stops are structural, capped at 2.5 ATR.
+// Index spot carries no volume, so the collector supplies futures volume. Engulfing and inside-bar signals require it.
 import type { Candle } from "../types.ts";
-import { istDate, istMinute, runningVwap, SESSION_OPEN_MIN, SQUARE_OFF_MIN } from "./bars.ts";
+import {
+  averageVolume, bodyShare, boundStop, confluenceReasons, istDate, istMinute, runningVwap, sessionIndicators,
+  SESSION_OPEN_MIN, SQUARE_OFF_MIN,
+} from "./bars.ts";
 import type { LabSignal } from "./profiles.ts";
 
 const OR_END = SESSION_OPEN_MIN + 15; // 09:30
-const VOLUME_LOOKBACK = 20;
-const MIN_VOLUME_HISTORY = 10;
-const VOLUME_MULTIPLE = 1.5;
+const COOLDOWN_BARS = 4;
+const FRESH_LEVEL_ATR = 0.25;
+const ANTI_CHASE_ATR = 1.5;
+const STOP_CAP_ATR = 2.5;
+const EXHAUSTED_LONG_RSI = 78;
+const EXHAUSTED_SHORT_RSI = 22;
 
-function averageVolume(session: Candle[], index: number): number | null {
-  const prior = session.slice(Math.max(0, index - VOLUME_LOOKBACK), index).map((c) => c.volume).filter((v): v is number => v !== null);
-  if (prior.length < MIN_VOLUME_HISTORY) return null;
-  return prior.reduce((sum, v) => sum + v, 0) / prior.length;
-}
+type Direction = "LONG" | "SHORT";
 
-// One signal per direction per session: the first qualifying bar wins.
 export function scanCandle5m(session: Candle[]): LabSignal[] {
   if (session.length === 0) return [];
   const date = istDate(session[0]!.timestamp);
@@ -26,43 +31,85 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
   if (opening.length < 3) return [];
   const orbHigh = Math.max(...opening.map((c) => c.high));
   const orbLow = Math.min(...opening.map((c) => c.low));
-  const fired = { LONG: false, SHORT: false };
+  const ind = sessionIndicators(session);
+  const lastBar: Record<Direction, number> = { LONG: -Infinity, SHORT: -Infinity };
+  const lastStop: Record<Direction, number | null> = { LONG: null, SHORT: null };
   const out: LabSignal[] = [];
 
-  const fire = (direction: "LONG" | "SHORT", kind: LabSignal["kind"], patternName: LabSignal["patternName"], bar: Candle, i: number, stop: number) => {
+  const fire = (direction: Direction, kind: LabSignal["kind"], patternName: LabSignal["patternName"], bar: Candle, i: number, stop: number, reasons: string[]) => {
     const risk = direction === "LONG" ? bar.close - stop : stop - bar.close;
-    if (fired[direction] || !(risk > 0)) return;
-    fired[direction] = true;
+    if (i - lastBar[direction] < COOLDOWN_BARS || !(risk > 0)) return;
+    lastBar[direction] = i;
+    lastStop[direction] = stop;
     out.push({
       profile: "lab-candle-5m", date, direction, kind, patternName, signalTime: bar.timestamp,
-      entry: bar.close, stop, vwap: runningVwap(session, i), orbHigh, orbLow,
+      entry: bar.close, stop, vwap: runningVwap(session, i), orbHigh, orbLow, reasons,
     });
   };
+  // A stop away from the last signal's stop: a new level, not a re-trigger on the same price.
+  const freshLevel = (direction: Direction, stop: number, atr: number): boolean => {
+    const last = lastStop[direction];
+    return last === null || Math.abs(stop - last) >= FRESH_LEVEL_ATR * atr;
+  };
 
-  for (let i = 0; i < session.length; i++) {
+  for (let i = 1; i < session.length; i++) {
     const bar = session[i]!;
+    const prev = session[i - 1]!;
     const m = istMinute(bar.timestamp);
-    const prev = session[i - 1];
-    if (m < OR_END || m >= SQUARE_OFF_MIN || !prev) continue;
+    if (m < OR_END || m >= SQUARE_OFF_MIN) continue;
 
-    if (bar.close > orbHigh && prev.close <= orbHigh) fire("LONG", "OR_BREAKOUT", "ORB_5M_BREAKOUT", bar, i, bar.low);
-    if (bar.close < orbLow && prev.close >= orbLow) fire("SHORT", "OR_BREAKOUT", "ORB_5M_BREAKOUT", bar, i, bar.high);
-
-    const avg = averageVolume(session, i);
-    const surge = avg !== null && bar.volume !== null && bar.volume >= VOLUME_MULTIPLE * avg;
     const vwap = runningVwap(session, i);
-    if (!surge || vwap === null) continue;
+    const atr = ind.atr[i] ?? null;
+    const rsi = ind.rsi[i] ?? null;
+    const e9 = ind.ema9[i] ?? null;
+    const e21 = ind.ema21[i] ?? null;
+    const e9Prev = ind.ema9[i - 1] ?? null;
+    if (vwap === null || atr === null || atr <= 0 || rsi === null || e9 === null || e21 === null || e9Prev === null) continue;
 
+    const avg = averageVolume(session, i, 20, 1);
+    const volumeRatio = bar.volume !== null && avg !== null && avg > 0 ? bar.volume / avg : null;
+    // Volume must confirm when the bar carries it; a bar with no volume fails only the patterns that require it.
+    const volumeOk = (min: number, required: boolean) => (bar.volume === null ? !required : volumeRatio !== null && volumeRatio >= min);
+    const longTrend = bar.close > vwap && e9 >= e21 && e9 > e9Prev;
+    const shortTrend = bar.close < vwap && e9 <= e21 && e9 < e9Prev;
+    const longReasons = confluenceReasons("LONG", rsi, volumeRatio);
+    const shortReasons = confluenceReasons("SHORT", rsi, volumeRatio);
+    const body = bodyShare(bar);
+
+    // ORB: a fresh cross of the opening range, not already extended beyond the anti-chase distance.
+    if (prev.close <= orbHigh && bar.close > orbHigh && longTrend && bar.close > bar.open && body >= 0.55 &&
+        rsi >= 52 && rsi <= 76 && bar.close - orbHigh <= ANTI_CHASE_ATR * atr && volumeOk(1.3, false)) {
+      fire("LONG", "OR_BREAKOUT", "ORB_5M_BREAKOUT", bar, i, boundStop("LONG", bar.low, bar.close, atr, STOP_CAP_ATR), longReasons);
+    }
+    if (prev.close >= orbLow && bar.close < orbLow && shortTrend && bar.close < bar.open && body >= 0.55 &&
+        rsi >= 24 && rsi <= 48 && orbLow - bar.close <= ANTI_CHASE_ATR * atr && volumeOk(1.3, false)) {
+      fire("SHORT", "OR_BREAKOUT", "ORB_5M_BREAKOUT", bar, i, boundStop("SHORT", bar.high, bar.close, atr, STOP_CAP_ATR), shortReasons);
+    }
+
+    // Engulfing: the pullback reached VWAP or EMA21, then a decisive bar closes back in trend.
     const bullishEngulf = prev.close < prev.open && bar.close > bar.open && bar.open <= prev.close && bar.close >= prev.open;
     const bearishEngulf = prev.close > prev.open && bar.close < bar.open && bar.open >= prev.close && bar.close <= prev.open;
-    if (bullishEngulf && bar.low <= vwap && bar.close > vwap) fire("LONG", "ENGULF_VWAP", "VWAP_ENGULFING_5M", bar, i, bar.low);
-    if (bearishEngulf && bar.high >= vwap && bar.close < vwap) fire("SHORT", "ENGULF_VWAP", "VWAP_ENGULFING_5M", bar, i, bar.high);
+    if (bullishEngulf && body >= 0.6 && bar.low <= Math.max(vwap, e21) && longTrend && rsi <= EXHAUSTED_LONG_RSI && volumeOk(1.4, true)) {
+      const stop = boundStop("LONG", bar.low, bar.close, atr, STOP_CAP_ATR);
+      if (freshLevel("LONG", stop, atr)) fire("LONG", "ENGULF_VWAP", "VWAP_ENGULFING_5M", bar, i, stop, longReasons);
+    }
+    if (bearishEngulf && body >= 0.6 && bar.high >= Math.min(vwap, e21) && shortTrend && rsi >= EXHAUSTED_SHORT_RSI && volumeOk(1.4, true)) {
+      const stop = boundStop("SHORT", bar.high, bar.close, atr, STOP_CAP_ATR);
+      if (freshLevel("SHORT", stop, atr)) fire("SHORT", "ENGULF_VWAP", "VWAP_ENGULFING_5M", bar, i, stop, shortReasons);
+    }
 
-    // Inside bar: prev sits inside the bar before it, and this bar closes beyond prev's range.
+    // Inside bar: prev is narrow and sits inside a directional mother bar; this bar closes beyond prev's range.
     const mother = session[i - 2];
-    if (mother && prev.high <= mother.high && prev.low >= mother.low) {
-      if (bar.close > prev.high) fire("LONG", "INSIDE_BAR_BREAK", "INSIDE_BAR_5M_BREAKOUT", bar, i, prev.low);
-      if (bar.close < prev.low) fire("SHORT", "INSIDE_BAR_BREAK", "INSIDE_BAR_5M_BREAKOUT", bar, i, prev.high);
+    if (mother && prev.high <= mother.high && prev.low >= mother.low && prev.high - prev.low < 0.8 * atr && bodyShare(mother) >= 0.5) {
+      const motherBullish = mother.close > mother.open;
+      if (motherBullish && bar.close > prev.high && bar.close > bar.open && longTrend && rsi <= EXHAUSTED_LONG_RSI && volumeOk(1.3, true)) {
+        const stop = boundStop("LONG", prev.low, bar.close, atr, STOP_CAP_ATR);
+        if (freshLevel("LONG", stop, atr)) fire("LONG", "INSIDE_BAR_BREAK", "INSIDE_BAR_5M_BREAKOUT", bar, i, stop, longReasons);
+      }
+      if (!motherBullish && bar.close < prev.low && bar.close < bar.open && shortTrend && rsi >= EXHAUSTED_SHORT_RSI && volumeOk(1.3, true)) {
+        const stop = boundStop("SHORT", prev.high, bar.close, atr, STOP_CAP_ATR);
+        if (freshLevel("SHORT", stop, atr)) fire("SHORT", "INSIDE_BAR_BREAK", "INSIDE_BAR_5M_BREAKOUT", bar, i, stop, shortReasons);
+      }
     }
   }
   return out;

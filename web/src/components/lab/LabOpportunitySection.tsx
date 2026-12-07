@@ -62,6 +62,8 @@ function LabCard({ opp }: { opp: PaperOpportunity }) {
         <div><dt className="text-xs text-zinc-500">Signal</dt><dd className="font-medium">{istClock(opp.createdAt)}</dd></div>
       </dl>
       <p className="mt-2 text-xs text-zinc-500">{labRuleSummary(profile)}</p>
+      {/* reasons[0] is the pattern line; the rest are the chart qualities the setup passed. */}
+      {opp.reasons.length > 1 && <p className="mt-1 text-xs text-sky-300/80">{opp.reasons.slice(1).join(" · ")}</p>}
       {opp.labMeta && (
         <LabIntradayChart model={chartModel(opp.labMeta, side, badge)} />
       )}

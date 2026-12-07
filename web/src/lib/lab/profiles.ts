@@ -103,6 +103,7 @@ export interface LabSignal {
   vwap: number | null;                // session VWAP at the signal bar; null without volume
   orbHigh: number | null;             // 5m opening range, 5m profile only
   orbLow: number | null;
+  reasons?: string[];                 // chart qualities the setup passed, e.g. "EMA9>EMA21", "RSI 61"
 }
 
 // Recorded on each lab opportunity so the journal can draw the signal. Every price is on the underlying scale, the same
@@ -133,6 +134,9 @@ export function labRiskOverride(
   return {
     ...baseOverride,
     accountCapital: LAB_ACCOUNT_CAPITAL,
+    // Up to 4 open lab positions, each at most 1% (₹5,000) of the lab capital: open risk can reach 4%.
+    maxConcurrentPositions: 4,
+    maxOpenRiskPercent: 4,
   };
 }
 

@@ -30,13 +30,30 @@ describe("resampleSessions", () => {
 });
 
 describe("scanCandle5m", () => {
-  it("fires one long on the first 5-minute close above the 09:15-09:30 opening range", () => {
-    const session = [bar(OPEN, 100, 101, 99, 100, 1), bar(OPEN + 5, 100, 101, 99.5, 100, 1), bar(OPEN + 10, 100, 101, 99, 100, 1), bar(OPEN + 15, 100, 102, 99.8, 101.5, 1)];
+  it("fires one long on the first 5-minute close above the 09:15-09:30 opening range, with every chart rule passing", () => {
+    // Opening range high 100.5. The 09:30 bar closes at 101.4 on 2x volume: RSI ~71, EMA9 above EMA21, close above VWAP.
+    const session = [
+      bar(OPEN, 100, 100.5, 99.5, 100, 1000),
+      bar(OPEN + 5, 100, 100.2, 98.8, 99, 1000),
+      bar(OPEN + 10, 99.1, 100.4, 99, 100.2, 1000),
+      bar(OPEN + 15, 100.3, 101.6, 100.2, 101.4, 2000),
+    ];
     const [sig] = scanCandle5m(session);
     assert.equal(sig?.kind, "OR_BREAKOUT");
     assert.equal(sig?.direction, "LONG");
-    assert.equal(sig?.stop, 99.8);
+    assert.equal(sig?.stop, 100.2);
     assert.equal(profileOf({ strategyProfile: sig?.profile }), "lab-candle-5m");
+  });
+
+  it("rejects an opening-range breakout that is already extended past the anti-chase distance", () => {
+    // Same shape, but the close sits 3 points above the range: beyond 1.5 ATR of the boundary.
+    const session = [
+      bar(OPEN, 100, 100.5, 99.5, 100, 1000),
+      bar(OPEN + 5, 100, 100.2, 98.8, 99, 1000),
+      bar(OPEN + 10, 99.1, 100.4, 99, 100.2, 1000),
+      bar(OPEN + 15, 101.5, 104.2, 101.4, 103.5, 2000),
+    ];
+    assert.equal(scanCandle5m(session).filter((s) => s.kind === "OR_BREAKOUT").length, 0);
   });
 
   it("does not fire on index candles with no volume when only the engulfing rule could apply", () => {
@@ -46,12 +63,13 @@ describe("scanCandle5m", () => {
     assert.deepEqual(scanCandle5m(session), []);
   });
 
-  it("fires a VWAP-rejection bullish engulfing only with at least 1.5x average volume", () => {
+  it("fires a VWAP-rejection bullish engulfing only with at least 1.4x average volume", () => {
+    // Base closes oscillate 100 / 99.8 so RSI stays below the 78 exhaustion cap after the engulfing bar.
     const build = (engulfVolume: number) => {
       const session: Candle[] = [];
-      for (let i = 0; i < 18; i++) session.push(bar(OPEN + i * 5, 100, 101, 99, 100, 100));
+      for (let i = 0; i < 18; i++) session.push(bar(OPEN + i * 5, 100, 101, 99, i % 2 === 0 ? 100 : 99.8, 100));
       session.push(bar(OPEN + 90, 100.5, 101, 99, 100, 100)); // red bar
-      session.push(bar(OPEN + 95, 99.9, 101, 99.5, 100.8, engulfVolume)); // green engulfing bar, low under VWAP
+      session.push(bar(OPEN + 95, 99.9, 100.9, 99.5, 100.8, engulfVolume)); // green engulfing bar, low under VWAP
       return session;
     };
     const [sig] = scanCandle5m(build(200));
@@ -61,64 +79,100 @@ describe("scanCandle5m", () => {
     assert.deepEqual(scanCandle5m(build(120)), []);
   });
 
-  it("fires an inside-bar breakout on at least 1.5x the 20-bar average volume", () => {
+  it("fires an inside-bar breakout on at least 1.3x the average volume, after a directional mother bar", () => {
     // Closes stay inside the 101 opening-range high, so only the inside-bar branch can fire.
+    // Base closes alternate so RSI stays below the 78 cap; the inside bar is 0.6 wide, under 0.8 ATR.
     const build = (breakVolume: number) => {
       const session: Candle[] = [bar(OPEN, 100, 101, 99, 100, 100), bar(OPEN + 5, 100, 101, 99, 100, 100), bar(OPEN + 10, 100, 101, 99, 100, 100)];
-      for (let i = 0; i < 8; i++) session.push(bar(OPEN + 15 + i * 5, 100, 100.5, 99.5, 100, 100));
-      session.push(bar(OPEN + 55, 100, 101.5, 98.5, 100.5, 100)); // mother bar
-      session.push(bar(OPEN + 60, 100.2, 100.8, 99.5, 100.4, 80)); // inside bar: inside the mother's range
-      session.push(bar(OPEN + 65, 100, 100.9, 99.9, 100.9, breakVolume)); // closes above the inside high
+      for (let i = 0; i < 8; i++) session.push(bar(OPEN + 15 + i * 5, 100, 100.5, 99.5, i % 2 === 0 ? 100.2 : 99.9, 100));
+      session.push(bar(OPEN + 55, 99, 101.5, 98.5, 101, 100)); // mother bar: directional, body 2 of a 3-point range
+      session.push(bar(OPEN + 60, 100.2, 100.5, 99.9, 100.4, 80)); // inside bar: inside the mother's range
+      session.push(bar(OPEN + 65, 100.3, 100.9, 100.2, 100.8, breakVolume)); // closes above the inside high
       return session;
     };
     const [sig] = scanCandle5m(build(200));
     assert.equal(sig?.kind, "INSIDE_BAR_BREAK");
     assert.equal(sig?.patternName, "INSIDE_BAR_5M_BREAKOUT");
     assert.equal(sig?.direction, "LONG");
-    assert.equal(sig?.stop, 99.5);
+    assert.equal(sig?.stop, 99.9);
     assert.equal(sig?.orbHigh, 101);
     assert.deepEqual(scanCandle5m(build(120)), []);
   });
 });
 
+// Ten 2-minute bars that rise 0.2 a bar on average with alternating moves: EMA9 above EMA21, RSI about 67, close above VWAP.
+const rising = (volume: number | null): Candle[] => {
+  const out: Candle[] = [];
+  let prev = 100;
+  for (let i = 0; i < 10; i++) {
+    const close = Math.round((prev + (i % 2 === 0 ? 0.4 : -0.2)) * 100) / 100;
+    out.push(bar(OPEN + i * 2, prev, Math.max(prev, close) + 0.05, Math.min(prev, close) - 0.05, close, volume));
+    prev = close;
+  }
+  return out;
+};
+
 describe("scanScalp2m", () => {
-  it("fires one long when two strong candles close above the micro-swing high", () => {
-    const session: Candle[] = [];
-    for (let i = 0; i < 6; i++) session.push(bar(OPEN + i * 2, 100, 101, 99.5, 100.2, 100));
-    session.push(bar(OPEN + 12, 100, 102, 99.9, 101.8, 100));
-    session.push(bar(OPEN + 14, 101.8, 103.5, 101.7, 103.4, 150));
+  it("fires one long when two strong candles close above the micro-swing high, with trend and volume confirming", () => {
+    const session = [
+      ...rising(100),
+      bar(OPEN + 20, 100.9, 101.15, 100.85, 101.1, 100), // strong up candle
+      bar(OPEN + 22, 101.1, 101.45, 101.05, 101.4, 150), // strong up candle closing above the swing high, volume 1.5x
+    ];
     const [sig] = scanScalp2m(session);
     assert.equal(sig?.kind, "MICRO_SWING_BREAK");
     assert.equal(sig?.patternName, "MOMENTUM_SWING_2M");
     assert.equal(sig?.direction, "LONG");
-    assert.equal(sig?.stop, 99.9);
+    assert.equal(sig?.stop, 100.85);
   });
 
-  it("the momentum pattern needs no volume, so index spot bars can fire it", () => {
-    const session: Candle[] = [];
-    for (let i = 0; i < 6; i++) session.push(bar(OPEN + i * 2, 100, 101, 99.5, 100.2, null));
-    session.push(bar(OPEN + 12, 100, 102, 99.9, 101.8, null), bar(OPEN + 14, 101.8, 103.5, 101.7, 103.4, null));
-    assert.equal(scanScalp2m(session)[0]?.kind, "MICRO_SWING_BREAK");
+  it("fails closed on index spot bars with no volume, because the session VWAP needs volume", () => {
+    const session = [
+      ...rising(null),
+      bar(OPEN + 20, 100.9, 101.15, 100.85, 101.1, null),
+      bar(OPEN + 22, 101.1, 101.45, 101.05, 101.4, null),
+    ];
+    assert.deepEqual(scanScalp2m(session), []);
+  });
+
+  it("rejects the breakout when the breakout bar's volume is below 1.2x the average", () => {
+    const session = [
+      ...rising(100),
+      bar(OPEN + 20, 100.9, 101.15, 100.85, 101.1, 100),
+      bar(OPEN + 22, 101.1, 101.45, 101.05, 101.4, 100),
+    ];
+    assert.deepEqual(scanScalp2m(session), []);
+  });
+
+  it("rejects the breakout when the lead candle has a wick of 25% or more against it", () => {
+    // Body 64% of the range, but the upper wick is 28% of it: not a strong candle, so the pair does not count.
+    const session = [
+      ...rising(100),
+      bar(OPEN + 20, 100.9, 101.36, 100.86, 101.22, 100),
+      bar(OPEN + 22, 101.22, 101.45, 101.17, 101.4, 150),
+    ];
+    assert.deepEqual(scanScalp2m(session), []);
   });
 
   it("reclaims session VWAP from below on a strong candle with rising volume", () => {
-    const base = (i: number, close: number, volume: number) => bar(OPEN + i * 2, 100, 100.5, 99.5, close, volume);
-    const session: Candle[] = [];
-    for (let i = 0; i < 6; i++) session.push(base(i, 100, 100));
-    session.push(bar(OPEN + 12, 99.9, 100.3, 99.5, 99.8, 100)); // closes below VWAP, not a strong candle
-    session.push(bar(OPEN + 14, 99.8, 101.2, 99.7, 101.1, 150)); // strong, closes back above VWAP, volume rises
+    const session = [
+      ...rising(100),
+      bar(OPEN + 20, 101.0, 101.05, 100.35, 100.4, 100), // dips below VWAP
+      bar(OPEN + 22, 100.4, 101.35, 100.35, 101.3, 150), // strong, closes back above VWAP, volume 1.5x
+    ];
     const [sig] = scanScalp2m(session);
     assert.equal(sig?.kind, "VWAP_RECLAIM");
     assert.equal(sig?.patternName, "VWAP_RECLAIM_2M");
     assert.equal(sig?.direction, "LONG");
-    assert.equal(sig?.stop, 99.7);
     assert.ok(sig?.vwap !== null && sig!.vwap! < sig!.entry);
   });
 
   it("does not reclaim VWAP without rising volume", () => {
-    const session: Candle[] = [];
-    for (let i = 0; i < 6; i++) session.push(bar(OPEN + i * 2, 100, 100.5, 99.5, 100, 100));
-    session.push(bar(OPEN + 12, 99.9, 100.3, 99.5, 99.8, 100), bar(OPEN + 14, 99.8, 101.2, 99.7, 101.1, 100));
+    const session = [
+      ...rising(100),
+      bar(OPEN + 20, 101.0, 101.05, 100.35, 100.4, 100),
+      bar(OPEN + 22, 100.4, 101.35, 100.35, 101.3, 100),
+    ];
     assert.deepEqual(scanScalp2m(session), []);
   });
 });
@@ -228,17 +282,21 @@ describe("replayLabProfile and summarizeReplay", () => {
   });
 
   it("replays an opening-range breakout on 1-minute bars through the 25-minute exit", () => {
+    // Five-minute closes: the opening range tops out near 100.35, then a 0.8-point break to 100.8 on balanced prior moves
+    // (RSI about 70) and 2x volume. The 1-minute bars move evenly inside each five-minute bucket; the stop at ~99.95 is never touched.
+    const buckets: [number, number][] = [
+      [100, 100], [100, 100.3], [100.3, 100], [100, 100.3], [100.3, 100], [100, 100.8],
+      ...Array.from({ length: 5 }, (): [number, number] => [100.8, 100.8]),
+    ];
     const bars: Candle[] = [];
-    for (let m = 9 * 60 + 15; m < 10 * 60 + 10; m++) {
-      const row = m < 9 * 60 + 30
-        ? { o: 100, h: 101, l: 99, c: 100 }
-        : m === 9 * 60 + 34
-          ? { o: 100, h: 101.6, l: 100.9, c: 101.5 }
-          : m >= 9 * 60 + 35
-            ? { o: 101.5, h: 102, l: 101.2, c: 101.8 }
-            : { o: 100, h: 101, l: 99, c: 100 };
-      bars.push(bar(m, row.o, row.h, row.l, row.c, null));
-    }
+    buckets.forEach(([open, close], b) => {
+      let prev = open;
+      for (let k = 0; k < 5; k++) {
+        const c = open + ((close - open) * (k + 1)) / 5;
+        bars.push(bar(OPEN + b * 5 + k, prev, Math.max(prev, c) + 0.05, Math.min(prev, c) - 0.05, c, b === 5 ? 200 : 100));
+        prev = c;
+      }
+    });
     const results = replayLabProfile("lab-candle-5m", bars);
     assert.equal(results.length, 1);
     assert.equal(results[0]?.kind, "OR_BREAKOUT");

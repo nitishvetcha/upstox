@@ -28,37 +28,54 @@ function liveSnapshot(now: Date): Snapshot {
 }
 
 type Bars = { spot: Candle[]; futures: Candle[] };
+// One minute: [minute, open, high, low, close, futures volume].
+type Row = [number, number, number, number, number, number];
 
-// Builds one 1-minute bar pair per minute. Index spot carries no volume; the futures bar carries it.
-function bars(rows: Array<[number, number, number, number, number]>): Bars {
+// Builds one 1-minute bar pair per row. Index spot carries no volume; the futures bar carries it.
+function bars(rows: Row[]): Bars {
   const spot: Candle[] = [];
   const futures: Candle[] = [];
-  for (const [minute, o, h, l, c] of rows) {
+  for (const [minute, o, h, l, c, volume] of rows) {
     const timestamp = `${DAY}T${clock(minute)}:00+05:30`;
     spot.push({ timestamp, open: o, high: h, low: l, close: c, volume: null });
-    futures.push({ timestamp, open: o, high: h, low: l, close: c, volume: 1000 });
+    futures.push({ timestamp, open: o, high: h, low: l, close: c, volume });
   }
   return { spot, futures };
 }
 
-// Opening range 09:15-09:30 tops out at 100.5. The 09:30 five-minute bar closes at 101.5: an opening-range breakout.
-function candleSession(): Bars {
-  const rows: Array<[number, number, number, number, number]> = [];
-  for (let m = 555; m < 570; m++) rows.push([m, 100, 100.5, 99.5, 100]); // 09:15-09:29
-  for (let m = 570; m < 574; m++) rows.push([m, 100.2, 100.9, 100.1, 100.8]); // 09:30-09:33
-  rows.push([574, 100.8, 101.6, 100.7, 101.5]); // 09:34 closes the breakout bar at 101.5
-  rows.push([575, 101.5, 101.6, 101.2, 101.4], [576, 101.4, 101.5, 101.1, 101.3]); // 09:35-09:36, still forming at 09:37
-  return bars(rows);
+// One bucket of `minutes` one-minute rows that aggregates back to this open, high, low, close and total volume.
+function bucket(start: number, minutes: number, o: number, h: number, l: number, c: number, volume: number): Row[] {
+  const mid = (o + c) / 2;
+  return Array.from({ length: minutes }, (_, k): Row => [start + k, k === 0 ? o : mid, h, l, k === minutes - 1 ? c : mid, volume / minutes]);
 }
 
-// A flat base, then two strong 2-minute candles (09:25 and 09:27 buckets) whose second close clears the 100.5 micro-swing.
+// Five-minute buckets. The opening range tops out at 100.5, then the 09:30 bucket closes at 100.7 on 2x volume: a 0.2-point
+// break with RSI about 71 (closes 100, 100.4, 99.9, 100.7), EMA9 above EMA21, close above VWAP, and a body of 80%.
+// The 09:35 bucket is still forming at 09:37, so only the first four buckets are complete.
+function candleSession(): Bars {
+  return bars([
+    ...bucket(555, 5, 100, 100.5, 99.5, 100, 5000),
+    ...bucket(560, 5, 100, 100.5, 99.8, 100.4, 5000),
+    ...bucket(565, 5, 100.4, 100.5, 99.8, 99.9, 5000),
+    ...bucket(570, 5, 99.9, 100.8, 99.8, 100.7, 10000),
+    ...bucket(575, 5, 100.7, 101, 100.6, 100.9, 5000),
+  ]);
+}
+
+// Five two-minute bases that alternate 100.3 and 100 (RSI about 64 once the moves are counted), then two strong up candles.
+// The second candle closes at 100.75, 0.4 above the 100.35 micro-swing (inside 1.2 ATR, about 0.44), on 1.5x volume.
+// The 09:29 bucket is still forming at 09:30.
 function scalpSession(): Bars {
-  const rows: Array<[number, number, number, number, number]> = [];
-  for (let m = 555; m < 565; m++) rows.push([m, 100, 100.5, 99.5, 100]); // 09:15-09:24
-  rows.push([565, 100, 102, 99.9, 101.8], [566, 101.8, 102, 101.7, 101.9]); // 09:25-09:26
-  rows.push([567, 101.9, 103, 101.8, 102.9], [568, 102.9, 103.5, 102.8, 103.4]); // 09:27-09:28
-  rows.push([569, 103.4, 103.6, 103.3, 103.5]); // 09:29 still forming at 09:30
-  return bars(rows);
+  return bars([
+    ...bucket(555, 2, 100, 100.35, 99.95, 100.3, 2000),
+    ...bucket(557, 2, 100.3, 100.35, 99.95, 100, 2000),
+    ...bucket(559, 2, 100, 100.35, 99.95, 100.3, 2000),
+    ...bucket(561, 2, 100.3, 100.35, 99.95, 100, 2000),
+    ...bucket(563, 2, 100, 100.35, 99.95, 100.3, 2000),
+    ...bucket(565, 2, 100.3, 100.62, 100.28, 100.6, 2000),
+    ...bucket(567, 2, 100.6, 100.77, 100.58, 100.75, 3000),
+    ...bucket(569, 2, 100.8, 101, 100.7, 100.9, 2000),
+  ]);
 }
 
 // The index feed the collector sees: completed bars only (as the provider filters them), volume from the futures.

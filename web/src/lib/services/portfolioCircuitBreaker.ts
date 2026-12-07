@@ -6,7 +6,9 @@
 // 4. Directional Correlation Guard.
 
 import { getRiskConfig, type RiskConfig } from "./risk/riskConfig.ts";
-import { LAB_ACCOUNT_CAPITAL } from "../lab/profiles.ts";
+import { LAB_ACCOUNT_CAPITAL, profileOf, type LabProfile } from "../lab/profiles.ts";
+import { istDate } from "../lab/bars.ts";
+import type { PaperTrade } from "../paperTypes.ts";
 
 export type CircuitBreakerStatus = "NORMAL" | "HEAT_STOP" | "DAILY_HALT" | "POSITION_CAP" | "CORRELATED_LIMIT";
 
@@ -248,5 +250,36 @@ class PortfolioCircuitBreaker {
 
 // Global singleton instance
 export const circuitBreaker = new PortfolioCircuitBreaker();
-// Lab lanes keep separate breaker state so experimental results never trip the exec-v1 breaker.
-export const labCircuitBreaker = new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL });
+// One breaker per lab profile: a losing streak on one lab never pauses another lab, and neither touches exec-v1.
+// Up to 4 open positions per profile, so one open trade never blocks a fresh setup.
+export const labCircuitBreakers: Record<LabProfile, PortfolioCircuitBreaker> = {
+  "lab-candle-5m": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 4 }),
+  "lab-scalp-2m": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 4 }),
+};
+
+const HEAT_STOP_LOSSES = 2;
+const HEAT_STOP_MS = 60 * 60_000;
+
+// Heat stop read from the ledger, for one profile only: two or more consecutive losing closes of this profile on the
+// current IST day pause its new entries for 60 minutes after the latest loss. Other profiles' trades are ignored.
+export function profileHeatStop(trades: readonly PaperTrade[], profile: LabProfile, now: Date): { active: boolean; reason?: string } {
+  const today = istDate(now.toISOString());
+  const closed = trades
+    .filter((t) => profileOf(t) === profile && t.exitTimestamp && t.realizedPnL != null && istDate(t.exitTimestamp) === today)
+    .sort((a, b) => Date.parse(a.exitTimestamp!) - Date.parse(b.exitTimestamp!));
+  let losses = 0;
+  let lastLossMs = 0;
+  for (let i = closed.length - 1; i >= 0; i--) {
+    const t = closed[i]!;
+    if ((t.realizedPnL ?? 0) >= 0) break;
+    if (losses === 0) lastLossMs = Date.parse(t.exitTimestamp!);
+    losses++;
+  }
+  const expiresMs = lastLossMs + HEAT_STOP_MS;
+  if (losses < HEAT_STOP_LOSSES || now.getTime() >= expiresMs) return { active: false };
+  const minutes = Math.ceil((expiresMs - now.getTime()) / 60_000);
+  return {
+    active: true,
+    reason: `HEAT STOP ACTIVE: ${losses} consecutive losses on ${profile} today. New entries for this profile paused for ${minutes}m. Other lanes are not affected.`,
+  };
+}

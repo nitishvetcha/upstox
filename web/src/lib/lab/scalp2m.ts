@@ -1,35 +1,45 @@
-// lab-scalp-2m: 2-minute momentum signals for one IST session (pure). Two patterns, one signal per direction per session:
-//   MOMENTUM_SWING_2M  two consecutive strong candles (body >= 60% of range) in one direction; the second closes beyond the
-//                      high (low) of the 5 bars before the pair
-//   VWAP_RECLAIM_2M    a strong candle closes back through session VWAP from the other side, on more volume than the bar before
-// The option spread gate (bid-ask <= 0.8% of LTP) lives in buildLabAnalysis, which holds the quote.
+// lab-scalp-2m: 2-minute momentum signals for one IST session (pure). Signals repeat through the session, at least 4 bars apart per direction.
+// Trend confluence. LONG: EMA9 > EMA21, close > VWAP, RSI 54-76. SHORT: EMA9 < EMA21, close < VWAP, RSI 24-46.
+//   MOMENTUM_SWING_2M  two strong candles (body >= 60% of range, opposing wick <= 25%) closing beyond the 5-bar swing high (low);
+//                      the break is at most 1.2 ATR past the swing, and the breakout bar's volume is >= 1.2x its 10-bar average when volume is present
+//   VWAP_RECLAIM_2M    a strong candle closes back through VWAP from the other side on volume >= 1.25x the prior bar
+// Stops are structural, capped at 2 ATR. The option spread gate (bid-ask <= 0.8% of LTP) lives in buildLabAnalysis.
 import type { Candle } from "../types.ts";
-import { istDate, istMinute, runningVwap, SQUARE_OFF_MIN } from "./bars.ts";
+import { averageVolume, boundStop, confluenceReasons, istDate, istMinute, runningVwap, sessionIndicators, SQUARE_OFF_MIN } from "./bars.ts";
 import type { LabSignal } from "./profiles.ts";
 
-const STRONG_BODY_SHARE = 0.6; // body at least 60% of the bar's range
+const STRONG_BODY_SHARE = 0.6;
+const OPPOSING_WICK_MAX = 0.25;
 const SWING_BARS = 5;
+const COOLDOWN_BARS = 4;
+const ANTI_CHASE_ATR = 1.2;
+const MOMENTUM_VOLUME = 1.2;
+const RECLAIM_VOLUME = 1.25;
+const STOP_CAP_ATR = 2;
 
+// A strong candle in `direction` (1 long, -1 short): the body leads, and the wick against it is small.
 function isStrong(bar: Candle, direction: 1 | -1): boolean {
   const range = bar.high - bar.low;
+  if (!(range > 0)) return false;
   const body = direction * (bar.close - bar.open);
-  return range > 0 && body > 0 && body / range >= STRONG_BODY_SHARE;
+  const opposingWick = direction === 1 ? bar.high - Math.max(bar.open, bar.close) : Math.min(bar.open, bar.close) - bar.low;
+  return body > 0 && body / range >= STRONG_BODY_SHARE && opposingWick / range <= OPPOSING_WICK_MAX;
 }
 
-// One signal per direction per session: the first qualifying bar wins.
 export function scanScalp2m(session: Candle[]): LabSignal[] {
   if (session.length === 0) return [];
   const date = istDate(session[0]!.timestamp);
-  const fired = { LONG: false, SHORT: false };
+  const ind = sessionIndicators(session);
+  const lastBar = { LONG: -Infinity, SHORT: -Infinity };
   const out: LabSignal[] = [];
 
-  const add = (direction: "LONG" | "SHORT", kind: LabSignal["kind"], patternName: LabSignal["patternName"], bar: Candle, i: number, stop: number) => {
+  const add = (direction: "LONG" | "SHORT", kind: LabSignal["kind"], patternName: LabSignal["patternName"], bar: Candle, i: number, stop: number, reasons: string[]) => {
     const risk = direction === "LONG" ? bar.close - stop : stop - bar.close;
-    if (fired[direction] || !(risk > 0)) return;
-    fired[direction] = true;
+    if (i - lastBar[direction] < COOLDOWN_BARS || !(risk > 0)) return;
+    lastBar[direction] = i;
     out.push({
       profile: "lab-scalp-2m", date, direction, kind, patternName, signalTime: bar.timestamp,
-      entry: bar.close, stop, vwap: runningVwap(session, i), orbHigh: null, orbLow: null,
+      entry: bar.close, stop, vwap: runningVwap(session, i), orbHigh: null, orbLow: null, reasons,
     });
   };
 
@@ -38,21 +48,43 @@ export function scanScalp2m(session: Candle[]): LabSignal[] {
     const prev = session[i - 1]!;
     if (istMinute(bar.timestamp) >= SQUARE_OFF_MIN) break;
 
+    const vwap = runningVwap(session, i);
+    const prevVwap = runningVwap(session, i - 1);
+    const atr = ind.atr[i] ?? null;
+    const rsi = ind.rsi[i] ?? null;
+    const e9 = ind.ema9[i] ?? null;
+    const e21 = ind.ema21[i] ?? null;
+    if (vwap === null || atr === null || atr <= 0 || rsi === null || e9 === null || e21 === null) continue;
+
+    const avg = averageVolume(session, i, 10, 1);
+    const volumeRatio = bar.volume !== null && avg !== null && avg > 0 ? bar.volume / avg : null;
+    const longTrend = e9 > e21 && bar.close > vwap && rsi >= 54 && rsi <= 76;
+    const shortTrend = e9 < e21 && bar.close < vwap && rsi >= 24 && rsi <= 46;
+    const longReasons = confluenceReasons("LONG", rsi, volumeRatio);
+    const shortReasons = confluenceReasons("SHORT", rsi, volumeRatio);
+
     // Momentum: the pair (prev, bar) closes beyond the micro-swing of the SWING_BARS bars that end just before it.
     if (i >= SWING_BARS + 1) {
       const swing = session.slice(i - 1 - SWING_BARS, i - 1);
       const swingHigh = Math.max(...swing.map((c) => c.high));
       const swingLow = Math.min(...swing.map((c) => c.low));
-      if (isStrong(prev, 1) && isStrong(bar, 1) && bar.close > swingHigh) add("LONG", "MICRO_SWING_BREAK", "MOMENTUM_SWING_2M", bar, i, Math.min(prev.low, bar.low));
-      if (isStrong(prev, -1) && isStrong(bar, -1) && bar.close < swingLow) add("SHORT", "MICRO_SWING_BREAK", "MOMENTUM_SWING_2M", bar, i, Math.max(prev.high, bar.high));
+      const volumeConfirms = bar.volume === null || (volumeRatio !== null && volumeRatio >= MOMENTUM_VOLUME);
+      if (isStrong(prev, 1) && isStrong(bar, 1) && bar.close > swingHigh && bar.close - swingHigh <= ANTI_CHASE_ATR * atr && longTrend && volumeConfirms) {
+        add("LONG", "MICRO_SWING_BREAK", "MOMENTUM_SWING_2M", bar, i, boundStop("LONG", Math.min(prev.low, bar.low), bar.close, atr, STOP_CAP_ATR), longReasons);
+      }
+      if (isStrong(prev, -1) && isStrong(bar, -1) && bar.close < swingLow && swingLow - bar.close <= ANTI_CHASE_ATR * atr && shortTrend && volumeConfirms) {
+        add("SHORT", "MICRO_SWING_BREAK", "MOMENTUM_SWING_2M", bar, i, boundStop("SHORT", Math.max(prev.high, bar.high), bar.close, atr, STOP_CAP_ATR), shortReasons);
+      }
     }
 
-    // VWAP reclaim: a strong candle closes back through session VWAP on rising volume.
-    const vwap = runningVwap(session, i);
-    const prevVwap = runningVwap(session, i - 1);
-    if (vwap !== null && prevVwap !== null && bar.volume !== null && prev.volume !== null && bar.volume > prev.volume) {
-      if (isStrong(bar, 1) && prev.close <= prevVwap && bar.close > vwap) add("LONG", "VWAP_RECLAIM", "VWAP_RECLAIM_2M", bar, i, bar.low);
-      if (isStrong(bar, -1) && prev.close >= prevVwap && bar.close < vwap) add("SHORT", "VWAP_RECLAIM", "VWAP_RECLAIM_2M", bar, i, bar.high);
+    // VWAP reclaim: a strong candle closes back through session VWAP on expanding volume.
+    if (prevVwap !== null && bar.volume !== null && prev.volume !== null && prev.volume > 0 && bar.volume >= RECLAIM_VOLUME * prev.volume) {
+      if (isStrong(bar, 1) && prev.close <= prevVwap && longTrend) {
+        add("LONG", "VWAP_RECLAIM", "VWAP_RECLAIM_2M", bar, i, boundStop("LONG", bar.low, bar.close, atr, STOP_CAP_ATR), longReasons);
+      }
+      if (isStrong(bar, -1) && prev.close >= prevVwap && shortTrend) {
+        add("SHORT", "VWAP_RECLAIM", "VWAP_RECLAIM_2M", bar, i, boundStop("SHORT", bar.high, bar.close, atr, STOP_CAP_ATR), shortReasons);
+      }
     }
   }
   return out;

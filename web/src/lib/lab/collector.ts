@@ -26,7 +26,7 @@ export interface LabCollectDeps {
   candles(index: UnderlyingId, barMinutes: number): Promise<Candle[]>; // completed bars, volume where available, oldest first
   snapshot(index: UnderlyingId): Promise<Snapshot>;
   provenanceOk(snapshot: Snapshot): boolean;
-  existing(): Pick<PaperOpportunity, "strategyProfile" | "underlying" | "direction" | "createdAt">[];
+  existing(): Pick<PaperOpportunity, "strategyProfile" | "underlying" | "direction" | "createdAt" | "labMeta">[];
   save(opportunity: PaperOpportunity): void;
 }
 
@@ -69,9 +69,11 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
 
         for (const signal of fresh) {
           const direction = signal.direction === "LONG" ? "BULLISH" : "BEARISH";
-          // One lab opportunity per index, profile, direction and session: the scanner fires at most once per direction.
+          // One lab opportunity per index, profile, direction and signal bar. Later signals in the session are new rows.
           const duplicate = known.some(
-            (o) => o.strategyProfile === profile && o.underlying === underlying && o.direction === direction && istDate(o.createdAt) === signal.date,
+            (o) =>
+              o.strategyProfile === profile && o.underlying === underlying && o.direction === direction &&
+              o.labMeta?.signalTime === signal.signalTime,
           );
           if (duplicate) continue;
 
@@ -131,7 +133,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
             signalAgreement: 0,
             regime: direction,
             eventRisk: null,
-            reasons: [`${signal.patternName} ${signal.direction} on the ${rules.timeframe} bar at ${signal.signalTime}`],
+            reasons: [`${signal.patternName} ${signal.direction} on the ${rules.timeframe} bar at ${signal.signalTime}`, ...(signal.reasons ?? [])],
             reasonCodes: [],
             strategyVersion: LAB_STRATEGY_VERSION,
             source: "LIVE",

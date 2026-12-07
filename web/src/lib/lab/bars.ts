@@ -69,3 +69,109 @@ export function runningVwap(session: Candle[], index: number): number | null {
   }
   return volume > 0 ? typicalVolume / volume : null;
 }
+
+// Chart indicators on a session. Each series lines up with the session bars. Early values use only the bars seen so
+// far (expanding warmup), so the 09:15 opening range can trade from its first bars. A non-finite input nulls the
+// whole series, so a rule that needs it fails closed.
+export function emaSeries(values: number[], period: number): (number | null)[] {
+  if (values.length === 0 || values.some((v) => !Number.isFinite(v))) return values.map(() => null);
+  const k = 2 / (period + 1);
+  let ema = values[0]!;
+  return values.map((v, i) => {
+    if (i > 0) ema = v * k + ema * (1 - k);
+    return ema;
+  });
+}
+
+function rsiOf(avgGain: number, avgLoss: number): number {
+  if (avgGain === 0 && avgLoss === 0) return 50;
+  return avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+}
+
+// Wilder RSI. The first `period` changes are averaged as they arrive; after that the Wilder recursion applies.
+export function rsiSeries(values: number[], period = 14): (number | null)[] {
+  const out: (number | null)[] = values.map(() => null);
+  if (values.length < 2 || values.some((v) => !Number.isFinite(v))) return out;
+  let gainSum = 0;
+  let lossSum = 0;
+  let avgGain = 0;
+  let avgLoss = 0;
+  for (let i = 1; i < values.length; i++) {
+    const d = values[i]! - values[i - 1]!;
+    const gain = Math.max(d, 0);
+    const loss = Math.max(-d, 0);
+    if (i <= period) {
+      gainSum += gain;
+      lossSum += loss;
+      avgGain = gainSum / i;
+      avgLoss = lossSum / i;
+    } else {
+      avgGain = (avgGain * (period - 1) + gain) / period;
+      avgLoss = (avgLoss * (period - 1) + loss) / period;
+    }
+    out[i] = rsiOf(avgGain, avgLoss);
+  }
+  return out;
+}
+
+// Wilder ATR over true range. The first `period` bars are averaged as they arrive; after that the Wilder recursion applies.
+export function atrSeries(session: Candle[], period = 14): (number | null)[] {
+  const out: (number | null)[] = session.map(() => null);
+  const tr = session.map((c, i) => {
+    const range = c.high - c.low;
+    if (i === 0) return range;
+    const prevClose = session[i - 1]!.close;
+    return Math.max(range, Math.abs(c.high - prevClose), Math.abs(c.low - prevClose));
+  });
+  if (tr.some((v) => !Number.isFinite(v))) return out;
+  let sum = 0;
+  let atr = 0;
+  for (let i = 0; i < tr.length; i++) {
+    if (i < period) {
+      sum += tr[i]!;
+      atr = sum / (i + 1);
+    } else {
+      atr = (atr * (period - 1) + tr[i]!) / period;
+    }
+    out[i] = atr;
+  }
+  return out;
+}
+
+export interface SessionIndicators {
+  ema9: (number | null)[];
+  ema21: (number | null)[];
+  rsi: (number | null)[];
+  atr: (number | null)[];
+}
+
+export function sessionIndicators(session: Candle[]): SessionIndicators {
+  const closes = session.map((c) => c.close);
+  return { ema9: emaSeries(closes, 9), ema21: emaSeries(closes, 21), rsi: rsiSeries(closes, 14), atr: atrSeries(session, 14) };
+}
+
+// Mean volume of the bars before `index`. Null without enough volume history.
+export function averageVolume(session: Candle[], index: number, lookback: number, minHistory: number): number | null {
+  const prior = session.slice(Math.max(0, index - lookback), index).map((c) => c.volume).filter((v): v is number => v !== null);
+  if (prior.length < minHistory) return null;
+  return prior.reduce((sum, v) => sum + v, 0) / prior.length;
+}
+
+// Body as a share of the bar's range (0 for a flat bar).
+export function bodyShare(c: Candle): number {
+  const range = c.high - c.low;
+  return range > 0 ? Math.abs(c.close - c.open) / range : 0;
+}
+
+// Structural stop, never further than capAtr x ATR from the entry close.
+export function boundStop(direction: "LONG" | "SHORT", structural: number, close: number, atr: number, capAtr: number): number {
+  return direction === "LONG" ? Math.max(structural, close - capAtr * atr) : Math.min(structural, close + capAtr * atr);
+}
+
+// Short labels for the chart qualities a setup passed. Shown on /opportunities so a reader sees why it qualified.
+export function confluenceReasons(direction: "LONG" | "SHORT", rsi: number, volumeRatio: number | null): string[] {
+  const up = direction === "LONG";
+  const reasons = [up ? "EMA9>EMA21" : "EMA9<EMA21", up ? "Above VWAP" : "Below VWAP", `RSI ${Math.round(rsi)}`];
+  if (volumeRatio !== null) reasons.push(`${volumeRatio.toFixed(1)}x Vol`);
+  return reasons;
+}

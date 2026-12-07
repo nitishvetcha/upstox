@@ -1,6 +1,55 @@
 import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { circuitBreaker } from "./portfolioCircuitBreaker.ts";
+import { circuitBreaker, labCircuitBreakers, profileHeatStop } from "./portfolioCircuitBreaker.ts";
+import type { PaperTrade } from "../paperTypes.ts";
+
+function closed(profile: "lab-candle-5m" | "lab-scalp-2m" | null, exitIso: string, pnl: number): PaperTrade {
+  return { strategyProfile: profile, status: "STOPPED_OUT", exitTimestamp: exitIso, realizedPnL: pnl } as unknown as PaperTrade;
+}
+
+describe("per-profile lab heat stop", () => {
+  const now = new Date("2026-12-07T10:30:00+05:30");
+
+  it("two losing 2m closes pause 2m Scalp for 60m after the latest loss, and not 5m or exec-v1", () => {
+    const trades = [
+      closed("lab-scalp-2m", "2026-12-07T10:00:00+05:30", -500),
+      closed("lab-scalp-2m", "2026-12-07T10:20:00+05:30", -400),
+    ];
+    const scalp = profileHeatStop(trades, "lab-scalp-2m", now);
+    assert.equal(scalp.active, true);
+    assert.match(scalp.reason ?? "", /paused for 50m/);
+    assert.equal(profileHeatStop(trades, "lab-candle-5m", now).active, false);
+    assert.equal(profileHeatStop(trades, "lab-candle-5m", now).reason, undefined);
+  });
+
+  it("exec-v1 losses never count toward a lab profile's streak", () => {
+    const trades = [closed(null, "2026-12-07T10:00:00+05:30", -500), closed(null, "2026-12-07T10:20:00+05:30", -400)];
+    assert.equal(profileHeatStop(trades, "lab-scalp-2m", now).active, false);
+  });
+
+  it("one loss does not pause, and a winning close breaks the streak", () => {
+    assert.equal(profileHeatStop([closed("lab-scalp-2m", "2026-12-07T10:20:00+05:30", -500)], "lab-scalp-2m", now).active, false);
+    const broken = [
+      closed("lab-scalp-2m", "2026-12-07T10:00:00+05:30", -500),
+      closed("lab-scalp-2m", "2026-12-07T10:10:00+05:30", -400),
+      closed("lab-scalp-2m", "2026-12-07T10:20:00+05:30", 300),
+    ];
+    assert.equal(profileHeatStop(broken, "lab-scalp-2m", now).active, false);
+  });
+
+  it("the pause ends 60 minutes after the latest loss", () => {
+    const trades = [
+      closed("lab-scalp-2m", "2026-12-07T10:00:00+05:30", -500),
+      closed("lab-scalp-2m", "2026-12-07T10:20:00+05:30", -400),
+    ];
+    assert.equal(profileHeatStop(trades, "lab-scalp-2m", new Date("2026-12-07T11:19:00+05:30")).active, true);
+    assert.equal(profileHeatStop(trades, "lab-scalp-2m", new Date("2026-12-07T11:21:00+05:30")).active, false);
+  });
+
+  it("each lab profile has its own breaker instance", () => {
+    assert.notEqual(labCircuitBreakers["lab-candle-5m"], labCircuitBreakers["lab-scalp-2m"]);
+  });
+});
 
 describe("portfolioCircuitBreaker", () => {
   beforeEach(() => {

@@ -9,7 +9,7 @@ import { openDeps } from "./paperOpenDeps.ts";
 import { isIndexId } from "./instrumentRegistry.ts";
 import { serverProvenance } from "./paperOpportunityProvenance.ts";
 import { decideOpen, publicEngineReason, type OpenDecision, type OpenFacts } from "./paperOpportunityOpen.ts";
-import { circuitBreaker, labCircuitBreaker } from "./portfolioCircuitBreaker.ts";
+import { circuitBreaker, labCircuitBreakers, profileHeatStop } from "./portfolioCircuitBreaker.ts";
 import { buildLabAnalysis } from "../lab/premium.ts";
 import { isLabProfile, labSignalMaxAgeMs, type LabProfile } from "../lab/profiles.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
@@ -139,8 +139,12 @@ async function attemptLabOpen(id: string, opp: PaperOpportunity, earlyFacts: Ope
 
   const ledger = getPaperTradingEngine();
   const portfolio = paperPortfolioRiskContext(ledger.getTrades(), profile);
-  const cb = labCircuitBreaker.canOpenTrade(portfolio.openPositionsCount, now, portfolio.unrealizedMtmLoss, index, portfolio.openUnderlyingSymbols);
+  // No correlated-index guard for lab profiles: NIFTY and BANKNIFTY lab trades are separate research books.
+  const cb = labCircuitBreakers[profile].canOpenTrade(portfolio.openPositionsCount, now, portfolio.unrealizedMtmLoss);
   if (!cb.allowed) return finish(id, decideOpen({ ...earlyFacts, circuitBreakerRejected: cb.reason }));
+  // Heat stop from this profile's own ledger trades: another lab's losses never pause it.
+  const heat = profileHeatStop(ledger.getTrades(), profile, now);
+  if (heat.active) return finish(id, decideOpen({ ...earlyFacts, circuitBreakerRejected: heat.reason }));
 
   const snapshot = await openDeps.getSnapshot(index);
   const provenance = serverProvenance({ ...snapshot.sources, breadth: { status: snapshot.breadth?.status ?? null, source: snapshot.sources.breadth } } as never);

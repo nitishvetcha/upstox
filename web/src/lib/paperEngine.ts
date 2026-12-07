@@ -374,7 +374,9 @@ export class PaperTradingEngine {
     // 3. Duplicate check (idempotency): one active position per index + strategy, however old it is.
     //    The previous 5-minute window let the same signal open a second identical position 6 minutes later,
     //    and let a restart or a retry re-enter an existing position.
-    const duplicate = laneTrades.find(
+    // Lab lanes skip checks 3 and 3b: every signal of a profile shares one strategy name, so an open trade would block
+    // fresh setups. The opportunity link and the per-bar collector dedupe stop a repeat of the same signal.
+    const duplicate = isLabProfile(lane) ? undefined : laneTrades.find(
       (t) =>
         t.index === snapshot.index &&
         t.strategy === plan.strategy &&
@@ -393,7 +395,7 @@ export class PaperTradingEngine {
     const legSignature = (legs: ReadonlyArray<{ side: string; type: string; strike: number }>) =>
       legs.map((l) => `${l.side}:${l.type}:${l.strike}`).sort().join("|");
     const planSignature = legSignature(plan.legs);
-    const sameContract = laneTrades.find(
+    const sameContract = isLabProfile(lane) ? undefined : laneTrades.find(
       (t) =>
         t.index === snapshot.index &&
         t.expiry === snapshot.expiry &&
