@@ -56,6 +56,17 @@ describe("scanCandle5m", () => {
     assert.equal(scanCandle5m(session).filter((s) => s.kind === "OR_BREAKOUT").length, 0);
   });
 
+  it("opens no new 5-minute entry at or after 13:30 IST, but still fires one bar before the cutoff", () => {
+    const breakoutAt = (minute: number) => [
+      bar(OPEN, 100, 100.5, 99.5, 100, 1000),
+      bar(OPEN + 5, 100, 100.2, 98.8, 99, 1000),
+      bar(OPEN + 10, 99.1, 100.4, 99, 100.2, 1000),
+      bar(minute, 100.3, 101.6, 100.2, 101.4, 2000),
+    ];
+    assert.equal(scanCandle5m(breakoutAt(13 * 60 + 25)).length, 1);
+    assert.deepEqual(scanCandle5m(breakoutAt(13 * 60 + 30)), []);
+  });
+
   it("does not fire on index candles with no volume when only the engulfing rule could apply", () => {
     const session: Candle[] = [];
     for (let m = OPEN; m < OPEN + 90; m += 5) session.push(bar(m, 100, 101, 99, 100, null));
@@ -154,24 +165,12 @@ describe("scanScalp2m", () => {
     assert.deepEqual(scanScalp2m(session), []);
   });
 
-  it("reclaims session VWAP from below on a strong candle with rising volume", () => {
+  it("does not fire VWAP reclaim: the pattern is switched off, so a strong reclaim on rising volume yields nothing", () => {
+    // The same bars would reclaim session VWAP from below on 1.5x volume; with the pattern off they produce no signal.
     const session = [
       ...rising(100),
       bar(OPEN + 20, 101.0, 101.05, 100.35, 100.4, 100), // dips below VWAP
       bar(OPEN + 22, 100.4, 101.35, 100.35, 101.3, 150), // strong, closes back above VWAP, volume 1.5x
-    ];
-    const [sig] = scanScalp2m(session);
-    assert.equal(sig?.kind, "VWAP_RECLAIM");
-    assert.equal(sig?.patternName, "VWAP_RECLAIM_2M");
-    assert.equal(sig?.direction, "LONG");
-    assert.ok(sig?.vwap !== null && sig!.vwap! < sig!.entry);
-  });
-
-  it("does not reclaim VWAP without rising volume", () => {
-    const session = [
-      ...rising(100),
-      bar(OPEN + 20, 101.0, 101.05, 100.35, 100.4, 100),
-      bar(OPEN + 22, 100.4, 101.35, 100.35, 101.3, 100),
     ];
     assert.deepEqual(scanScalp2m(session), []);
   });

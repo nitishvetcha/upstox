@@ -10,5 +10,6 @@ const isolated: Record<string, string> = {
   TRACKED_PICKS_DIR: ".test-data/tracked-picks",
   HEARTBEAT_DIR: ".test-data/heartbeat",
   PAPER_OPPORTUNITY_DIR: ".test-data/paper-opportunities",
+  LAB_PREMIUM_DIR: ".test-data/lab-premium",
 };
 for (const [name, dir] of Object.entries(isolated)) process.env[name] ??= dir;

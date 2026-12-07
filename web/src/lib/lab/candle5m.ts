@@ -10,11 +10,13 @@
 import type { Candle } from "../types.ts";
 import {
   averageVolume, bodyShare, boundStop, confluenceReasons, istDate, istMinute, runningVwap, sessionIndicators,
-  SESSION_OPEN_MIN, SQUARE_OFF_MIN,
+  SESSION_OPEN_MIN,
 } from "./bars.ts";
 import type { LabSignal } from "./profiles.ts";
 
 const OR_END = SESSION_OPEN_MIN + 15; // 09:30
+// No new entries from 13:30 IST (decision 2B): the 13:30-15:15 window lost most on the stored history. Open trades are still managed.
+const ENTRY_CUTOFF_MIN = 13 * 60 + 30;
 const COOLDOWN_BARS = 4;
 const FRESH_LEVEL_ATR = 0.25;
 const ANTI_CHASE_ATR = 1.5;
@@ -56,7 +58,7 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
     const bar = session[i]!;
     const prev = session[i - 1]!;
     const m = istMinute(bar.timestamp);
-    if (m < OR_END || m >= SQUARE_OFF_MIN) continue;
+    if (m < OR_END || m >= ENTRY_CUTOFF_MIN) continue;
 
     const vwap = runningVwap(session, i);
     const atr = ind.atr[i] ?? null;

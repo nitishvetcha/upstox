@@ -11,6 +11,7 @@
 //      token. A stage that cannot run is recorded as skipped with its reason; the local stages still run.
 // It places no orders. Dependencies are injected so these rules can be tested without a database or market data.
 import { logEvent } from "../ops/structuredLog.ts";
+import { recordPremiumObservations, tradeObservations } from "../lab/premiumObservations.ts";
 import { commodityMarketStatus, istMinutes, istToday, isFullExchangeHoliday, marketStatus, MCX_REGULAR_SESSION } from "../time.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 import type { UnderlyingId } from "../types.ts";
@@ -363,6 +364,12 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
       for (const underlying of underlyings) {
         const snap = await getSnapshot(underlying).catch(() => null);
         if (snap) {
+          // Compact premium rows for open lab trades, taken before evaluation so a trade closed this cycle keeps its last quote.
+          try {
+            recordPremiumObservations(tradeObservations(snap, underlying, engine.getTrades(), now), now);
+          } catch (err) {
+            logEvent("warn", "lab_premium_trade_record_failed", { underlying, error: err instanceof Error ? err.message : String(err) });
+          }
           const result = engine.evaluateOpenTrades(snap, now);
           if (result.ok) {
             evaluated++;

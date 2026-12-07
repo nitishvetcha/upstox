@@ -9,6 +9,7 @@ import { istDate } from "./bars.ts";
 import { scanCandle5m } from "./candle5m.ts";
 import { scanScalp2m } from "./scalp2m.ts";
 import { atmRow, buildLabAnalysis } from "./premium.ts";
+import { contractObservation, type PremiumObservation } from "./premiumObservations.ts";
 import { LAB_PROFILES, LAB_RULES, labSignalMaxAgeMs, targetRFor, type LabOpportunityMeta, type LabProfile, type LabSignal } from "./profiles.ts";
 
 export const LAB_LIVE_INDEXES: UnderlyingId[] = ["nifty", "banknifty"];
@@ -28,6 +29,8 @@ export interface LabCollectDeps {
   provenanceOk(snapshot: Snapshot): boolean;
   existing(): Pick<PaperOpportunity, "strategyProfile" | "underlying" | "direction" | "createdAt" | "labMeta">[];
   save(opportunity: PaperOpportunity): void;
+  // Receives one compact quote per opportunity recorded in this run: the contract the lab signal would trade.
+  recordPremium?(rows: PremiumObservation[]): void;
 }
 
 export interface LabCollectResult {
@@ -42,6 +45,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
   const errors: string[] = [];
   const blocked: string[] = [];
   const known = deps.existing();
+  const premium: PremiumObservation[] = [];
 
   for (const index of LAB_LIVE_INDEXES) {
     const underlying = index.toUpperCase();
@@ -144,6 +148,8 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
           deps.save(opportunity);
           known.push(opportunity);
           created.push(opportunity.id);
+          const observed = contractObservation(snapshot, row.strike, optionType, { source: "SIGNAL", signalId: opportunity.id, tradeId: null, profile, underlying }, now);
+          if (observed) premium.push(observed);
         }
       } catch (err) {
         // One index or profile failing never stops the others or the cycle.
@@ -151,5 +157,6 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
       }
     }
   }
+  if (premium.length > 0) deps.recordPremium?.(premium);
   return { created, errors, blocked };
 }

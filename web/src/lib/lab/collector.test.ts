@@ -4,6 +4,7 @@ import type { Candle, UnderlyingId } from "../types.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { collectLabOpportunities, type LabCollectDeps } from "./collector.ts";
 import { labSignalMaxAgeMs } from "./profiles.ts";
+import type { PremiumObservation } from "./premiumObservations.ts";
 import { mockSnapshotTradeInputs as mockSnapshot } from "../testFixtures/mockSnapshotTradeInputs.ts";
 
 const M = new Date("2026-10-05T07:00:00Z");
@@ -52,6 +53,17 @@ describe("collectLabOpportunities", () => {
     assert.equal(opp.stop, Math.round(opp.entry * 0.75 * 100) / 100);
     assert.equal(opp.target1, Math.round(opp.entry * 1.375 * 100) / 100);
     assert.equal(opp.provenance, "LIVE_COLLECTOR");
+  });
+
+  it("hands one compact SIGNAL premium row to recordPremium for each recorded opportunity", async () => {
+    const rows: PremiumObservation[] = [];
+    const { deps, saved } = setup({ recordPremium: (r) => void rows.push(...r) });
+    await collectLabOpportunities(deps);
+    assert.equal(saved.length, 1);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.source, "SIGNAL");
+    assert.equal(rows[0]?.signalId, saved[0]!.id);
+    assert.equal(rows[0]?.optionType, "CE");
   });
 
   it("records the chart metadata: timeframe, pattern, opening range and the underlying levels", async () => {

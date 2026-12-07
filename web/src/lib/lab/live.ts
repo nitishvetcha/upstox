@@ -10,6 +10,8 @@ import { serverProvenance } from "../services/paperOpportunityProvenance.ts";
 import { marketStatus } from "../time.ts";
 import { resampleSessions, withVolume } from "./bars.ts";
 import { collectLabOpportunities, type LabCollectResult } from "./collector.ts";
+import { recordPremiumObservations } from "./premiumObservations.ts";
+import { logEvent } from "../ops/structuredLog.ts";
 
 type Provider = ReturnType<typeof upstoxProvider>;
 
@@ -28,6 +30,14 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
       serverProvenance({ ...snapshot.sources, breadth: { status: snapshot.breadth?.status ?? null, source: snapshot.sources.breadth } } as never).ok,
     existing: () => listPaperOpportunities(),
     save: (opportunity) => savePaperOpportunity(opportunity),
+    recordPremium: (rows) => {
+      // Observation logging is best-effort: a disk fault is logged and never stops collection.
+      try {
+        recordPremiumObservations(rows, now);
+      } catch (err) {
+        logEvent("warn", "lab_premium_record_failed", { error: err instanceof Error ? err.message : String(err) });
+      }
+    },
   });
 }
 

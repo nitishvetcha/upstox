@@ -2,7 +2,7 @@
 // Trend confluence. LONG: EMA9 > EMA21, close > VWAP, RSI 54-76. SHORT: EMA9 < EMA21, close < VWAP, RSI 24-46.
 //   MOMENTUM_SWING_2M  two strong candles (body >= 60% of range, opposing wick <= 25%) closing beyond the 5-bar swing high (low);
 //                      the break is at most 1.2 ATR past the swing, and the breakout bar's volume is >= 1.2x its 10-bar average when volume is present
-//   VWAP_RECLAIM_2M    a strong candle closes back through VWAP from the other side on volume >= 1.25x the prior bar
+// VWAP_RECLAIM_2M is switched off (2026-12 decision 1B): on the stored history it carried most of the profile's loss.
 // Stops are structural, capped at 2 ATR. The option spread gate (bid-ask <= 0.8% of LTP) lives in buildLabAnalysis.
 import type { Candle } from "../types.ts";
 import { averageVolume, boundStop, confluenceReasons, istDate, istMinute, runningVwap, sessionIndicators, SQUARE_OFF_MIN } from "./bars.ts";
@@ -14,7 +14,6 @@ const SWING_BARS = 5;
 const COOLDOWN_BARS = 4;
 const ANTI_CHASE_ATR = 1.2;
 const MOMENTUM_VOLUME = 1.2;
-const RECLAIM_VOLUME = 1.25;
 const STOP_CAP_ATR = 2;
 
 // A strong candle in `direction` (1 long, -1 short): the body leads, and the wick against it is small.
@@ -49,7 +48,6 @@ export function scanScalp2m(session: Candle[]): LabSignal[] {
     if (istMinute(bar.timestamp) >= SQUARE_OFF_MIN) break;
 
     const vwap = runningVwap(session, i);
-    const prevVwap = runningVwap(session, i - 1);
     const atr = ind.atr[i] ?? null;
     const rsi = ind.rsi[i] ?? null;
     const e9 = ind.ema9[i] ?? null;
@@ -74,16 +72,6 @@ export function scanScalp2m(session: Candle[]): LabSignal[] {
       }
       if (isStrong(prev, -1) && isStrong(bar, -1) && bar.close < swingLow && swingLow - bar.close <= ANTI_CHASE_ATR * atr && shortTrend && volumeConfirms) {
         add("SHORT", "MICRO_SWING_BREAK", "MOMENTUM_SWING_2M", bar, i, boundStop("SHORT", Math.max(prev.high, bar.high), bar.close, atr, STOP_CAP_ATR), shortReasons);
-      }
-    }
-
-    // VWAP reclaim: a strong candle closes back through session VWAP on expanding volume.
-    if (prevVwap !== null && bar.volume !== null && prev.volume !== null && prev.volume > 0 && bar.volume >= RECLAIM_VOLUME * prev.volume) {
-      if (isStrong(bar, 1) && prev.close <= prevVwap && longTrend) {
-        add("LONG", "VWAP_RECLAIM", "VWAP_RECLAIM_2M", bar, i, boundStop("LONG", bar.low, bar.close, atr, STOP_CAP_ATR), longReasons);
-      }
-      if (isStrong(bar, -1) && prev.close >= prevVwap && shortTrend) {
-        add("SHORT", "VWAP_RECLAIM", "VWAP_RECLAIM_2M", bar, i, boundStop("SHORT", bar.high, bar.close, atr, STOP_CAP_ATR), shortReasons);
       }
     }
   }
