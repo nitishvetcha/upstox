@@ -14,6 +14,7 @@ import {
   SESSION_OPEN_MIN,
 } from "./bars.ts";
 import type { LabSignal } from "./profiles.ts";
+import { executionPoints, finishScore, opposingWickShare, scoreSetup, type SetupInput } from "./scoring.ts";
 
 const OR_END = SESSION_OPEN_MIN + 15; // 09:30
 // No new entries from 13:30 IST (the candle lab's entry window closes an hour before the 15:15 square-off). Open trades are still managed.
@@ -42,14 +43,17 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
   const lastStop: Record<Direction, number | null> = { LONG: null, SHORT: null };
   const out: LabSignal[] = [];
 
-  const fire = (direction: Direction, kind: LabSignal["kind"], patternName: LabSignal["patternName"], bar: Candle, i: number, stop: number, reasons: string[]) => {
+  const fire = (direction: Direction, kind: LabSignal["kind"], patternName: LabSignal["patternName"], bar: Candle, i: number, stop: number, reasons: string[], setup: SetupInput) => {
     const risk = direction === "LONG" ? bar.close - stop : stop - bar.close;
     if (i - lastBar[direction] < COOLDOWN_BARS || !(risk > 0)) return;
     lastBar[direction] = i;
     lastStop[direction] = stop;
+    // Execution is not known until the collector has the option quote, so the scanner scores the first four parts only.
+    const scored = finishScore(scoreSetup(setup), executionPoints({ timeframe: "5m", minute: istMinute(bar.timestamp), spreadPct: undefined, eventRisk: null }));
     out.push({
       profile: "lab-candle-5m", date, direction, kind, patternName, signalTime: bar.timestamp,
       entry: bar.close, stop, vwap: runningVwap(session, i), orbHigh, orbLow, reasons,
+      score: scored.score, grade: scored.grade, scoreBreakdown: scored.breakdown,
     });
   };
   // A stop away from the last signal's stop: a new level, not a re-trigger on the same price.
@@ -81,15 +85,19 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
     const longReasons = confluenceReasons("LONG", rsi, volumeRatio, atr, vwap !== null);
     const shortReasons = confluenceReasons("SHORT", rsi, volumeRatio, atr, vwap !== null);
     const body = bodyShare(bar);
+    const setupFor = (direction: Direction, volumeFloor: number, distanceAtr: number): SetupInput => ({
+      timeframe: "5m", direction, hasVwap: vwap !== null, volumeRatio, volumeFloor, body,
+      opposingWick: opposingWickShare(bar, direction), distanceAtr, rsi,
+    });
 
     // ORB: a fresh cross of the opening range, not already extended beyond the anti-chase distance.
     if (prev.close <= orbHigh && bar.close > orbHigh && longTrend && bar.close > bar.open && body >= 0.55 &&
         rsi >= 52 && rsi <= 76 && bar.close - orbHigh <= ANTI_CHASE_ATR * atr && volumeOk(PATTERN_VOLUME)) {
-      fire("LONG", "OR_BREAKOUT", "ORB_5M_BREAKOUT", bar, i, boundStop("LONG", bar.low, bar.close, atr, STOP_CAP_ATR), longReasons);
+      fire("LONG", "OR_BREAKOUT", "ORB_5M_BREAKOUT", bar, i, boundStop("LONG", bar.low, bar.close, atr, STOP_CAP_ATR), longReasons, setupFor("LONG", PATTERN_VOLUME, (bar.close - orbHigh) / atr));
     }
     if (prev.close >= orbLow && bar.close < orbLow && shortTrend && bar.close < bar.open && body >= 0.55 &&
         rsi >= 24 && rsi <= 48 && orbLow - bar.close <= ANTI_CHASE_ATR * atr && volumeOk(PATTERN_VOLUME)) {
-      fire("SHORT", "OR_BREAKOUT", "ORB_5M_BREAKOUT", bar, i, boundStop("SHORT", bar.high, bar.close, atr, STOP_CAP_ATR), shortReasons);
+      fire("SHORT", "OR_BREAKOUT", "ORB_5M_BREAKOUT", bar, i, boundStop("SHORT", bar.high, bar.close, atr, STOP_CAP_ATR), shortReasons, setupFor("SHORT", PATTERN_VOLUME, (orbLow - bar.close) / atr));
     }
 
     // Engulfing: the pullback reached VWAP (or EMA21 without one), then a decisive bar closes back in trend.
@@ -99,11 +107,11 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
     const shortReach = vwap === null ? e21 : Math.min(vwap, e21);
     if (bullishEngulf && body >= 0.6 && bar.low <= longReach && longTrend && rsi <= EXHAUSTED_LONG_RSI && volumeOk(ENGULF_VOLUME)) {
       const stop = boundStop("LONG", bar.low, bar.close, atr, STOP_CAP_ATR);
-      if (freshLevel("LONG", stop, atr)) fire("LONG", "ENGULF_VWAP", "VWAP_ENGULFING_5M", bar, i, stop, longReasons);
+      if (freshLevel("LONG", stop, atr)) fire("LONG", "ENGULF_VWAP", "VWAP_ENGULFING_5M", bar, i, stop, longReasons, setupFor("LONG", ENGULF_VOLUME, (bar.close - longReach) / atr));
     }
     if (bearishEngulf && body >= 0.6 && bar.high >= shortReach && shortTrend && rsi >= EXHAUSTED_SHORT_RSI && volumeOk(ENGULF_VOLUME)) {
       const stop = boundStop("SHORT", bar.high, bar.close, atr, STOP_CAP_ATR);
-      if (freshLevel("SHORT", stop, atr)) fire("SHORT", "ENGULF_VWAP", "VWAP_ENGULFING_5M", bar, i, stop, shortReasons);
+      if (freshLevel("SHORT", stop, atr)) fire("SHORT", "ENGULF_VWAP", "VWAP_ENGULFING_5M", bar, i, stop, shortReasons, setupFor("SHORT", ENGULF_VOLUME, (shortReach - bar.close) / atr));
     }
 
     // Inside bar: prev is narrow and sits inside a directional mother bar; this bar closes beyond prev's range.
@@ -112,11 +120,11 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
       const motherBullish = mother.close > mother.open;
       if (motherBullish && bar.close > prev.high && bar.close > bar.open && longTrend && rsi <= EXHAUSTED_LONG_RSI && volumeOk(PATTERN_VOLUME)) {
         const stop = boundStop("LONG", prev.low, bar.close, atr, STOP_CAP_ATR);
-        if (freshLevel("LONG", stop, atr)) fire("LONG", "INSIDE_BAR_BREAK", "INSIDE_BAR_5M_BREAKOUT", bar, i, stop, longReasons);
+        if (freshLevel("LONG", stop, atr)) fire("LONG", "INSIDE_BAR_BREAK", "INSIDE_BAR_5M_BREAKOUT", bar, i, stop, longReasons, setupFor("LONG", PATTERN_VOLUME, (bar.close - prev.high) / atr));
       }
       if (!motherBullish && bar.close < prev.low && bar.close < bar.open && shortTrend && rsi >= EXHAUSTED_SHORT_RSI && volumeOk(PATTERN_VOLUME)) {
         const stop = boundStop("SHORT", prev.high, bar.close, atr, STOP_CAP_ATR);
-        if (freshLevel("SHORT", stop, atr)) fire("SHORT", "INSIDE_BAR_BREAK", "INSIDE_BAR_5M_BREAKOUT", bar, i, stop, shortReasons);
+        if (freshLevel("SHORT", stop, atr)) fire("SHORT", "INSIDE_BAR_BREAK", "INSIDE_BAR_5M_BREAKOUT", bar, i, stop, shortReasons, setupFor("SHORT", PATTERN_VOLUME, (prev.low - bar.close) / atr));
       }
     }
   }

@@ -4,7 +4,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { LAB_PROFILES } from "../src/lib/lab/profiles.ts";
-import { replayLabProfile, summarizeReplay, type LabBacktestSummary } from "../src/lib/lab/backtest.ts";
+import { replayLabProfile, summarizeByGrade, summarizeReplay, type LabBacktestSummary } from "../src/lib/lab/backtest.ts";
 import type { LabTradeResult } from "../src/lib/lab/simulate.ts";
 import type { Candle } from "../src/lib/types.ts";
 
@@ -49,8 +49,8 @@ const outDir = path.join(OUT_ROOT, stamp);
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, "summary.json"), JSON.stringify({ generatedAt: new Date().toISOString(), instruments: instruments.length, summaries }, null, 2));
 for (const profile of LAB_PROFILES) {
-  const header = "profile,date,direction,kind,signalTime,entry,stop,exitTime,exitPrice,exitReason,grossR,minutesHeld";
-  const rows = trades.get(profile)!.map((t) => [t.profile, t.date, t.direction, t.kind, t.signalTime, t.entry, t.stop, t.exitTime, t.exitPrice, t.exitReason, t.grossR, t.minutesHeld].join(","));
+  const header = "profile,date,direction,kind,signalTime,entry,stop,exitTime,exitPrice,exitReason,grossR,minutesHeld,score,grade";
+  const rows = trades.get(profile)!.map((t) => [t.profile, t.date, t.direction, t.kind, t.signalTime, t.entry, t.stop, t.exitTime, t.exitPrice, t.exitReason, t.grossR, t.minutesHeld, t.score ?? "", t.grade ?? ""].join(","));
   fs.writeFileSync(path.join(outDir, `trades-${profile}.csv`), [header, ...rows].join("\n") + "\n");
 }
 
@@ -61,4 +61,12 @@ for (const s of summaries) {
   console.log(`${s.profile.padEnd(16)} ${String(s.trades).padStart(6)}  ${fmt(s.winRate === null ? null : s.winRate * 100, 1).padStart(6)}%  ${fmt(s.grossR).padStart(7)}  ${fmt(s.avgGrossR, 3).padStart(6)}  ${fmt(s.profitFactor).padStart(5)}  n/a`);
 }
 console.log(`Net R: ${summaries[0]!.netRNote}.`);
+console.log("\nBy conviction grade");
+console.log("Profile          Grade  Trades  WinRate  GrossR   PF");
+for (const profile of LAB_PROFILES) {
+  for (const { grade, summary: s } of summarizeByGrade(profile, trades.get(profile)!)) {
+    const winRate = s.winRate === null ? "n/a" : `${(s.winRate * 100).toFixed(1)}%`;
+    console.log(`${profile.padEnd(16)} ${grade.padEnd(5)} ${String(s.trades).padStart(6)}  ${winRate.padStart(7)}  ${fmt(s.grossR).padStart(7)}  ${fmt(s.profitFactor).padStart(5)}`);
+  }
+}
 console.log(`Written: ${outDir}`);

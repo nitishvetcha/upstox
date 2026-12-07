@@ -5,7 +5,7 @@ import { listCollectionRuns } from "@/lib/services/liveOpportunityCollector";
 import { listMonitorRuns } from "@/lib/services/paperTradeMonitorRunner";
 import { monitoringView } from "@/lib/opportunityMonitoring";
 import { ProfileFilterBar } from "@/components/lab/ProfileFilterBar";
-import { matchesProfileFilter, parseProfileFilter, recordBadge } from "@/lib/lab/present";
+import { gradeText, matchesProfileFilter, parseProfileFilter, recordBadge } from "@/lib/lab/present";
 import { profileOf } from "@/lib/lab/profiles";
 
 // Dark-theme tones: one hue per outcome family, so a column scans by colour as well as by its label.
@@ -118,6 +118,7 @@ function OpenCard({ opp, now }: { opp: PaperOpportunity; now: Date }) {
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-zinc-100">{instrumentLabel(opp)}</span>
           {badge && <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-sky-300">{badge}</span>}
+          {gradeText(opp.score, opp.grade) && <span className="text-[11px] text-zinc-300">{gradeText(opp.score, opp.grade)}</span>}
         </div>
         <StatusTag status={opp.status} />
       </div>
@@ -177,7 +178,7 @@ function CompletedRow({ opp }: { opp: PaperOpportunity }) {
       <td className="whitespace-nowrap px-2 py-2 font-mono text-xs text-zinc-400">{opp.createdAt.slice(0, 10)}</td>
       <td className="px-2 py-2">
         <div className="font-medium text-zinc-100">{instrumentLabel(opp)}</div>
-        {badge && <div className="text-[11px] text-sky-300">{badge}</div>}
+        {badge && <div className="text-[11px] text-sky-300">{badge}{gradeText(opp.score, opp.grade) && ` · ${gradeText(opp.score, opp.grade)}`}</div>}
       </td>
       <td className="px-2 py-2 text-zinc-300">{side}</td>
       <td className="px-2 py-2 text-right font-mono text-zinc-200">{fmt(opp.entry, 2, "₹")}</td>

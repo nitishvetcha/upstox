@@ -49,7 +49,9 @@ describe("collectLabOpportunities", () => {
     assert.equal(opp.underlying, "NIFTY");
     assert.equal(opp.direction, "BULLISH");
     assert.equal(opp.optionType, "CE");
-    assert.equal(opp.grade, "UNGRADED");
+    assert.ok(["A+", "A", "B", "C"].includes(opp.grade), `grade ${opp.grade}`);
+    const b = opp.labMeta!.scoreBreakdown!;
+    assert.equal(opp.score, b.trend + b.volume + b.structure + b.rsi + b.execution);
     assert.equal(opp.stop, Math.round(opp.entry * 0.75 * 100) / 100);
     assert.equal(opp.target1, Math.round(opp.entry * 1.375 * 100) / 100);
     assert.equal(opp.provenance, "LIVE_COLLECTOR");

@@ -9,6 +9,7 @@ import {
   isLabProfile, LAB_PER_TRADE_RISK, LAB_RULES, LAB_SINGLE_LOT_RISK, profileOf,
   type LabPatternName, type LabProfile, type LabSizing, type StrategyProfile,
 } from "./profiles.ts";
+import type { ScoreBreakdown } from "./scoring.ts";
 
 export const PATTERN_LABEL: Record<LabPatternName, string> = {
   ORB_5M_BREAKOUT: "ORB Breakout",
@@ -76,7 +77,19 @@ export function sizingText(sizing: LabSizing | null | undefined): string {
   return `${lots} · risk ${inr(sizing.riskRupees)} of ${inr(LAB_PER_TRADE_RISK)}`;
 }
 
-export const CANDLE_ENTRY_CUTOFF_TEXT = `${hhmm(ENTRY_CUTOFF_MIN)} IST`;
+// "Grade A · 83/100"; null for an ungraded record (exec-v1, or a lab record that predates scoring).
+export function gradeText(score: number | null | undefined, grade: string | null | undefined): string | null {
+  if (!grade || grade === "UNGRADED" || grade === "REJECT" || typeof score !== "number" || !Number.isFinite(score)) return null;
+  return `Grade ${grade} · ${Math.round(score)}/100`;
+}
+
+// "Trend 25 · Vol 21 · Struct 22 · RSI 15 · Exec 10"; null when the record has no breakdown.
+export function breakdownText(b: ScoreBreakdown | null | undefined): string | null {
+  if (!b) return null;
+  return `Trend ${b.trend} · Vol ${b.volume} · Struct ${b.structure} · RSI ${b.rsi} · Exec ${b.execution}`;
+}
+
+export const CANDLE_ENTRY_CUTOFF_TEXT =`${hhmm(ENTRY_CUTOFF_MIN)} IST`;
 
 // Shown on the 5m section after the 13:30 IST entry cutoff, so a quiet 5m section never looks broken.
 export function candleCutoffNote(now: Date): string | null {

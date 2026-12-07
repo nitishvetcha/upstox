@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Candle } from "../types.ts";
-import { candleCutoffNote, chartModel, instrumentDetail, LAB_PER_TRADE_RISK, matchesProfileFilter, parseProfileFilter, PATTERN_LABEL, recordBadge, scanStatusText, sizingText } from "./present.ts";
+import { breakdownText, candleCutoffNote, chartModel, gradeText, instrumentDetail, LAB_PER_TRADE_RISK, matchesProfileFilter, parseProfileFilter, PATTERN_LABEL, recordBadge, scanStatusText, sizingText } from "./present.ts";
 
 const ts = (hhmm: string) => `2026-10-05T${hhmm}:00+05:30`;
 const bar = (hhmm: string, o: number, h: number, l: number, c: number, volume: number | null): Candle => ({ timestamp: ts(hhmm), open: o, high: h, low: l, close: c, volume });
@@ -108,5 +108,13 @@ describe("scanStatusText", () => {
   it("shows the last scan and each profile's active window", () => {
     assert.equal(scanStatusText("2026-10-05T08:27:00Z"), "Last scan 13:57 IST · Active until 13:30 IST (5m) / 15:00 IST (2m)"); // 13:57 IST
     assert.equal(scanStatusText(null), "Last scan not yet on this server · Active until 13:30 IST (5m) / 15:00 IST (2m)");
+  });
+
+  it("shows the grade and the breakdown, and nothing for an ungraded record", () => {
+    assert.equal(gradeText(83.4, "A"), "Grade A · 83/100");
+    assert.equal(gradeText(0, "UNGRADED"), null);
+    assert.equal(gradeText(undefined, "A"), null);
+    assert.equal(breakdownText({ trend: 25, volume: 21, structure: 22, rsi: 15, execution: 10 }), "Trend 25 · Vol 21 · Struct 22 · RSI 15 · Exec 10");
+    assert.equal(breakdownText(undefined), null);
   });
 });

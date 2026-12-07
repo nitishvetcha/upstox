@@ -2,6 +2,7 @@
 // belongs to. Lab profiles are paper-only research and must never enter exec-v1 readiness.
 import type { Candle, StrategyName } from "../types.ts";
 import type { RiskConfig } from "../services/risk/riskConfig.ts";
+import type { LabGrade, ScoreBreakdown } from "./scoring.ts";
 
 // Lab profiles use an isolated ₹5,00,000 paper equity baseline (1% = ₹5,000 max risk per trade) so 1-lot
 // NIFTY (65 qty) and BANKNIFTY (30 qty) ATM entries open cleanly without relaxing exec-v1's ₹1,00,000 / 1% cap.
@@ -109,6 +110,9 @@ export interface LabSignal {
   orbHigh: number | null;             // 5m opening range, 5m profile only
   orbLow: number | null;
   reasons?: string[];                 // chart qualities the setup passed, e.g. "EMA9>EMA21", "RSI 61"
+  score?: number;                     // conviction 0-100 (scanner stage: execution not yet known)
+  grade?: LabGrade;
+  scoreBreakdown?: ScoreBreakdown;
 }
 
 // Position sizing planned at signal time with the lab's ₹5,00,000 / 1% rule, before the fill re-check at open.
@@ -137,6 +141,7 @@ export interface LabOpportunityMeta {
   underlyingTarget: number;           // entry + targetR x risk on the underlying (1.5R candle, 1.22R scalp)
   volumeSource: "FUTURES" | "NONE";   // index spot carries no volume: the futures contract supplies it
   sizing?: LabSizing | null;          // absent on records written before sizing was stored
+  scoreBreakdown?: ScoreBreakdown;    // the five conviction parts; the opportunity's score and grade sum them
 }
 
 export function profileOf(record: { strategyProfile?: StrategyProfile | null }): StrategyProfile {

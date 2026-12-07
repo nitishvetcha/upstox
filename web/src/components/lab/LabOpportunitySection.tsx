@@ -1,6 +1,6 @@
 import { listPaperOpportunities, isFixture, type PaperOpportunity } from "@/lib/services/paperOpportunityStore";
 import { isLabProfile, labRuleSummary, profileOf } from "@/lib/lab/profiles";
-import { candleCutoffNote, chartModel, recordBadge, scanStatusText, sizingText, type ProfileFilter } from "@/lib/lab/present";
+import { breakdownText, candleCutoffNote, chartModel, gradeText, recordBadge, scanStatusText, sizingText, type ProfileFilter } from "@/lib/lab/present";
 import { lastLabScan } from "@/lib/lab/scanStatus";
 import { numText } from "@/lib/displayNumbers";
 import { LabIntradayChart } from "./LabIntradayChart";
@@ -75,6 +75,12 @@ function LabCard({ opp }: { opp: PaperOpportunity }) {
       <p className="mt-2 text-xs text-zinc-500">{labRuleSummary(profile)}</p>
       {/* reasons[0] is the pattern line; the rest are the chart qualities the setup passed. */}
       {opp.reasons.length > 1 && <p className="mt-1 text-xs text-sky-300/80">{opp.reasons.slice(1).join(" · ")}</p>}
+      {gradeText(opp.score, opp.grade) && (
+        <p className="mt-1 text-xs text-zinc-200">
+          {gradeText(opp.score, opp.grade)}
+          {breakdownText(opp.labMeta?.scoreBreakdown) && <span className="text-zinc-500"> · {breakdownText(opp.labMeta?.scoreBreakdown)}</span>}
+        </p>
+      )}
       <p className="mt-1 text-xs text-zinc-300">Sizing at signal: {sizingText(opp.labMeta?.sizing)}</p>
       {opp.lastOpenAttempt && opp.lastOpenAttempt.reasons.length > 0 && (
         <p className="mt-1 text-xs text-amber-300/90">Last open attempt: {opp.lastOpenAttempt.reasons.join(" · ")}</p>

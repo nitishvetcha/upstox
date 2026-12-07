@@ -6,6 +6,7 @@ import { createPaperOpportunity } from "../services/paperOpportunityMonitor.ts";
 import { midSpreadPct } from "../services/executionFilters.ts";
 import { r2 } from "../paperMath.ts";
 import { istDate } from "./bars.ts";
+import { scoreAtCreation } from "./scoring.ts";
 import { scanCandle5m } from "./candle5m.ts";
 import { scanScalp2m } from "./scalp2m.ts";
 import { atmRow, buildLabAnalysis } from "./premium.ts";
@@ -132,7 +133,12 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
           const risk = Math.abs(signal.entry - signal.stop);
           // Sizing planned on the lab's own limits, without portfolio state: the open re-checks the portfolio and the fill.
           const sized = evaluateTradeRisk(plan, snapshot, {}, labRiskOverride(profile), now);
+          // Execution points need the quote's spread and the event level, so the final score is taken here, not in the scanner.
+          const scored = signal.scoreBreakdown
+            ? scoreAtCreation(signal.scoreBreakdown, { timeframe: rules.timeframe, signalTime: signal.signalTime, spreadPct: spread, eventRisk: snapshot.news.detail?.eventRisk?.level === "EXTREME" ? "EXTREME" : null })
+            : null;
           const meta: LabOpportunityMeta = {
+            scoreBreakdown: scored?.breakdown,
             timeframe: rules.timeframe,
             patternName: signal.patternName,
             signalTime: signal.signalTime,
@@ -174,9 +180,9 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
             volume: quote.volume,
             spread: spread === null ? null : Math.round(spread * 10_000) / 100,
             // Lab signals carry no score or grade: the signal pattern is the only evidence recorded.
-            score: 0,
+            score: scored?.score ?? 0,
             confidence: 0,
-            grade: "UNGRADED",
+            grade: scored?.grade ?? "UNGRADED",
             signalAgreement: 0,
             regime: direction,
             // Lab trades on EXTREME days (no block); the tag records it for review.

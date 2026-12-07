@@ -7,6 +7,7 @@ import { scanCandle5m } from "./candle5m.ts";
 import { scanScalp2m } from "./scalp2m.ts";
 import { simulateLabSignal, type LabTradeResult } from "./simulate.ts";
 import type { LabProfile, LabSignal } from "./profiles.ts";
+import type { LabGrade } from "./scoring.ts";
 
 export const BACKTEST_BASIS = "UNDERLYING_PRICE_PROXY";
 export const NET_R_NOTE = "not computed: no option premium history is stored, so costs cannot be applied";
@@ -43,6 +44,13 @@ export interface LabBacktestSummary {
 }
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
+
+export const GRADE_ORDER: LabGrade[] = ["A+", "A", "B", "C"];
+
+// One summary per conviction grade, so the report shows whether higher grades earn more R.
+export function summarizeByGrade(profile: LabProfile, results: LabTradeResult[]): { grade: LabGrade; summary: LabBacktestSummary }[] {
+  return GRADE_ORDER.map((grade) => ({ grade, summary: summarizeReplay(profile, results.filter((r) => r.grade === grade)) }));
+}
 
 export function summarizeReplay(profile: LabProfile, results: LabTradeResult[]): LabBacktestSummary {
   const rs = results.map((r) => r.grossR);
