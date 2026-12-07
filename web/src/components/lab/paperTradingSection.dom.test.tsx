@@ -78,14 +78,15 @@ describe("PaperTrading section page profile isolation", () => {
     const defHtml = renderToStaticMarkup(await PaperTradingPage({
       searchParams: Promise.resolve({}),
     }));
-    assert.ok(defHtml.includes("1,00,000"));
+    assert.ok(defHtml.includes("₹1,00,000"), "exec-v1 capital card shows ₹1,00,000");
+    assert.ok(!defHtml.includes("₹0,000"), "capital never renders as ₹0,000");
     assert.ok(defHtml.includes("Open Positions (1)"));
     assert.ok(!defHtml.includes("5m Candle Lab</span>"));
 
     const labHtml = renderToStaticMarkup(await PaperTradingPage({
       searchParams: Promise.resolve({ profile: "lab-candle-5m" }),
     }));
-    assert.ok(labHtml.includes("5,00,000"));
+    assert.ok(labHtml.includes("₹5,00,000"), "lab capital card shows ₹5,00,000");
     assert.ok(labHtml.includes("Open Positions (1)"));
     assert.ok(labHtml.includes("5m Candle Lab"));
 
