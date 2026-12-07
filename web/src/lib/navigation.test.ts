@@ -25,7 +25,7 @@ function pageRoutes(dir: string, prefix = ""): string[] {
 
 test("the daily workflow comes first, in a fixed order", () => {
   assert.deepEqual(PRIMARY_NAV.map((item) => item.href), [
-    "/", "/opportunities", "/paper-trading", "/opportunity-journal", "/readiness", "/long-term", "/saved-picks", "/settings",
+    "/", "/opportunities", "/paper-trading", "/opportunity-journal", "/readiness", "/long-term", "/mutual-funds", "/saved-picks", "/settings",
   ]);
 });
 

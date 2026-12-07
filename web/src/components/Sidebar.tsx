@@ -5,13 +5,13 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   Activity, BarChart3, BookOpen, BookmarkCheck, Bug, CandlestickChart, ChevronDown, ClipboardList, FlaskConical, Gauge, History,
-  Layers, LayoutDashboard, Menu, Microscope, Newspaper, Settings, ShieldCheck, Table2, Target, TrendingUp, X, type LucideIcon,
+  Layers, LayoutDashboard, Menu, Microscope, Newspaper, PiggyBank, Settings, ShieldCheck, Table2, Target, TrendingUp, X, type LucideIcon,
 } from "lucide-react";
 import { ADVANCED_NAV, isAdvancedRoute, PRIMARY_NAV, type NavIcon, type NavItem } from "@/lib/navigation";
 
 const ICONS: Record<NavIcon, LucideIcon> = {
   overview: LayoutDashboard, opportunities: Target, paper: BookOpen, journal: ClipboardList, readiness: ShieldCheck,
-  longTerm: TrendingUp, saved: BookmarkCheck, settings: Settings,
+  longTerm: TrendingUp, mutualFunds: PiggyBank, saved: BookmarkCheck, settings: Settings,
   market: Activity, chain: Table2, strategies: Layers, recommendations: Target, recommendationDebug: Bug, backtest: FlaskConical,
   walkForward: Activity, performance: BarChart3, news: Newspaper, audit: ShieldCheck, optionsResearch: Microscope,
   strategyPerformance: BarChart3, strategyValidation: CandlestickChart, strategyEvidence: ShieldCheck, stockV2: CandlestickChart,

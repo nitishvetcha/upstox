@@ -4,7 +4,7 @@ export type NavIcon =
   | "overview" | "opportunities" | "paper" | "journal" | "readiness" | "longTerm" | "saved" | "settings"
   | "market" | "chain" | "strategies" | "recommendations" | "recommendationDebug" | "backtest" | "walkForward"
   | "performance" | "news" | "audit" | "optionsResearch" | "strategyPerformance" | "strategyValidation"
-  | "strategyEvidence" | "stockV2" | "optionsEngine" | "marketHistory" | "optionHistory" | "systemHealth";
+  | "strategyEvidence" | "stockV2" | "optionsEngine" | "marketHistory" | "optionHistory" | "systemHealth" | "mutualFunds";
 
 export interface NavItem {
   href: string;
@@ -19,6 +19,7 @@ export const PRIMARY_NAV: readonly NavItem[] = [
   { href: "/opportunity-journal", title: "Opportunity Journal", icon: "journal" },
   { href: "/readiness", title: "Strategy Readiness", icon: "readiness" },
   { href: "/long-term", title: "Long-Term Stocks", icon: "longTerm" },
+  { href: "/mutual-funds", title: "Mutual Funds", icon: "mutualFunds" },
   { href: "/saved-picks", title: "Saved Picks", icon: "saved" },
   { href: "/settings", title: "Settings", icon: "settings" },
 ];
