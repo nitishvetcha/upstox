@@ -18,7 +18,7 @@ function fund(code: number, name: string, score: number | null, category: string
   return {
     schemeCode: code, schemeName: name, category, plan: /\bdirect\b/i.test(name) ? "DIRECT" : /\bregular\b/i.test(name) ? "REGULAR" : "UNKNOWN",
     latestNav: 10, latestNavDate: "2024-10-01", navChange: null, historyYears: 5.8, cagr1y: null, cagr3y: null, cagr5y: null, cagr10y: null,
-    annualReturns: [], gross: [], rolling3y: null, rollingAboveRiskFreeShare: null, maxDrawdown: null, volatility: null,
+    annualReturns: [], gross: [], rolling3y: null, rollingBeatShare: null, maxDrawdown: null, volatility: null,
     consistencyScore: score, consistencyParts: null,
   };
 }

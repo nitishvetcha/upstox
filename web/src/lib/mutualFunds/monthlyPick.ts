@@ -1,28 +1,46 @@
-// Monthly #1 Mutual Fund Pick: deterministic selection from the curated Direct-Growth watchlist, the Telegram text, and a
+// Monthly Mutual Fund Picks: two deterministic picks from the curated Direct-Growth watchlist, the Telegram text, and a
 // once-per-month send. Only the dedupe key is stored (mf-monthly-YYYY-MM). No NAV series is persisted.
 import { istMinutes, istToday } from "../time.ts";
 import { durableIo, type DurableIo } from "../services/durableState.ts";
 import { explainFund, type FundAnalytics } from "./analytics.ts";
 import { optionOf } from "./alternatives.ts";
-import { classifyPlan } from "./schemes.ts";
+import { classifyPlan, MF_WATCHLIST, WHY_CONSERVATIVE_PICK, WHY_EQUITY_PICK, type MfCategory } from "./schemes.ts";
 
 export const MONTHLY_DURABLE = "mf_monthly_markers";
 const MONTHLY_KEEP = 6; // keys kept; one per month, so this is more than half a year
-const DAY_RANGE: [number, number] = [1, 7]; // the pick goes out in the first week of the IST month
+const DAY_RANGE: [number, number] = [1, 7]; // the picks go out in the first week of the IST month
 const WINDOW: [number, number] = [9 * 60 + 30, 9 * 60 + 40]; // 09:30 to 09:39 IST, after the market opens
+
+const EQUITY_BUCKETS: readonly MfCategory[] = ["FLEXI_CAP", "NIFTY_50", "MID_CAP", "SMALL_CAP"];
+const CONSERVATIVE_BUCKETS: readonly MfCategory[] = ["BALANCED_ADVANTAGE"];
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-// Direct-Growth funds with at least three years of NAVs, ranked by Consistency Score. Ties: higher 3Y rolling average,
-// then the smaller maximum drawdown. Null when nothing qualifies.
-export function selectMonthlyTopMutualFund(funds: readonly FundAnalytics[]): FundAnalytics | null {
-  const eligible = funds.filter(
-    (f) => classifyPlan(f.schemeName) === "DIRECT" && optionOf(f.schemeName) === "GROWTH" && f.historyYears >= 3 && f.consistencyScore !== null && f.cagr3y !== null,
-  );
+export interface MonthlyPicks {
+  equity: FundAnalytics | null; // #1 Equity Wealth Pick: Flexi Cap, Nifty 50, Mid Cap or Small Cap
+  conservative: FundAnalytics | null; // #1 Conservative / Lumpsum Parking Pick: Balanced Advantage
+}
+
+const bucketOf = (code: number): MfCategory | undefined => MF_WATCHLIST.find((w) => w.code === code)?.category;
+
+// Direct-Growth, at least three years of NAVs, and a score. Ties: higher 3Y rolling average, then the smaller maximum drawdown.
+function eligible(f: FundAnalytics): boolean {
+  return classifyPlan(f.schemeName) === "DIRECT" && optionOf(f.schemeName) === "GROWTH" && f.historyYears >= 3 && f.consistencyScore !== null && f.cagr3y !== null;
+}
+
+export function selectMonthlyTopMutualFund(funds: readonly FundAnalytics[]): MonthlyPicks {
+  const pool = funds.filter(eligible);
   const rolling = (f: FundAnalytics) => f.rolling3y?.avg ?? -Infinity;
   const drawdown = (f: FundAnalytics) => Math.abs(f.maxDrawdown ?? 1);
-  eligible.sort((a, b) => b.consistencyScore! - a.consistencyScore! || rolling(b) - rolling(a) || drawdown(a) - drawdown(b));
-  return eligible[0] ?? null;
+  const top = (buckets: readonly MfCategory[]) => {
+    const inBucket = pool.filter((f) => {
+      const b = bucketOf(f.schemeCode);
+      return b !== undefined && buckets.includes(b);
+    });
+    inBucket.sort((a, b) => b.consistencyScore! - a.consistencyScore! || rolling(b) - rolling(a) || drawdown(a) - drawdown(b));
+    return inBucket[0] ?? null;
+  };
+  return { equity: top(EQUITY_BUCKETS), conservative: top(CONSERVATIVE_BUCKETS) };
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -33,27 +51,42 @@ export function monthLabel(ymd: string): string {
   return `${MONTHS[Number(ymd.slice(5, 7)) - 1]} ${ymd.slice(0, 4)}`;
 }
 
-// The Telegram text for the pick. `peers` feeds the "Why It Is Better" reasons.
-export function formatMonthlyPick(pick: FundAnalytics, peers: readonly FundAnalytics[], label: string): string {
+// One pick's block: name, score, NAV, returns, gross growth on 3 years, reasons, and when to use it.
+function pickBlock(pick: FundAnalytics, peers: readonly FundAnalytics[], heading: string, note: string): string[] {
   const category = (pick.category ?? "Category not listed").replace(/^(Equity|Hybrid|Other) Scheme - /, "");
   const g3 = pick.gross.find((g) => g.years === 3);
   const lump = g3?.lumpsum ? inr(g3.lumpsum.value) : "n/a";
   const sip = g3?.sip ? `${inr(g3.sip.value)} (Invested ${inr(g3.sip.invested)})` : "n/a";
   return [
-    `🏆 <b>Monthly Top Mutual Fund Pick (${label})</b>`,
-    ``,
+    `<b>${esc(heading)}</b>`,
+    `<i>${esc(note)}</i>`,
     `<b>Fund:</b> ${esc(pick.schemeName)} (Direct · Growth)`,
     `<b>Category:</b> ${esc(category)} | <b>Score:</b> ${pick.consistencyScore}/100`,
     `<b>Latest NAV:</b> ₹${pick.latestNav?.toFixed(4) ?? "n/a"} (${pick.latestNavDate ?? "n/a"})`,
-    ``,
     `<b>Returns &amp; Gross Growth:</b>`,
     `• 1Y: ${pctOf(pick.cagr1y)} | 3Y CAGR: ${pctOf(pick.cagr3y)} | 5Y CAGR: ${pctOf(pick.cagr5y)}`,
     `• ₹1,00,000 One-Time (3Y Gross): ${lump}`,
     `• ₹10,000/mo SIP (3Y Gross): ${sip}`,
-    ``,
     `<b>Why It Is Better:</b>`,
     ...explainFund(pick, peers).map((r, i) => `${i + 1}. ${esc(r)}`),
-  ].join("\n");
+  ];
+}
+
+// The Telegram text for both picks. A missing pick says so rather than disappearing.
+export function formatMonthlyPicks(picks: MonthlyPicks, peers: readonly FundAnalytics[], label: string): string {
+  const lines = [`🏆 <b>Monthly Top Mutual Fund Picks (${label})</b>`, ``];
+  lines.push(
+    ...(picks.equity
+      ? pickBlock(picks.equity, peers, "1. Equity Wealth Pick", WHY_EQUITY_PICK)
+      : ["<b>1. Equity Wealth Pick</b>", "No equity fund qualifies this month."]),
+  );
+  lines.push(``);
+  lines.push(
+    ...(picks.conservative
+      ? pickBlock(picks.conservative, peers, "2. Conservative / Lumpsum Parking Pick", WHY_CONSERVATIVE_PICK)
+      : ["<b>2. Conservative / Lumpsum Parking Pick</b>", "No Balanced Advantage fund qualifies this month."]),
+  );
+  return lines.join("\n");
 }
 
 // Durable record of sent months: one small map, pruned to the most recent keys.
@@ -86,7 +119,7 @@ export interface MonthlyPickDeps {
   io?: DurableIo;
 }
 
-// Sends the month's pick once, in the first week of the IST month, inside the window. A failed send is retried on the
+// Sends the month's picks once, in the first week of the IST month, inside the window. A failed send is retried on the
 // next day's tick, because the month is only marked after the message goes out.
 export async function runMonthlyPick(now: Date, deps: MonthlyPickDeps): Promise<{ sent: boolean; reason: string; key?: string }> {
   const ymd = istToday(now);
@@ -99,12 +132,12 @@ export async function runMonthlyPick(now: Date, deps: MonthlyPickDeps): Promise<
   if (sentMonths.has(key) || (await durableHasMonth(key, io))) return { sent: false, reason: "ALREADY_SENT_THIS_MONTH", key };
 
   const funds = await deps.loadFunds();
-  const pick = selectMonthlyTopMutualFund(funds);
-  if (!pick) return { sent: false, reason: "NO_ELIGIBLE_FUND", key };
+  const picks = selectMonthlyTopMutualFund(funds);
+  if (!picks.equity && !picks.conservative) return { sent: false, reason: "NO_ELIGIBLE_FUND", key };
 
-  const res = await deps.send(formatMonthlyPick(pick, funds, monthLabel(ymd)));
+  const res = await deps.send(formatMonthlyPicks(picks, funds, monthLabel(ymd)));
   if (!res.success) return { sent: false, reason: `SEND_FAILED: ${res.error ?? "unknown"}`, key };
   sentMonths.add(key);
   void persistMonthKey(key, now, io).catch(() => false);
-  return { sent: true, reason: "PICK_SENT", key };
+  return { sent: true, reason: "PICKS_SENT", key };
 }

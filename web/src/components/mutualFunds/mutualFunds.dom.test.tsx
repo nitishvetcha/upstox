@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FundComparisonTable } from "./FundComparisonTable.tsx";
+import { MonthlySpotlight } from "./MonthlySpotlight.tsx";
 import { SipLumpsumPanel } from "./SipLumpsumPanel.tsx";
 import type { FundReport } from "../../lib/mutualFunds/reports.ts";
 
@@ -14,10 +15,10 @@ const fund = (over: Partial<FundReport>): FundReport => ({
   navChange: { abs: 0.42, pct: 0.0044 },
   annualReturns: [{ year: 2026, ret: 0.05 }, { year: 2025, ret: 0.14 }],
   gross: [{ years: 3, lumpsum: { invested: 100000, value: 167000, gainPct: 0.67 }, sip: { invested: 360000, value: 520000, xirr: 0.19 } }],
-  rollingAboveRiskFreeShare: 0.94,
-  rolling3y: { count: 2000, avg: 0.17, min: -0.02, max: 0.34, positiveShare: 0.93 },
+  rollingBeatShare: 0.94,
+  rolling3y: { count: 2000, avg: 0.17, min: -0.02, max: 0.34, median: 0.17, positiveShare: 0.93 },
   maxDrawdown: -0.31, volatility: 0.16, consistencyScore: 72, consistencyParts: null,
-  reasons: ["Beat 6.0% in 94% of 3-year rolling windows"], betterAlternative: null, ...over,
+  reasons: ["Beat 10.0% CAGR in 94% of 3-year rolling windows"], betterAlternative: null, ...over,
 });
 
 test("the comparison table names the best risk-adjusted pick, flags a Regular plan, and shows the Direct badge", () => {
@@ -61,8 +62,20 @@ test("the detail card shows NAV and its day change, year-by-year returns, gross 
   assert.match(html, />2026 YTD: \+5\.00%</);
   assert.match(html, />2025: \+14\.00%</);
   assert.match(html, /₹1,67,000 \(67\.0%\)/);
-  assert.match(html, /Beat 6\.0% in 94% of 3-year rolling windows/);
+  assert.match(html, /Beat 10\.0% CAGR in 94% of 3-year rolling windows/);
   assert.match(html, /Better alternative:/);
   assert.match(html, /\+8 pts/);
   assert.match(html, /₹1,23,456 more gross on ₹10,000\/month SIP over 5 years/);
+});
+
+test("the spotlight shows both picks with their use case, and says so when a pick is missing", () => {
+  const html = renderToStaticMarkup(React.createElement(MonthlySpotlight, {
+    equity: fund({ schemeName: "Mid Fund - Direct Plan - Growth", category: "Equity Scheme - Mid Cap Fund", consistencyScore: 84 }),
+    conservative: null,
+  }));
+  assert.match(html, /#1 Equity Wealth Pick/);
+  assert.match(html, /Score 84\/100/);
+  assert.match(html, /5-year-plus SIP/);
+  assert.match(html, /#1 Conservative \/ Lumpsum Parking Pick/);
+  assert.match(html, /No fund qualifies this month/);
 });

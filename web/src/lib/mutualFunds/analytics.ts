@@ -1,9 +1,14 @@
-// Per-fund research figures, gross growth and the Consistency Score (0-100). Pure.
+// Per-fund research figures, gross growth and the 0-100 Consistency Score. Pure.
 import { calendarYearReturns, dayChange, annualisedVolatility, maxDrawdown, rollingShareAbove, rollingThreeYear, trailingCagr, yearsBetween, type NavPoint, type RollingStats, type YearReturn } from "./nav.ts";
 import { classifyPlan, type MfPlan } from "./schemes.ts";
 import { simulatePlan } from "./simulate.ts";
 
-export const RISK_FREE_RATE = 0.06; // assumed, for the risk-adjusted part of the score
+// Score benchmarks. Equity compounding is judged against an equity hurdle, not a debt rate, so a hybrid fund is not
+// rewarded for low volatility alone.
+export const EQUITY_HURDLE = 0.12; // return benchmark for the return-and-alpha part
+export const ROLLING_BEAT_HURDLE = 0.1; // a 3-year window counts as a beat when its CAGR is above this
+export const ALPHA_BAND = 0.06; // return part scores 0 at hurdle minus 6 points, full at hurdle plus 6 points
+export const SCORE_WEIGHTS = { returnAlpha: 50, rollingBeat: 30, drawdown: 20 } as const;
 export const LUMPSUM_AMOUNT = 100_000; // gross growth is shown for ₹1,00,000 one-time ...
 export const SIP_AMOUNT = 10_000; // ... and for ₹10,000 a month
 export const GROSS_YEARS = [1, 3, 5, 10] as const;
@@ -14,10 +19,11 @@ export interface SchemeMeta {
   scheme_category: string | null;
 }
 
+// Each part is 0-1. The score is the weighted sum of the three parts.
 export interface ConsistencyParts {
-  rollingPositiveShare: number; // share of 3-year windows with a positive CAGR
-  riskAdjusted: number; // (3Y CAGR - risk-free) / volatility, clamped to 0-1
-  drawdownResilience: number; // 1 at no drawdown, 0 at a 50% fall or worse
+  returnAlpha: number; // 3Y and 5Y CAGR and the 3Y rolling median, each against the equity hurdle
+  rollingBeatShare: number; // share of 3-year rolling windows whose CAGR beat ROLLING_BEAT_HURDLE
+  drawdownResilience: number; // shallowest fall in the category scores 1, deepest scores 0
 }
 
 export interface GrossHorizon {
@@ -42,7 +48,7 @@ export interface FundAnalytics {
   annualReturns: YearReturn[];
   gross: GrossHorizon[];
   rolling3y: RollingStats | null;
-  rollingAboveRiskFreeShare: number | null;
+  rollingBeatShare: number | null;
   maxDrawdown: number | null;
   volatility: number | null;
   consistencyScore: number | null;
@@ -51,21 +57,67 @@ export interface FundAnalytics {
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
-// Equal thirds: how often 3-year returns were positive, risk-adjusted return, and how little the fund fell.
-export function consistency(
-  rolling: RollingStats | null,
-  cagr3y: number | null,
-  vol: number | null,
-  mdd: number | null,
-): { score: number | null; parts: ConsistencyParts | null } {
-  if (!rolling || cagr3y === null || vol === null || !(vol > 0) || mdd === null) return { score: null, parts: null };
-  const parts: ConsistencyParts = {
-    rollingPositiveShare: rolling.positiveShare,
-    riskAdjusted: clamp01((cagr3y - RISK_FREE_RATE) / vol),
-    drawdownResilience: clamp01(1 - Math.abs(mdd) / 0.5),
-  };
-  const mean = (parts.rollingPositiveShare + parts.riskAdjusted + parts.drawdownResilience) / 3;
-  return { score: Math.round(mean * 100), parts };
+// Return and alpha: each available CAGR scored against the hurdle, then averaged. Null with no CAGR at all.
+export function returnAlphaPart(values: readonly (number | null)[]): number | null {
+  const present = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  if (present.length === 0) return null;
+  const parts = present.map((v) => clamp01((v - EQUITY_HURDLE + ALPHA_BAND) / (2 * ALPHA_BAND)));
+  return parts.reduce((a, b) => a + b, 0) / parts.length;
+}
+
+// Drawdown with no category to compare against: 1 at no fall, 0 at a 50% fall or worse.
+export const absoluteResilience = (mdd: number) => clamp01(1 - Math.abs(mdd) / 0.5);
+
+// Drawdown against the category: 1 for the shallowest fall among the category's funds, 0 for the deepest.
+// Null when the fund has fewer than two comparable funds in its category, so the caller falls back to the absolute scale.
+export function relativeResilience(
+  f: { schemeCode: number; category: string | null; maxDrawdown: number | null },
+  peers: readonly { schemeCode: number; category: string | null; maxDrawdown: number | null }[],
+): number | null {
+  if (f.maxDrawdown === null) return null;
+  const same = peers.filter((p) => p.category === f.category && p.maxDrawdown !== null);
+  if (!same.some((p) => p.schemeCode === f.schemeCode)) same.push(f);
+  if (same.length < 2) return null;
+  const falls = same.map((p) => Math.abs(p.maxDrawdown!));
+  const worst = Math.max(...falls);
+  const best = Math.min(...falls);
+  if (worst - best < 1e-9) return 1;
+  return clamp01((worst - Math.abs(f.maxDrawdown)) / (worst - best));
+}
+
+export function consistency(c: {
+  cagr3y: number | null;
+  cagr5y: number | null;
+  rollingMedian: number | null;
+  rollingBeatShare: number | null;
+  drawdownResilience: number | null;
+}): { score: number | null; parts: ConsistencyParts | null } {
+  if (c.cagr3y === null || c.rollingBeatShare === null || c.drawdownResilience === null) return { score: null, parts: null };
+  const returnAlpha = returnAlphaPart([c.cagr3y, c.cagr5y, c.rollingMedian]);
+  if (returnAlpha === null) return { score: null, parts: null };
+  const parts: ConsistencyParts = { returnAlpha, rollingBeatShare: c.rollingBeatShare, drawdownResilience: c.drawdownResilience };
+  const score = Math.round(
+    SCORE_WEIGHTS.returnAlpha * parts.returnAlpha + SCORE_WEIGHTS.rollingBeat * parts.rollingBeatShare + SCORE_WEIGHTS.drawdown * parts.drawdownResilience,
+  );
+  return { score, parts };
+}
+
+// Recomputes the score with a given drawdown resilience; null means the absolute scale.
+export function withDrawdownResilience(f: FundAnalytics, resilience: number | null): FundAnalytics {
+  const drawdownResilience = resilience ?? (f.maxDrawdown === null ? null : absoluteResilience(f.maxDrawdown));
+  const { score, parts } = consistency({
+    cagr3y: f.cagr3y,
+    cagr5y: f.cagr5y,
+    rollingMedian: f.rolling3y?.median ?? null,
+    rollingBeatShare: f.rollingBeatShare,
+    drawdownResilience,
+  });
+  return { ...f, consistencyScore: score, consistencyParts: parts };
+}
+
+// Scores every fund against its own category's drawdowns. Use on a full peer set (the watchlist), not on one fund.
+export function withCategoryScores(funds: readonly FundAnalytics[]): FundAnalytics[] {
+  return funds.map((f) => withDrawdownResilience(f, relativeResilience(f, funds)));
 }
 
 // Gross growth: what ₹1,00,000 one-time and ₹10,000 a month grew to over each horizon, before tax. Null where history is short.
@@ -84,12 +136,7 @@ function grossHorizons(series: readonly NavPoint[]): GrossHorizon[] {
 
 export function analyseFund(meta: SchemeMeta, series: readonly NavPoint[]): FundAnalytics {
   const last = series[series.length - 1];
-  const rolling = rollingThreeYear(series);
-  const cagr3y = trailingCagr(series, 3);
-  const vol = annualisedVolatility(series);
-  const mdd = maxDrawdown(series);
-  const { score, parts } = consistency(rolling, cagr3y, vol, mdd);
-  return {
+  const base: FundAnalytics = {
     schemeCode: meta.scheme_code,
     schemeName: meta.scheme_name,
     category: meta.scheme_category,
@@ -99,31 +146,33 @@ export function analyseFund(meta: SchemeMeta, series: readonly NavPoint[]): Fund
     navChange: dayChange(series),
     historyYears: series.length > 1 ? yearsBetween(series[0]!.date, last!.date) : 0,
     cagr1y: trailingCagr(series, 1),
-    cagr3y,
+    cagr3y: trailingCagr(series, 3),
     cagr5y: trailingCagr(series, 5),
     cagr10y: trailingCagr(series, 10),
     annualReturns: calendarYearReturns(series, 6),
     gross: grossHorizons(series),
-    rolling3y: rolling,
-    rollingAboveRiskFreeShare: rollingShareAbove(series, RISK_FREE_RATE),
-    maxDrawdown: mdd,
-    volatility: vol,
-    consistencyScore: score,
-    consistencyParts: parts,
+    rolling3y: rollingThreeYear(series),
+    rollingBeatShare: rollingShareAbove(series, ROLLING_BEAT_HURDLE),
+    maxDrawdown: maxDrawdown(series),
+    volatility: annualisedVolatility(series),
+    consistencyScore: null,
+    consistencyParts: null,
   };
+  return withDrawdownResilience(base, null);
 }
 
 const p1 = (x: number) => `${(x * 100).toFixed(1)}%`;
 
-// Up to three data-backed reasons. `peers` lets the drawdown reason say "shallowest in category" when it holds.
+// Up to three reasons, each quoting the exact metric the score uses. `peers` lets the drawdown reason say "shallowest in category".
 export function explainFund(f: FundAnalytics, peers: readonly FundAnalytics[] = []): string[] {
   const out: string[] = [];
-  if (f.rollingAboveRiskFreeShare !== null) out.push(`Beat ${p1(RISK_FREE_RATE)} in ${Math.round(f.rollingAboveRiskFreeShare * 100)}% of 3-year rolling windows`);
-  if (f.cagr3y !== null && f.volatility !== null) out.push(`3-year CAGR ${p1(f.cagr3y)} on ${p1(f.volatility)} annual volatility`);
+  if (f.cagr3y !== null) {
+    out.push(`3-year CAGR ${p1(f.cagr3y)} against the ${p1(EQUITY_HURDLE)} equity hurdle${f.cagr5y !== null ? `; 5-year ${p1(f.cagr5y)}` : ""}`);
+  }
+  if (f.rollingBeatShare !== null) out.push(`Beat ${p1(ROLLING_BEAT_HURDLE)} CAGR in ${Math.round(f.rollingBeatShare * 100)}% of 3-year rolling windows`);
   if (f.maxDrawdown !== null) {
-    const sameCategory = peers.filter((p) => p.category === f.category && p.maxDrawdown !== null);
-    const shallowest = sameCategory.length >= 2 && sameCategory.every((p) => p.schemeCode === f.schemeCode || Math.abs(p.maxDrawdown!) >= Math.abs(f.maxDrawdown!));
-    out.push(shallowest ? `Shallowest drawdown in its category (${p1(f.maxDrawdown)})` : `Largest fall from a peak: ${p1(f.maxDrawdown)}`);
+    const shallowest = relativeResilience(f, peers) === 1;
+    out.push(shallowest ? `Shallowest fall in its category: ${p1(f.maxDrawdown)}` : `Largest fall from a peak: ${p1(f.maxDrawdown)}`);
   }
   return out.slice(0, 3);
 }

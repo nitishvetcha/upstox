@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 import { requireOperator } from "@/lib/operatorSession";
 import { rankSearchHits } from "@/lib/mutualFunds/alternatives";
 import { checkCode, mfClient, MfInputError } from "@/lib/mutualFunds/mfapi";
-import { fundReports } from "@/lib/mutualFunds/reports";
+import { fundReports, monthlySpotlight } from "@/lib/mutualFunds/reports";
 import { checkPlan, simulatePlan, type PlanOptions, type TopUpMode } from "@/lib/mutualFunds/simulate";
 
 const MAX_COMPARE = 3;
@@ -53,6 +53,7 @@ export async function GET(request: Request) {
   const p = new URL(request.url).searchParams;
   try {
     if (p.has("q")) return Response.json({ results: rankSearchHits(await mfClient.search(p.get("q") ?? "")) });
+    if (p.has("spotlight")) return Response.json(await monthlySpotlight());
     if (p.has("codes")) {
       const codes = (p.get("codes") ?? "").split(",").filter(Boolean).map((c) => checkCode(Number(c)));
       if (codes.length === 0 || codes.length > MAX_COMPARE) throw new MfInputError(`compare 1 to ${MAX_COMPARE} funds`);

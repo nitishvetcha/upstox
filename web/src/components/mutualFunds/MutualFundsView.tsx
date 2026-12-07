@@ -7,6 +7,7 @@ import type { OptionKind } from "@/lib/mutualFunds/alternatives";
 import { MF_CATEGORY_LABEL, MF_WATCHLIST, type MfCategory, type MfPlan } from "@/lib/mutualFunds/schemes";
 import type { FundReport } from "@/lib/mutualFunds/reports";
 import { FundComparisonTable } from "./FundComparisonTable";
+import { MonthlySpotlight } from "./MonthlySpotlight";
 import { SipLumpsumPanel } from "./SipLumpsumPanel";
 
 const MAX_SELECTED = 3;
@@ -28,6 +29,21 @@ export function MutualFundsView() {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [spotlight, setSpotlight] = useState<{ equity: FundReport | null; conservative: FundReport | null } | null>(null);
+
+  // This month's two picks: one request on load, not polled.
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/mutual-funds?spotlight=1", { cache: "no-store" })
+      .then(async (res) => (res.ok ? ((await res.json()) as { equity: FundReport | null; conservative: FundReport | null }) : null))
+      .then((body) => {
+        if (!cancelled && body) setSpotlight(body);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (selected.length === 0) {
@@ -86,6 +102,7 @@ export function MutualFundsView() {
 
   return (
     <div className="space-y-4">
+      {spotlight && <MonthlySpotlight equity={spotlight.equity} conservative={spotlight.conservative} />}
       <Card className="p-4">
         <SectionTitle hint={`Pick up to ${MAX_SELECTED} funds to compare.`}>Choose funds</SectionTitle>
         <div className="space-y-3">

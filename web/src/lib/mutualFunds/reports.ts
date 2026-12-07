@@ -1,7 +1,8 @@
-// Loads NAV history through the bounded in-memory cache and turns it into the figures the page and the monthly pick use.
+// Loads NAV history through the bounded in-memory cache and turns it into the figures the page and the monthly picks use.
 // The raw series stays here; only derived figures leave this module.
-import { analyseFund, explainFund, type FundAnalytics } from "./analytics.ts";
+import { analyseFund, explainFund, relativeResilience, withCategoryScores, withDrawdownResilience, type FundAnalytics } from "./analytics.ts";
 import { findBetterAlternative, type BetterAlternative, type Candidate } from "./alternatives.ts";
+import { selectMonthlyTopMutualFund } from "./monthlyPick.ts";
 import { mfClient } from "./mfapi.ts";
 import { MF_WATCHLIST } from "./schemes.ts";
 
@@ -10,7 +11,8 @@ export interface FundReport extends FundAnalytics {
   betterAlternative: BetterAlternative | null;
 }
 
-// The curated watchlist. A fund that fails to load is left out rather than failing the whole page.
+// The curated watchlist, scored against each fund's own category. A fund that fails to load is left out rather than
+// failing the whole page.
 export async function loadWatchlist(): Promise<Candidate[]> {
   const settled = await Promise.allSettled(
     MF_WATCHLIST.map(async (w) => {
@@ -18,10 +20,13 @@ export async function loadWatchlist(): Promise<Candidate[]> {
       return { fund: analyseFund(h.meta, h.series), series: h.series };
     }),
   );
-  return settled.flatMap((s) => (s.status === "fulfilled" ? [s.value] : []));
+  const loaded = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value] : []));
+  const scored = withCategoryScores(loaded.map((c) => c.fund));
+  return loaded.map((c, i) => ({ fund: scored[i]!, series: c.series }));
 }
 
-// Full figures for each requested scheme code, with its reasons and, where one exists, a better Direct-Growth alternative.
+// Full figures for each requested scheme code, scored against the watchlist peers in its category, with its reasons and,
+// where one exists, a better Direct-Growth alternative.
 export async function fundReports(codes: readonly number[]): Promise<FundReport[]> {
   const pool = await loadWatchlist();
   const peers = pool.map((c) => c.fund);
@@ -31,9 +36,21 @@ export async function fundReports(codes: readonly number[]): Promise<FundReport[
       return { fund: analyseFund(h.meta, h.series), series: h.series };
     }),
   );
-  return targets.map((t) => ({
-    ...t.fund,
-    reasons: explainFund(t.fund, peers),
-    betterAlternative: findBetterAlternative(t.fund, t.series, pool),
-  }));
+  return targets.map((t) => {
+    const fund = withDrawdownResilience(t.fund, relativeResilience(t.fund, peers));
+    return { ...fund, reasons: explainFund(fund, peers), betterAlternative: findBetterAlternative(fund, t.series, pool) };
+  });
+}
+
+export interface MonthlySpotlight {
+  equity: FundReport | null; // #1 Equity Wealth Pick
+  conservative: FundReport | null; // #1 Conservative / Lumpsum Parking Pick
+}
+
+// The two monthly picks, as the page shows them. No alternative: the spotlight is about the pick itself.
+export async function monthlySpotlight(): Promise<MonthlySpotlight> {
+  const funds = (await loadWatchlist()).map((c) => c.fund);
+  const picks = selectMonthlyTopMutualFund(funds);
+  const report = (f: FundAnalytics | null): FundReport | null => (f ? { ...f, reasons: explainFund(f, funds), betterAlternative: null } : null);
+  return { equity: report(picks.equity), conservative: report(picks.conservative) };
 }

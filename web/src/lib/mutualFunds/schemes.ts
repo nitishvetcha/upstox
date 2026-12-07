@@ -23,16 +23,20 @@ export const MF_WATCHLIST: readonly WatchlistFund[] = [
   { code: 148990, name: "ICICI Prudential Flexi Cap Fund - Direct Growth", category: "FLEXI_CAP" },
   { code: 149094, name: "Nippon India Flexi Cap Fund - Direct Growth", category: "FLEXI_CAP" },
   { code: 120716, name: "UTI Nifty 50 Index Fund - Direct Growth", category: "NIFTY_50" },
-  { code: 148360, name: "L&T Nifty 50 Index Fund - Direct Growth", category: "NIFTY_50" },
-  { code: 153529, name: "Angel One Nifty 50 Index Fund - Direct Growth", category: "NIFTY_50" }, // short history: only 1Y is available
+  { code: 119063, name: "HDFC Nifty 50 Index Fund - Direct Growth", category: "NIFTY_50" },
+  { code: 120620, name: "ICICI Prudential Nifty 50 Index Fund - Direct Growth", category: "NIFTY_50" },
   { code: 119807, name: "L&T Mid Cap Fund - Direct Growth", category: "MID_CAP" },
-  { code: 149154, name: "HSBC Mid Cap Fund - Direct Growth", category: "MID_CAP" },
+  { code: 120002, name: "BNP Paribas Mid Cap Fund - Direct Growth", category: "MID_CAP" },
   { code: 118778, name: "Nippon India Small Cap Fund - Direct Growth", category: "SMALL_CAP" },
-  { code: 120077, name: "HSBC Small Cap Fund - Direct Growth", category: "SMALL_CAP" },
+  { code: 120164, name: "Kotak Small Cap Fund - Direct Growth", category: "SMALL_CAP" },
   { code: 120377, name: "ICICI Prudential Balanced Advantage Fund - Direct Growth", category: "BALANCED_ADVANTAGE" },
   { code: 149134, name: "SBI Balanced Advantage Fund - Direct Growth", category: "BALANCED_ADVANTAGE" },
   { code: 119298, name: "L&T Balanced Advantage Fund - Direct Growth", category: "BALANCED_ADVANTAGE" },
 ];
+
+// When to use each monthly pick. Shared by the Telegram text and the /mutual-funds spotlight.
+export const WHY_EQUITY_PICK = "Best for a 5-year-plus SIP: equity compounds faster, and this fund leads the equity funds on return, rolling consistency and drawdown.";
+export const WHY_CONSERVATIVE_PICK = "Use for a one-time lumpsum you want to park for a shorter time: lower equity exposure cushions falls, but it lags equity over 5+ years.";
 
 // Plan is read from the scheme name the registry publishes. A Regular plan carries a higher expense ratio.
 export function classifyPlan(schemeName: string): MfPlan {

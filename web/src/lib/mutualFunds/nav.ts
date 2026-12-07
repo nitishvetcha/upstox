@@ -85,6 +85,7 @@ export interface RollingStats {
   avg: number;
   min: number;
   max: number;
+  median: number; // median 3-year CAGR across windows
   positiveShare: number; // share of 3-year windows that ended with a positive CAGR
 }
 
@@ -137,11 +138,14 @@ export function rollingThreeYear(series: readonly NavPoint[]): RollingStats | nu
   const values = rollingWindowCagrs(series);
   if (values.length === 0) return null;
   const sum = values.reduce((a, b) => a + b, 0);
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
   return {
     count: values.length,
     avg: sum / values.length,
-    min: Math.min(...values),
-    max: Math.max(...values),
+    min: sorted[0]!,
+    max: sorted[sorted.length - 1]!,
+    median: sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2,
     positiveShare: values.filter((v) => v > 0).length / values.length,
   };
 }
