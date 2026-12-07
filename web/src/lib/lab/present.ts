@@ -1,8 +1,9 @@
 // Strategy Lab presentation: labels, badges, the profile filter and the chart model. Pure, so server pages and the
 // client chart share one implementation. Chart prices are the underlying's; the option premium stays in text.
 import type { Candle } from "../types.ts";
-import { runningVwap } from "./bars.ts";
-import { isLabProfile, LAB_RULES, profileOf, type LabPatternName, type LabProfile, type StrategyProfile } from "./profiles.ts";
+import { istMinute, runningVwap } from "./bars.ts";
+import { ENTRY_CUTOFF_MIN } from "./candle5m.ts";
+import { isLabProfile, LAB_ACCOUNT_CAPITAL, LAB_RULES, profileOf, type LabPatternName, type LabProfile, type LabSizing, type StrategyProfile } from "./profiles.ts";
 
 export const PATTERN_LABEL: Record<LabPatternName, string> = {
   ORB_5M_BREAKOUT: "ORB Breakout",
@@ -44,6 +45,25 @@ export function recordBadge(record: {
   if (!isLabProfile(profile)) return null;
   const pattern = record.labMeta?.patternName;
   return pattern ? `${SHORT_PROFILE[profile]} · ${PATTERN_LABEL[pattern]}` : SHORT_PROFILE[profile];
+}
+
+// The risk a lab card is sized against: 1% of the lab capital (₹5,000).
+export const LAB_PER_TRADE_RISK = LAB_ACCOUNT_CAPITAL * 0.01;
+
+const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+
+// "2 lots · qty 130 · risk ₹4,870 of ₹5,000", or why no whole lot fits. Null sizing: the record predates sizing.
+export function sizingText(sizing: LabSizing | null | undefined): string {
+  if (!sizing) return "Sizing not recorded";
+  if (sizing.lots < 1) return `No whole lot fits ${inr(LAB_PER_TRADE_RISK)}: one lot risks ${inr(sizing.oneLotRiskRupees)}`;
+  return `${sizing.lots} lot${sizing.lots === 1 ? "" : "s"} · qty ${sizing.quantity} · risk ${inr(sizing.riskRupees)} of ${inr(LAB_PER_TRADE_RISK)}`;
+}
+
+// Shown on the 5m section after the 13:30 IST entry cutoff, so a quiet 5m section never looks broken.
+export function candleCutoffNote(now: Date): string | null {
+  return istMinute(now.toISOString()) >= ENTRY_CUTOFF_MIN
+    ? "New 5m entries paused after 13:30 IST — active trades still managed until 15:15 IST"
+    : null;
 }
 
 export interface ChartModel {

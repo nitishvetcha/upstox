@@ -19,6 +19,9 @@ function pnlText(n: number | null | undefined): string {
 }
 const pnlTone = (n: number | null | undefined) => ((n ?? 0) >= 0 ? "text-emerald-400" : "text-red-400");
 const rrText = (n: number | null | undefined) => (finite(n) ? `${n.toFixed(2)}×` : "—");
+// Lots, quantity and the rupee risk the trade was opened with, e.g. "2 lots · 130 qty · ₹4,870 risk".
+const sizeText = (t: PaperTrade) =>
+  `${t.lots} lot${t.lots === 1 ? "" : "s"} · ${t.quantity} qty · ${rupees(t.riskAmount)} risk`;
 
 // One tone per exit family: target good, stop bad, breakeven protective, timed and square-off exits neutral.
 const EXIT_TONE: Record<ExitReason, string> = {
@@ -131,6 +134,7 @@ export function PaperTradingView({ title, filter }: { title: string; filter: Pro
                   <th className={`${TH} text-right`}>Stop</th>
                   <th className={`${TH} text-right`}>T1 / T2</th>
                   <th className={`${TH} text-right`}>R:R</th>
+                  <th className={`${TH} text-right`}>Size / risk</th>
                   <th className={`${TH} text-right`}>Unrealized (net)</th>
                 </tr>
               </thead>
@@ -146,6 +150,7 @@ export function PaperTradingView({ title, filter }: { title: string; filter: Pro
                     <td className="p-2 text-right font-mono text-red-400">{numText(t.stopLoss)}</td>
                     <td className="p-2 text-right font-mono text-emerald-400">{`${numText(t.target1)} / ${numText(t.target2)}`}</td>
                     <td className="p-2 text-right font-mono text-zinc-300">{rrText(t.riskReward)}</td>
+                    <td className="p-2 text-right font-mono text-zinc-300">{sizeText(t)}</td>
                     <td className={`p-2 text-right font-mono font-semibold ${pnlTone(t.unrealizedPnL)}`}>{pnlText(t.unrealizedPnL)}</td>
                   </tr>
                 ))}

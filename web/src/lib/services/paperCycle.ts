@@ -14,7 +14,7 @@ import { logEvent } from "../ops/structuredLog.ts";
 import { recordPremiumObservations, tradeObservations } from "../lab/premiumObservations.ts";
 import { commodityMarketStatus, istMinutes, istToday, isFullExchangeHoliday, marketStatus, MCX_REGULAR_SESSION } from "../time.ts";
 import type { PaperTrade } from "../paperTypes.ts";
-import type { UnderlyingId } from "../types.ts";
+import type { Snapshot, UnderlyingId } from "../types.ts";
 import { getSnapshot } from "./market.ts";
 import { isCommodityId, isUnderlyingId } from "./instrumentRegistry.ts";
 import { runOpenFlow } from "./paperOpportunityOpenFlow.ts";
@@ -327,6 +327,16 @@ export function runPaperCycle(now: Date = new Date(), deps: PaperCycleDeps = def
   return inFlight;
 }
 
+// One compact premium row per option leg of each open lab trade on this underlying. Local file only, never the ledger or
+// the Supabase checkpoint, and best-effort: a write fault is logged and the cycle carries on.
+export function observeLabTradePremiums(snapshot: Snapshot, underlying: string, trades: PaperTrade[], now: Date): void {
+  try {
+    recordPremiumObservations(tradeObservations(snapshot, underlying, trades, now), now);
+  } catch (err) {
+    logEvent("warn", "lab_premium_trade_record_failed", { underlying, error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
 export function defaultPaperCycleDeps(): PaperCycleDeps {
   const operator = { authorization: `Bearer ${process.env.OPERATOR_TOKEN ?? ""}` };
   return {
@@ -364,12 +374,8 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
       for (const underlying of underlyings) {
         const snap = await getSnapshot(underlying).catch(() => null);
         if (snap) {
-          // Compact premium rows for open lab trades, taken before evaluation so a trade closed this cycle keeps its last quote.
-          try {
-            recordPremiumObservations(tradeObservations(snap, underlying, engine.getTrades(), now), now);
-          } catch (err) {
-            logEvent("warn", "lab_premium_trade_record_failed", { underlying, error: err instanceof Error ? err.message : String(err) });
-          }
+          // Before evaluation, so a lab trade closed this cycle still keeps its last quote.
+          observeLabTradePremiums(snap, underlying, engine.getTrades(), now);
           const result = engine.evaluateOpenTrades(snap, now);
           if (result.ok) {
             evaluated++;

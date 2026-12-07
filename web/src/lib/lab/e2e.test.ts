@@ -287,6 +287,28 @@ describe("Strategy Lab end to end (simulated market session)", () => {
       else process.env.ACCOUNT_CAPITAL = prevCapital;
     }
   });
+
+  it("refuses a strike whose one lot risks more than ₹5,000, and names that limit", async () => {
+    const now = at("09:37");
+    const baseSnap = liveSnapshot(now);
+    const atmStrike = Math.round(baseSnap.spot / 50) * 50;
+    // 400 premium on a 65-lot: the 25% stop risks about ₹6,500 a lot, so no whole lot fits the ₹5,000 per-trade limit.
+    const snapshot: Snapshot = {
+      ...baseSnap,
+      lotSize: 65,
+      chain: baseSnap.chain.map((r) =>
+        r.strike === atmStrike
+          ? { ...r, call: { ...r.call, ltp: 400, bid: 399.5, ask: 400, instrumentKey: r.call.instrumentKey ?? "NSE_FO|TEST_ATM_CE_400" } }
+          : r,
+      ),
+    };
+    const { buildLabAnalysis } = await import("./premium.ts");
+    const analysis = buildLabAnalysis(snapshot, { profile: "lab-candle-5m", direction: "LONG", strike: atmStrike, optionType: "CE" }, now);
+    assert.ok(analysis.plan, "the contract is tradeable, so the refusal comes from sizing");
+    const res = m.paperStore.getPaperTradingEngine().processRecommendation(analysis, now, undefined, { strategyProfile: "lab-candle-5m" });
+    assert.equal(res.created, false);
+    assert.match(res.reason, /^RISK_REJECTED: one lot risks ₹\d+, above the ₹5000 per-trade limit$/);
+  });
 });
 
 // The live entry point: outside market hours, or without a connected Upstox credential, it must record nothing.

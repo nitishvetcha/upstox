@@ -58,8 +58,8 @@ export function scanScalp2m(session: Candle[]): LabSignal[] {
     const volumeRatio = bar.volume !== null && avg !== null && avg > 0 ? bar.volume / avg : null;
     const longTrend = e9 > e21 && bar.close > vwap && rsi >= 54 && rsi <= 76;
     const shortTrend = e9 < e21 && bar.close < vwap && rsi >= 24 && rsi <= 46;
-    const longReasons = confluenceReasons("LONG", rsi, volumeRatio);
-    const shortReasons = confluenceReasons("SHORT", rsi, volumeRatio);
+    const longReasons = confluenceReasons("LONG", rsi, volumeRatio, atr);
+    const shortReasons = confluenceReasons("SHORT", rsi, volumeRatio, atr);
 
     // Momentum: the pair (prev, bar) closes beyond the micro-swing of the SWING_BARS bars that end just before it.
     if (i >= SWING_BARS + 1) {

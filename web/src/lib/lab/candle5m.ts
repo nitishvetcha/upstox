@@ -16,7 +16,7 @@ import type { LabSignal } from "./profiles.ts";
 
 const OR_END = SESSION_OPEN_MIN + 15; // 09:30
 // No new entries from 13:30 IST (decision 2B): the 13:30-15:15 window lost most on the stored history. Open trades are still managed.
-const ENTRY_CUTOFF_MIN = 13 * 60 + 30;
+export const ENTRY_CUTOFF_MIN = 13 * 60 + 30;
 const COOLDOWN_BARS = 4;
 const FRESH_LEVEL_ATR = 0.25;
 const ANTI_CHASE_ATR = 1.5;
@@ -74,8 +74,8 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
     const volumeOk = (min: number, required: boolean) => (bar.volume === null ? !required : volumeRatio !== null && volumeRatio >= min);
     const longTrend = bar.close > vwap && e9 >= e21 && e9 > e9Prev;
     const shortTrend = bar.close < vwap && e9 <= e21 && e9 < e9Prev;
-    const longReasons = confluenceReasons("LONG", rsi, volumeRatio);
-    const shortReasons = confluenceReasons("SHORT", rsi, volumeRatio);
+    const longReasons = confluenceReasons("LONG", rsi, volumeRatio, atr);
+    const shortReasons = confluenceReasons("SHORT", rsi, volumeRatio, atr);
     const body = bodyShare(bar);
 
     // ORB: a fresh cross of the opening range, not already extended beyond the anti-chase distance.

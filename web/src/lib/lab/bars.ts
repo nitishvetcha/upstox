@@ -169,9 +169,9 @@ export function boundStop(direction: "LONG" | "SHORT", structural: number, close
 }
 
 // Short labels for the chart qualities a setup passed. Shown on /opportunities so a reader sees why it qualified.
-export function confluenceReasons(direction: "LONG" | "SHORT", rsi: number, volumeRatio: number | null): string[] {
+export function confluenceReasons(direction: "LONG" | "SHORT", rsi: number, volumeRatio: number | null, atr: number): string[] {
   const up = direction === "LONG";
-  const reasons = [up ? "EMA9>EMA21" : "EMA9<EMA21", up ? "Above VWAP" : "Below VWAP", `RSI ${Math.round(rsi)}`];
+  const reasons = [up ? "EMA9>EMA21" : "EMA9<EMA21", up ? "Above VWAP" : "Below VWAP", `RSI ${Math.round(rsi)}`, `ATR ${atr.toFixed(2)}`];
   if (volumeRatio !== null) reasons.push(`${volumeRatio.toFixed(1)}x Vol`);
   return reasons;
 }

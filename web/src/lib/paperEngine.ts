@@ -447,6 +447,16 @@ export class PaperTradingEngine {
       now,
     );
 
+    if (riskAssessment.allowed && riskAssessment.sizingStatus === "ZERO_LOTS") {
+      // Name the limit that stopped the first lot, so a skipped strike never looks like a silent drop.
+      const perTrade = Math.round(riskConfig.accountCapital * (riskConfig.riskPerTradePercent / 100));
+      const oneLotRisk = Math.round((riskAssessment.fixedCostsInr ?? 0) + (riskAssessment.netRiskPerLot ?? 0));
+      const cause = riskAssessment.maxLotsAllowed < 1
+        ? `one lot risks ₹${oneLotRisk}, above the ₹${perTrade} per-trade limit`
+        : `one lot needs ₹${Math.round((riskAssessment.entryFill ?? 0) * riskAssessment.lotSize)} of premium, above the position value limit`;
+      return { created: false, trade: null, reason: `RISK_REJECTED: ${cause}` };
+    }
+
     if (!riskAssessment.allowed || riskAssessment.portfolioAllowed === false) {
       const reason = `RISK_REJECTED: ${riskAssessment.humanReasons[0] ?? riskAssessment.portfolioHumanReasons?.[0] ?? riskAssessment.reasons[0] ?? "Portfolio risk limit reached"}`;
       return { created: false, trade: null, reason };

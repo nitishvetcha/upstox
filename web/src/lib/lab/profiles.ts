@@ -106,6 +106,17 @@ export interface LabSignal {
   reasons?: string[];                 // chart qualities the setup passed, e.g. "EMA9>EMA21", "RSI 61"
 }
 
+// Position sizing planned at signal time with the lab's ₹5,00,000 / 1% rule, before the fill re-check at open.
+// `oneLotRiskRupees` is set even when no lot fits, so the card can say why.
+export interface LabSizing {
+  lots: number;
+  quantity: number;
+  lotSize: number;
+  riskRupees: number;             // total planned risk for `lots`; 0 when no lot fits
+  oneLotRiskRupees: number;       // stop loss on one lot, net of costs
+  status: string;                 // SIZED | ZERO_LOTS | UNCONFIGURED | PORTFOLIO_CONSTRAINED
+}
+
 // Recorded on each lab opportunity so the journal can draw the signal. Every price is on the underlying scale, the same
 // scale as `bars`. The trade's own Entry, Stop and Target 1 are option premium (see the opportunity's entry/stop/target1).
 export interface LabOpportunityMeta {
@@ -120,6 +131,7 @@ export interface LabOpportunityMeta {
   underlyingStop: number;
   underlyingTarget: number;           // entry + targetR x risk on the underlying (1.5R candle, 1.22R scalp)
   volumeSource: "FUTURES" | "NONE";   // index spot carries no volume: the futures contract supplies it
+  sizing?: LabSizing | null;          // absent on records written before sizing was stored
 }
 
 export function profileOf(record: { strategyProfile?: StrategyProfile | null }): StrategyProfile {
@@ -134,6 +146,8 @@ export function labRiskOverride(
   return {
     ...baseOverride,
     accountCapital: LAB_ACCOUNT_CAPITAL,
+    // Pinned, not env-driven: RISK_PER_TRADE_PERCENT must never change the lab's ₹5,000 per-trade risk.
+    riskPerTradePercent: 1,
     // Up to 4 open lab positions, each at most 1% (₹5,000) of the lab capital: open risk can reach 4%.
     maxConcurrentPositions: 4,
     maxOpenRiskPercent: 4,

@@ -10,7 +10,8 @@ import { scanCandle5m } from "./candle5m.ts";
 import { scanScalp2m } from "./scalp2m.ts";
 import { atmRow, buildLabAnalysis } from "./premium.ts";
 import { contractObservation, type PremiumObservation } from "./premiumObservations.ts";
-import { LAB_PROFILES, LAB_RULES, labSignalMaxAgeMs, targetRFor, type LabOpportunityMeta, type LabProfile, type LabSignal } from "./profiles.ts";
+import { evaluateTradeRisk } from "../services/risk/riskService.ts";
+import { LAB_PROFILES, LAB_RULES, labRiskOverride, labSignalMaxAgeMs, targetRFor, type LabOpportunityMeta, type LabProfile, type LabSignal } from "./profiles.ts";
 
 export const LAB_LIVE_INDEXES: UnderlyingId[] = ["nifty", "banknifty"];
 export const LAB_STRATEGY_VERSION = "lab/v2 (2026-12-05)";
@@ -97,6 +98,8 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
           const spread = midSpreadPct(quote.bid, quote.ask);
           const upTo = session.filter((c) => Date.parse(c.timestamp) <= Date.parse(signal.signalTime));
           const risk = Math.abs(signal.entry - signal.stop);
+          // Sizing planned on the lab's own limits, without portfolio state: the open re-checks the portfolio and the fill.
+          const sized = evaluateTradeRisk(plan, snapshot, {}, labRiskOverride(profile), now);
           const meta: LabOpportunityMeta = {
             timeframe: rules.timeframe,
             patternName: signal.patternName,
@@ -109,6 +112,14 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
             underlyingStop: signal.stop,
             underlyingTarget: r2(signal.entry + (signal.direction === "LONG" ? 1 : -1) * targetRFor(profile) * risk),
             volumeSource: upTo.some((c) => c.volume !== null) ? "FUTURES" : "NONE",
+            sizing: {
+              lots: sized.lots,
+              quantity: sized.quantity,
+              lotSize: sized.lotSize,
+              riskRupees: sized.totalRisk,
+              oneLotRiskRupees: Math.round((sized.fixedCostsInr ?? 0) + (sized.netRiskPerLot ?? 0)),
+              status: sized.sizingStatus ?? "UNCONFIGURED",
+            },
           };
           const opportunity = createPaperOpportunity({
             instrumentType: "OPTION",

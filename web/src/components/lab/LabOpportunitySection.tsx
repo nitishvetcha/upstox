@@ -1,6 +1,6 @@
 import { listPaperOpportunities, isFixture, type PaperOpportunity } from "@/lib/services/paperOpportunityStore";
 import { isLabProfile, labRuleSummary, profileOf } from "@/lib/lab/profiles";
-import { chartModel, recordBadge, type ProfileFilter } from "@/lib/lab/present";
+import { candleCutoffNote, chartModel, recordBadge, sizingText, type ProfileFilter } from "@/lib/lab/present";
 import { numText } from "@/lib/displayNumbers";
 import { LabIntradayChart } from "./LabIntradayChart";
 
@@ -14,11 +14,14 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
   );
   const newest = [...records].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, MAX_CARDS);
   const count = records.length > MAX_CARDS ? `newest ${MAX_CARDS} of ${records.length}` : String(records.length);
+  // The 5m section says why it is quiet after its 13:30 IST entry cutoff; active trades are still managed.
+  const cutoffNote = filter === "all" || filter === "lab-candle-5m" ? candleCutoffNote(new Date()) : null;
   return (
     <section aria-label="Strategy Lab recommendations" className="space-y-4">
       <h2 className="text-lg font-semibold text-zinc-100">
         Strategy Lab recommendations <span className="text-sm font-normal text-zinc-500">({count})</span>
       </h2>
+      {cutoffNote && <p role="status" className="rounded-lg border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-sm text-amber-200">{cutoffNote}</p>}
       {newest.length === 0 ? (
         <p className="text-sm text-zinc-500">No lab signals recorded yet.</p>
       ) : (
@@ -64,6 +67,10 @@ function LabCard({ opp }: { opp: PaperOpportunity }) {
       <p className="mt-2 text-xs text-zinc-500">{labRuleSummary(profile)}</p>
       {/* reasons[0] is the pattern line; the rest are the chart qualities the setup passed. */}
       {opp.reasons.length > 1 && <p className="mt-1 text-xs text-sky-300/80">{opp.reasons.slice(1).join(" · ")}</p>}
+      <p className="mt-1 text-xs text-zinc-300">Sizing at signal: {sizingText(opp.labMeta?.sizing)}</p>
+      {opp.lastOpenAttempt && opp.lastOpenAttempt.reasons.length > 0 && (
+        <p className="mt-1 text-xs text-amber-300/90">Last open attempt: {opp.lastOpenAttempt.reasons.join(" · ")}</p>
+      )}
       {opp.labMeta && (
         <LabIntradayChart model={chartModel(opp.labMeta, side, badge)} />
       )}
