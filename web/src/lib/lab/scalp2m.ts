@@ -1,7 +1,8 @@
 // lab-scalp-2m: 2-minute momentum signals for one IST session (pure). Signals repeat through the session, at least 4 bars apart per direction.
-// Trend confluence. LONG: EMA9 > EMA21, close > VWAP, RSI 54-76. SHORT: EMA9 < EMA21, close < VWAP, RSI 24-46.
-//   MOMENTUM_SWING_2M  two strong candles (body >= 60% of range, opposing wick <= 25%) closing beyond the 5-bar swing high (low);
-//                      the break is at most 1.2 ATR past the swing, and the breakout bar's volume is >= 1.2x its 10-bar average when volume is present
+// Trend confluence. LONG: EMA9 > EMA21, RSI 52-78, and close > VWAP when a session VWAP exists. SHORT: EMA9 < EMA21, RSI 22-48, close < VWAP.
+//   MOMENTUM_SWING_2M  two strong candles (body >= 60% of range, opposing wick <= 35%) closing beyond the 5-bar swing high (low);
+//                      the break is at most 1.4 ATR past the swing, and the breakout bar's volume is >= 1.0x its 10-bar average when volume is present
+// VWAP is optional: with no futures volume yet (partial live data) the trend runs on EMA and RSI alone, and the volume check passes.
 // VWAP_RECLAIM_2M is switched off (2026-12 decision 1B): on the stored history it carried most of the profile's loss.
 // Stops are structural, capped at 2 ATR. The option spread gate (bid-ask <= 0.8% of LTP) lives in buildLabAnalysis.
 import type { Candle } from "../types.ts";
@@ -9,11 +10,11 @@ import { averageVolume, boundStop, confluenceReasons, istDate, istMinute, runnin
 import type { LabSignal } from "./profiles.ts";
 
 const STRONG_BODY_SHARE = 0.6;
-const OPPOSING_WICK_MAX = 0.25;
+const OPPOSING_WICK_MAX = 0.35;
 const SWING_BARS = 5;
 const COOLDOWN_BARS = 4;
-const ANTI_CHASE_ATR = 1.2;
-const MOMENTUM_VOLUME = 1.2;
+const ANTI_CHASE_ATR = 1.4;
+const MOMENTUM_VOLUME = 1.0;
 const STOP_CAP_ATR = 2;
 
 // A strong candle in `direction` (1 long, -1 short): the body leads, and the wick against it is small.
@@ -52,14 +53,14 @@ export function scanScalp2m(session: Candle[]): LabSignal[] {
     const rsi = ind.rsi[i] ?? null;
     const e9 = ind.ema9[i] ?? null;
     const e21 = ind.ema21[i] ?? null;
-    if (vwap === null || atr === null || atr <= 0 || rsi === null || e9 === null || e21 === null) continue;
+    if (atr === null || atr <= 0 || rsi === null || e9 === null || e21 === null) continue;
 
     const avg = averageVolume(session, i, 10, 1);
     const volumeRatio = bar.volume !== null && avg !== null && avg > 0 ? bar.volume / avg : null;
-    const longTrend = e9 > e21 && bar.close > vwap && rsi >= 54 && rsi <= 76;
-    const shortTrend = e9 < e21 && bar.close < vwap && rsi >= 24 && rsi <= 46;
-    const longReasons = confluenceReasons("LONG", rsi, volumeRatio, atr);
-    const shortReasons = confluenceReasons("SHORT", rsi, volumeRatio, atr);
+    const longTrend = e9 > e21 && (vwap === null || bar.close > vwap) && rsi >= 52 && rsi <= 78;
+    const shortTrend = e9 < e21 && (vwap === null || bar.close < vwap) && rsi >= 22 && rsi <= 48;
+    const longReasons = confluenceReasons("LONG", rsi, volumeRatio, atr, vwap !== null);
+    const shortReasons = confluenceReasons("SHORT", rsi, volumeRatio, atr, vwap !== null);
 
     // Momentum: the pair (prev, bar) closes beyond the micro-swing of the SWING_BARS bars that end just before it.
     if (i >= SWING_BARS + 1) {

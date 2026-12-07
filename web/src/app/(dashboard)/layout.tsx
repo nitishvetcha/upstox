@@ -24,7 +24,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar tickers={tickers} generatedAt={generatedAt} dataLabel={dataLabel(analyses.map((a) => a.snapshot))} upstoxStatus={token.status} />
-        <main className="flex-1 px-4 py-5 sm:px-6 md:px-8 md:py-7">{children}</main>
+        {/* pb-20 keeps the fixed Change PIN / Sign out buttons (AppChrome, bottom-right) clear of the last table row. */}
+        <main className="flex-1 px-4 pb-20 pt-5 sm:px-6 md:px-8 md:pb-20 md:pt-7">{children}</main>
       </div>
     </div>
   );

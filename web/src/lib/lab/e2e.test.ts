@@ -288,17 +288,17 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     }
   });
 
-  it("refuses a strike whose one lot risks more than ₹5,000, and names that limit", async () => {
+  it("refuses a strike whose one lot risks more than the ₹7,500 one-lot floor, and names that limit", async () => {
     const now = at("09:37");
     const baseSnap = liveSnapshot(now);
     const atmStrike = Math.round(baseSnap.spot / 50) * 50;
-    // 400 premium on a 65-lot: the 25% stop risks about ₹6,500 a lot, so no whole lot fits the ₹5,000 per-trade limit.
+    // 500 premium on a 65-lot: the 25% stop risks about ₹8,100 a lot, above even the ₹7,500 one-lot floor, so it is refused.
     const snapshot: Snapshot = {
       ...baseSnap,
       lotSize: 65,
       chain: baseSnap.chain.map((r) =>
         r.strike === atmStrike
-          ? { ...r, call: { ...r.call, ltp: 400, bid: 399.5, ask: 400, instrumentKey: r.call.instrumentKey ?? "NSE_FO|TEST_ATM_CE_400" } }
+          ? { ...r, call: { ...r.call, ltp: 500, bid: 499.5, ask: 500, instrumentKey: r.call.instrumentKey ?? "NSE_FO|TEST_ATM_CE_500" } }
           : r,
       ),
     };
@@ -307,7 +307,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     assert.ok(analysis.plan, "the contract is tradeable, so the refusal comes from sizing");
     const res = m.paperStore.getPaperTradingEngine().processRecommendation(analysis, now, undefined, { strategyProfile: "lab-candle-5m" });
     assert.equal(res.created, false);
-    assert.match(res.reason, /^RISK_REJECTED: one lot risks ₹\d+, above the ₹5000 per-trade limit$/);
+    assert.match(res.reason, /^RISK_REJECTED: one lot risks ₹\d+, above the ₹7500 one-lot limit$/);
   });
 });
 

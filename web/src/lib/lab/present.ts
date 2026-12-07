@@ -1,9 +1,13 @@
 // Strategy Lab presentation: labels, badges, the profile filter and the chart model. Pure, so server pages and the
 // client chart share one implementation. Chart prices are the underlying's; the option premium stays in text.
 import type { Candle } from "../types.ts";
-import { istMinute, runningVwap } from "./bars.ts";
+import { numText } from "../displayNumbers.ts";
+import { istMinute, runningVwap, SQUARE_OFF_MIN } from "./bars.ts";
 import { ENTRY_CUTOFF_MIN } from "./candle5m.ts";
-import { isLabProfile, LAB_ACCOUNT_CAPITAL, LAB_RULES, profileOf, type LabPatternName, type LabProfile, type LabSizing, type StrategyProfile } from "./profiles.ts";
+import {
+  isLabProfile, LAB_PER_TRADE_RISK, LAB_RULES, LAB_SINGLE_LOT_RISK, profileOf,
+  type LabPatternName, type LabProfile, type LabSizing, type StrategyProfile,
+} from "./profiles.ts";
 
 export const PATTERN_LABEL: Record<LabPatternName, string> = {
   ORB_5M_BREAKOUT: "ORB Breakout",
@@ -47,23 +51,43 @@ export function recordBadge(record: {
   return pattern ? `${SHORT_PROFILE[profile]} · ${PATTERN_LABEL[pattern]}` : SHORT_PROFILE[profile];
 }
 
-// The risk a lab card is sized against: 1% of the lab capital (₹5,000).
-export const LAB_PER_TRADE_RISK = LAB_ACCOUNT_CAPITAL * 0.01;
+export { LAB_PER_TRADE_RISK };
 
 const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 
-// "2 lots · qty 130 · risk ₹4,870 of ₹5,000", or why no whole lot fits. Null sizing: the record predates sizing.
+// The second line under an instrument on the paper-trading screen. A cash stock has no strike or option type: it shows its
+// exchange, never "0 CE". An option shows its strike and side; a record without a leg shows its strategy.
+export function instrumentDetail(trade: { instrumentType?: "OPTION" | "STOCK"; legs?: { strike: number; type: string }[]; strategy: string }): string {
+  if (trade.instrumentType === "STOCK") return "EQ · NSE";
+  const leg = trade.legs?.[0];
+  return leg && leg.strike > 0 ? `${numText(leg.strike, 0)} ${leg.type}` : trade.strategy;
+}
+
+// Minutes after midnight as HH:MM.
+const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+
+// "2 lots · qty 130 · risk ₹4,870 of ₹5,000"; a lone lot over the budget says it used the ₹7,500 floor. Null: predates sizing.
 export function sizingText(sizing: LabSizing | null | undefined): string {
   if (!sizing) return "Sizing not recorded";
   if (sizing.lots < 1) return `No whole lot fits ${inr(LAB_PER_TRADE_RISK)}: one lot risks ${inr(sizing.oneLotRiskRupees)}`;
-  return `${sizing.lots} lot${sizing.lots === 1 ? "" : "s"} · qty ${sizing.quantity} · risk ${inr(sizing.riskRupees)} of ${inr(LAB_PER_TRADE_RISK)}`;
+  const lots = `${sizing.lots} lot${sizing.lots === 1 ? "" : "s"} · qty ${sizing.quantity}`;
+  if (sizing.riskRupees > LAB_PER_TRADE_RISK) return `${lots} · risk ${inr(sizing.riskRupees)} (one-lot floor, max ${inr(LAB_SINGLE_LOT_RISK)})`;
+  return `${lots} · risk ${inr(sizing.riskRupees)} of ${inr(LAB_PER_TRADE_RISK)}`;
 }
 
-// Shown on the 5m section after the 13:30 IST entry cutoff, so a quiet 5m section never looks broken.
+export const CANDLE_ENTRY_CUTOFF_TEXT = `${hhmm(ENTRY_CUTOFF_MIN)} IST`;
+
+// Shown on the 5m section after the 14:15 IST entry cutoff, so a quiet 5m section never looks broken.
 export function candleCutoffNote(now: Date): string | null {
   return istMinute(now.toISOString()) >= ENTRY_CUTOFF_MIN
-    ? "New 5m entries paused after 13:30 IST — active trades still managed until 15:15 IST"
+    ? `New 5m entries paused after ${CANDLE_ENTRY_CUTOFF_TEXT} — active trades still managed until 15:15 IST`
     : null;
+}
+
+// One line at the top of the lab section: when the scanner last ran and until when each profile takes new entries.
+export function scanStatusText(lastScanAt: string | null): string {
+  const last = lastScanAt ? `${hhmm(istMinute(lastScanAt))} IST` : "not yet on this server";
+  return `Last scan ${last} · Active until ${CANDLE_ENTRY_CUTOFF_TEXT} (5m) / ${hhmm(SQUARE_OFF_MIN - 1)} IST (2m)`;
 }
 
 export interface ChartModel {

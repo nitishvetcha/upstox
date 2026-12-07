@@ -12,6 +12,8 @@ export interface RiskConfig {
   minRiskReward: number; // Minimum acceptable R:R ratio for debit strategies (default 1.2)
   minRiskRewardCredit?: number; // Minimum acceptable R:R ratio for credit strategies (default 0.4 per Strategy 11.4)
   maxLotsPerTrade: number; // Hard lot cap per trade
+  // Only when set (lab profiles): if not even one lot fits riskPerTradePercent, one lot may risk up to this % of capital.
+  singleLotRiskPercent?: number;
   optionSlippagePercent: number; // Default adverse slippage (%) when entry/exit values are not set
   entrySlippagePercent: number; // Adverse slippage on the entry fill (%). Assumption, configurable.
   exitSlippagePercent: number; // Adverse slippage on each exit fill, stop and target (%). Assumption, configurable.
@@ -71,6 +73,7 @@ export function getRiskConfig(override?: Partial<RiskConfig>): RiskConfig {
     minRiskReward: override?.minRiskReward ?? DEFAULT_RISK_CONFIG.minRiskReward,
     minRiskRewardCredit: override?.minRiskRewardCredit ?? DEFAULT_RISK_CONFIG.minRiskRewardCredit ?? 0.4,
     maxLotsPerTrade: override?.maxLotsPerTrade ?? DEFAULT_RISK_CONFIG.maxLotsPerTrade,
+    ...(override?.singleLotRiskPercent !== undefined ? { singleLotRiskPercent: override.singleLotRiskPercent } : {}),
     optionSlippagePercent,
     entrySlippagePercent: override?.entrySlippagePercent ?? envEntrySlippage ?? optionSlippagePercent,
     exitSlippagePercent: override?.exitSlippagePercent ?? envExitSlippage ?? optionSlippagePercent,

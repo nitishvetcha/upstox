@@ -450,9 +450,10 @@ export class PaperTradingEngine {
     if (riskAssessment.allowed && riskAssessment.sizingStatus === "ZERO_LOTS") {
       // Name the limit that stopped the first lot, so a skipped strike never looks like a silent drop.
       const perTrade = Math.round(riskConfig.accountCapital * (riskConfig.riskPerTradePercent / 100));
+      const oneLotLimit = riskConfig.singleLotRiskPercent ? Math.round(riskConfig.accountCapital * (riskConfig.singleLotRiskPercent / 100)) : perTrade;
       const oneLotRisk = Math.round((riskAssessment.fixedCostsInr ?? 0) + (riskAssessment.netRiskPerLot ?? 0));
       const cause = riskAssessment.maxLotsAllowed < 1
-        ? `one lot risks ₹${oneLotRisk}, above the ₹${perTrade} per-trade limit`
+        ? `one lot risks ₹${oneLotRisk}, above the ₹${oneLotLimit} ${riskConfig.singleLotRiskPercent ? "one-lot" : "per-trade"} limit`
         : `one lot needs ₹${Math.round((riskAssessment.entryFill ?? 0) * riskAssessment.lotSize)} of premium, above the position value limit`;
       return { created: false, trade: null, reason: `RISK_REJECTED: ${cause}` };
     }
@@ -527,7 +528,10 @@ export class PaperTradingEngine {
     const netRiskPerLotAtFill = realWorstPerUnit * lotSize + variableAtFill;
     const capitalPerLotAtFill = actualCapitalPerUnit * lotSize;
     const remainingOpenRisk = Math.max(0, maxOpenRisk - existingOpenRisk);
-    const lotsByTradeRisk = Math.floor((maxTradeRisk - fixedCharges) / netRiskPerLotAtFill);
+    // Lab one-lot floor, the same rule as riskService: a lone lot may use the single-lot cap when the budget fits none.
+    const singleLotCap = riskConfig.singleLotRiskPercent ? riskConfig.accountCapital * (riskConfig.singleLotRiskPercent / 100) : 0;
+    const lotsByBudget = Math.floor((maxTradeRisk - fixedCharges) / netRiskPerLotAtFill);
+    const lotsByTradeRisk = lotsByBudget < 1 && fixedCharges + netRiskPerLotAtFill <= singleLotCap ? 1 : lotsByBudget;
     const lotsByOpenRisk = Math.floor((remainingOpenRisk - fixedCharges) / netRiskPerLotAtFill);
     const lotsByCapital = Math.floor(maxPositionValue / capitalPerLotAtFill);
     const finalLots = Math.min(lots, lotsByTradeRisk, lotsByOpenRisk, lotsByCapital);

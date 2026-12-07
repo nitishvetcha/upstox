@@ -8,11 +8,14 @@ import {
   getPaperOpportunity,
   isFixture,
 } from "./paperOpportunityStore.ts";
-import { evaluatePaperOpportunity, applyEndOfDay, closeExpiredUnpriced, isMultiDaySwingStrategy } from "./paperOpportunityMonitor.ts";
+import {
+  evaluatePaperOpportunity, applyEndOfDay, closeExpiredUnpriced, isMultiDaySwingStrategy,
+  labDeadlineDue, closeLabUnlinkedAtDeadline,
+} from "./paperOpportunityMonitor.ts";
 import type { EvalInput } from "./paperOpportunityMonitor.ts";
 import type { PaperOpportunity } from "./paperOpportunityStore.ts";
 import { pruneRunFiles } from "./runLogRetention.ts";
-import { profileOf } from "../lab/profiles.ts";
+import { isLabProfile, profileOf } from "../lab/profiles.ts";
 
 // ── Monitor audit ─────────────────────────────────────────────────────────────
 
@@ -113,6 +116,25 @@ export async function runOnce(
   run.fixturesSkipped = fixtures.length;
   const genuineOpps = allOpen.filter((o) => !isFixture(o));
   run.examined = genuineOpps.length;
+
+  // Lab opportunities that never linked a paper trade close at their own time limit (8m or 25m). The live option mark prices
+  // the exit when one is quoted this session; otherwise the record closes unpriced. Stop and target are not managed here.
+  const labUnlinked = listPaperOpportunities().filter(
+    (o) => o.status === "OPEN" && !o.openedPaperTradeId && isLabProfile(o.strategyProfile) && !isFixture(o),
+  );
+  for (const opp of labUnlinked) {
+    try {
+      const deadline = labDeadlineDue(opp, now);
+      if (!deadline) continue;
+      const input = await getPriceInput(opp).catch(() => null);
+      const price = input && (input.source ?? "LIVE") === "LIVE" ? input.currentPrice : null;
+      const result = closeLabUnlinkedAtDeadline(opp, deadline, now, price);
+      run.updated++;
+      if (result.toStatus === "EOD_UNPRICED") run.eodUnpriced = (run.eodUnpriced ?? 0) + 1;
+    } catch (e) {
+      run.errors.push(`${opp.id}: ${(e as Error).message}`);
+    }
+  }
 
   for (const opp of genuineOpps) {
     try {

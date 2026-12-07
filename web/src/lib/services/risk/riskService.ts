@@ -214,7 +214,12 @@ export function evaluateTradeRisk(
   const capitalPerLot = capitalPerUnit * effectiveLotSize;
   const lotsByCapital = capitalPerLot > 0 && maxPositionCapital > 0 ? Math.floor(maxPositionCapital / capitalPerLot) : 0;
 
-  const maxLotsAllowed = Math.max(0, Math.min(lotsByRisk, lotsByCapital, config.maxLotsPerTrade));
+  // One-lot floor (lab only, see RiskConfig.singleLotRiskPercent): when no whole lot fits the budget, one lot may use the single-lot cap.
+  const singleLotCap = capital > 0 && config.singleLotRiskPercent ? capital * (config.singleLotRiskPercent / 100) : 0;
+  const oneLotFloor = lotsByRisk === 0 && netRiskPerLot > 0 && fixedCosts + netRiskPerLot <= singleLotCap;
+  const tradeRiskCap = oneLotFloor ? singleLotCap : maxAllowedTradeRisk;
+
+  const maxLotsAllowed = Math.max(0, Math.min(oneLotFloor ? 1 : lotsByRisk, lotsByCapital, config.maxLotsPerTrade));
   const lots = maxLotsAllowed;
   const quantity = lots * effectiveLotSize;
 
@@ -280,7 +285,7 @@ export function evaluateTradeRisk(
     if (capitalRequired > capital) {
       portfolioReasons.push("INSUFFICIENT_CAPITAL");
     }
-    if (totalRisk > maxAllowedTradeRisk) {
+    if (totalRisk > tradeRiskCap) {
       portfolioReasons.push("RISK_LIMIT_EXCEEDED");
     }
   } else {

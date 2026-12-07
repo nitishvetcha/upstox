@@ -2,7 +2,7 @@
 // accounts side by side and never adds their starting capital together.
 import { getPaperTradingEngine } from "@/lib/services/paperStore";
 import type { ExitReason, PaperTrade } from "@/lib/paperTypes";
-import { matchesProfileFilter, type ProfileFilter } from "@/lib/lab/present";
+import { instrumentDetail, matchesProfileFilter, type ProfileFilter } from "@/lib/lab/present";
 import { isLabProfile, LAB_ACCOUNT_CAPITAL, LAB_RULES, profileOf } from "@/lib/lab/profiles";
 import { numText } from "@/lib/displayNumbers";
 import { Card, Stat } from "@/components/ui";
@@ -56,11 +56,10 @@ function ProfileTag({ trade }: { trade: PaperTrade }) {
 }
 
 function Instrument({ trade }: { trade: PaperTrade }) {
-  const leg = trade.legs?.[0];
   return (
     <div className="min-w-0">
       <div className="font-semibold uppercase text-zinc-100">{trade.index}</div>
-      <div className="font-mono text-[11px] text-zinc-500">{leg ? `${numText(leg.strike, 0)} ${leg.type}` : trade.strategy}</div>
+      <div className="font-mono text-[11px] text-zinc-500">{instrumentDetail(trade)}</div>
     </div>
   );
 }

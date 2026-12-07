@@ -1,6 +1,7 @@
 import { listPaperOpportunities, isFixture, type PaperOpportunity } from "@/lib/services/paperOpportunityStore";
 import { isLabProfile, labRuleSummary, profileOf } from "@/lib/lab/profiles";
-import { candleCutoffNote, chartModel, recordBadge, sizingText, type ProfileFilter } from "@/lib/lab/present";
+import { candleCutoffNote, chartModel, recordBadge, scanStatusText, sizingText, type ProfileFilter } from "@/lib/lab/present";
+import { lastLabScan } from "@/lib/lab/scanStatus";
 import { numText } from "@/lib/displayNumbers";
 import { LabIntradayChart } from "./LabIntradayChart";
 
@@ -14,13 +15,14 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
   );
   const newest = [...records].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, MAX_CARDS);
   const count = records.length > MAX_CARDS ? `newest ${MAX_CARDS} of ${records.length}` : String(records.length);
-  // The 5m section says why it is quiet after its 13:30 IST entry cutoff; active trades are still managed.
+  // The 5m section says why it is quiet after its 14:15 IST entry cutoff; active trades are still managed.
   const cutoffNote = filter === "all" || filter === "lab-candle-5m" ? candleCutoffNote(new Date()) : null;
   return (
     <section aria-label="Strategy Lab recommendations" className="space-y-4">
       <h2 className="text-lg font-semibold text-zinc-100">
         Strategy Lab recommendations <span className="text-sm font-normal text-zinc-500">({count})</span>
       </h2>
+      <p className="text-xs text-zinc-500">{scanStatusText(lastLabScan())}</p>
       {cutoffNote && <p role="status" className="rounded-lg border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-sm text-amber-200">{cutoffNote}</p>}
       {newest.length === 0 ? (
         <p className="text-sm text-zinc-500">No lab signals recorded yet.</p>
@@ -40,6 +42,11 @@ const istClock = (iso: string) => {
   return Number.isFinite(t) ? `${new Date(t).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false })} IST` : "—";
 };
 
+function statusLabel(opp: PaperOpportunity): string {
+  if (opp.status === "OPEN" && !opp.openedPaperTradeId && opp.lastOpenAttempt) return "WATCH / NOT OPENED";
+  return opp.status.replace(/_/g, " ");
+}
+
 function LabCard({ opp }: { opp: PaperOpportunity }) {
   const badge = recordBadge(opp) ?? "Strategy Lab";
   const label = opp.optionType ? `${opp.underlying} ${opp.strike} ${opp.optionType}` : (opp.symbol ?? opp.underlying);
@@ -55,7 +62,8 @@ function LabCard({ opp }: { opp: PaperOpportunity }) {
         </div>
         <div className="flex flex-wrap gap-2">
           <span className="rounded bg-sky-500/15 px-2 py-0.5 text-xs font-semibold text-sky-200">{badge}</span>
-          <span className="rounded bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300">{opp.status.replace(/_/g, " ")}</span>
+          {/* Still OPEN with no linked trade after an open attempt: the signal was refused, not held as a paper position. */}
+          <span className="rounded bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300">{statusLabel(opp)}</span>
         </div>
       </header>
       <dl className="mt-3 grid grid-cols-2 gap-2 text-sm text-zinc-300 sm:grid-cols-4">

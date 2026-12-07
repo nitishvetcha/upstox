@@ -19,7 +19,7 @@ import {
 import { expiryInstant } from "../paperMath.ts";
 import { isCommodityId } from "./instrumentRegistry.ts";
 import { notifyTradeExit } from "./notificationService.ts";
-import type { LabOpportunityMeta, StrategyProfile } from "../lab/profiles.ts";
+import { isLabProfile, PROFILE_TIME_EXIT, type LabOpportunityMeta, type StrategyProfile } from "../lab/profiles.ts";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -219,6 +219,54 @@ export function closeExpiredUnpriced(opp: PaperOpportunity, now = new Date()): E
   if (stored.status !== "OPEN" || stored.instrumentType !== "OPTION" || stored.openedPaperTradeId || !stored.expiry) return null;
   if (!isExpired(stored, now.toISOString())) return null;
   return closeUnpricedAtExpiry(stored, now);
+}
+
+// A lab opportunity that never linked a paper trade (refused at open, or never opened) has no monitor of its own. Its lab
+// time limit still applies: the 25-minute (5m) or 8-minute (2m) exit, measured from when the signal was recorded.
+export function labDeadlineDue(opp: PaperOpportunity, now = new Date()): "TIME_EXIT_25M" | "TIME_EXIT_8M" | null {
+  if (opp.status !== "OPEN" || opp.openedPaperTradeId || !isLabProfile(opp.strategyProfile)) return null;
+  const { minutes, reason } = PROFILE_TIME_EXIT[opp.strategyProfile];
+  return now.getTime() - Date.parse(opp.openedAt) >= minutes * 60_000 ? reason : null;
+}
+
+// Closes an unlinked lab opportunity at its time limit. `price` is the live option mark: used only when it is positive and
+// was quoted in the same IST session the signal was recorded in. Otherwise the record closes EOD_UNPRICED with no price.
+export function closeLabUnlinkedAtDeadline(opp: PaperOpportunity, reason: "TIME_EXIT_25M" | "TIME_EXIT_8M", now: Date, price: number | null): EvalResult {
+  const stored = getPaperOpportunity(opp.id) ?? opp;
+  const sameSession = new Date(Date.parse(stored.openedAt) + IST_MS).toISOString().slice(0, 10) === new Date(now.getTime() + IST_MS).toISOString().slice(0, 10);
+  const priced = sameSession && price !== null && Number.isFinite(price) && price > 0;
+  const timestamp = now.toISOString();
+  const toStatus: PaperStatus = priced ? reason : "EOD_UNPRICED";
+  const why = priced
+    ? `${reason}: time limit reached, closed at the live mark ${price}`
+    : `${reason}: time limit reached with no live quote this session, closed unpriced`;
+  const realizedPnl = priced ? r2(pnlPerUnit(stored, price!)) : null;
+  const realizedR = priced && stored.riskPerUnit > 0 ? r2(realizedPnl! / stored.riskPerUnit) : null;
+  const event: PaperOpportunityEvent = {
+    id: `${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    opportunityId: stored.id,
+    timestamp,
+    fromStatus: "OPEN",
+    toStatus,
+    price: priced ? price : null,
+    underlyingPrice: null,
+    reason: why,
+    source: priced ? "LIVE" : "UNAVAILABLE",
+    metadata: { deadline: reason, convention: FILL_CONVENTION },
+  };
+  savePaperOpportunity({
+    ...stored,
+    updatedAt: timestamp,
+    status: toStatus,
+    closedAt: timestamp,
+    exitPrice: priced ? price : null,
+    exitReason: why,
+    realizedPnl,
+    realizedR,
+    durationSeconds: r2((now.getTime() - new Date(stored.openedAt).getTime()) / 1000),
+    events: [...stored.events, event],
+  });
+  return { transitioned: true, toStatus, reason: why, mfe: stored.mfe ?? 0, mae: stored.mae ?? 0 };
 }
 
 // ── Main evaluate ─────────────────────────────────────────────────────────────

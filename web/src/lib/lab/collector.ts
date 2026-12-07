@@ -1,6 +1,6 @@
 // Strategy Lab collector (pure, dependencies injected). For each live index it scans every lab profile's bars for fresh
 // signals and records one lab opportunity per index, profile, direction and IST session. Only LIVE, completed bars count.
-import type { Candle, Snapshot, UnderlyingId } from "../types.ts";
+import type { Candle, OptionRow, Snapshot, UnderlyingId } from "../types.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { createPaperOpportunity } from "../services/paperOpportunityMonitor.ts";
 import { midSpreadPct } from "../services/executionFilters.ts";
@@ -11,9 +11,40 @@ import { scanScalp2m } from "./scalp2m.ts";
 import { atmRow, buildLabAnalysis } from "./premium.ts";
 import { contractObservation, type PremiumObservation } from "./premiumObservations.ts";
 import { evaluateTradeRisk } from "../services/risk/riskService.ts";
-import { LAB_PROFILES, LAB_RULES, labRiskOverride, labSignalMaxAgeMs, targetRFor, type LabOpportunityMeta, type LabProfile, type LabSignal } from "./profiles.ts";
+import {
+  LAB_PER_TRADE_RISK, LAB_PROFILES, LAB_RULES, LAB_SINGLE_LOT_RISK, labRiskOverride, labSignalMaxAgeMs, targetRFor,
+  type LabOpportunityMeta, type LabProfile, type LabSignal,
+} from "./profiles.ts";
+import { recordLabScan } from "./scanStatus.ts";
 
 export const LAB_LIVE_INDEXES: UnderlyingId[] = ["nifty", "banknifty"];
+
+// The strike a lab signal trades. Walks ATM and up to three steps out of the money (higher strikes for a CE, lower for a PE)
+// and takes the nearest one whose single lot fits the ₹5,000 budget. If none fits, the nearest that fits the ₹7,500 one-lot
+// cap. If none fits either, ATM: the open then refuses it with its reason, so the skip is never silent.
+export function pickLabStrike(snapshot: Snapshot, profile: LabProfile, direction: "LONG" | "SHORT", now: Date): OptionRow | null {
+  const atm = atmRow(snapshot.chain, snapshot.spot);
+  if (!atm) return null;
+  const strikes = [...new Set(snapshot.chain.map((r) => r.strike))].sort((a, b) => a - b);
+  const atmIndex = strikes.indexOf(atm.strike);
+  const outward = direction === "LONG" ? 1 : -1;
+  const candidates: OptionRow[] = [atm];
+  for (let step = 1; step <= 3; step++) {
+    const strike = strikes[atmIndex + outward * step];
+    const row = strike === undefined ? undefined : snapshot.chain.find((r) => r.strike === strike);
+    if (row) candidates.push(row);
+  }
+  const optionType = direction === "LONG" ? "CE" : "PE";
+  const oneLotCost = (row: OptionRow): number | null => {
+    const analysis = buildLabAnalysis(snapshot, { profile, direction, strike: row.strike, optionType }, now);
+    if (!analysis.plan) return null;
+    const sized = evaluateTradeRisk(analysis.plan, snapshot, {}, labRiskOverride(profile), now);
+    return (sized.fixedCostsInr ?? 0) + (sized.netRiskPerLot ?? 0);
+  };
+  const costs = candidates.map((row) => ({ row, cost: oneLotCost(row) }));
+  const nearestWithin = (limit: number) => costs.find((c) => c.cost !== null && c.cost <= limit)?.row ?? null;
+  return nearestWithin(LAB_PER_TRADE_RISK) ?? nearestWithin(LAB_SINGLE_LOT_RISK) ?? atm;
+}
 export const LAB_STRATEGY_VERSION = "lab/v2 (2026-12-05)";
 // Bars kept on each opportunity for the journal chart: one full session of 5-minute bars is 75.
 const CHART_BARS = 80;
@@ -42,6 +73,7 @@ export interface LabCollectResult {
 
 export async function collectLabOpportunities(deps: LabCollectDeps): Promise<LabCollectResult> {
   const now = deps.now();
+  recordLabScan(now);
   const created: string[] = [];
   const errors: string[] = [];
   const blocked: string[] = [];
@@ -82,7 +114,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
           );
           if (duplicate) continue;
 
-          const row = atmRow(snapshot.chain, snapshot.spot);
+          const row = pickLabStrike(snapshot, profile, signal.direction, now);
           if (!row) {
             errors.push(`${index} ${profile}: no ATM strike in the chain`);
             continue;

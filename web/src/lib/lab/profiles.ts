@@ -6,6 +6,11 @@ import type { RiskConfig } from "../services/risk/riskConfig.ts";
 // Lab profiles use an isolated ₹5,00,000 paper equity baseline (1% = ₹5,000 max risk per trade) so 1-lot
 // NIFTY (65 qty) and BANKNIFTY (30 qty) ATM entries open cleanly without relaxing exec-v1's ₹1,00,000 / 1% cap.
 export const LAB_ACCOUNT_CAPITAL = 500_000;
+// Per-trade risk budget (1%, ₹5,000). A lab trade may go up to LAB_SINGLE_LOT_RISK_PERCENT (1.5%, ₹7,500) only when not
+// even one lot fits the budget, so an expensive index (BANKNIFTY) still paper-trades one lot. Never more than one lot.
+export const LAB_PER_TRADE_RISK = LAB_ACCOUNT_CAPITAL * 0.01;
+export const LAB_SINGLE_LOT_RISK_PERCENT = 1.5;
+export const LAB_SINGLE_LOT_RISK = LAB_ACCOUNT_CAPITAL * (LAB_SINGLE_LOT_RISK_PERCENT / 100);
 
 export const LAB_PROFILES = ["lab-candle-5m", "lab-scalp-2m"] as const;
 export type LabProfile = (typeof LAB_PROFILES)[number];
@@ -148,6 +153,7 @@ export function labRiskOverride(
     accountCapital: LAB_ACCOUNT_CAPITAL,
     // Pinned, not env-driven: RISK_PER_TRADE_PERCENT must never change the lab's ₹5,000 per-trade risk.
     riskPerTradePercent: 1,
+    singleLotRiskPercent: LAB_SINGLE_LOT_RISK_PERCENT,
     // Up to 4 open lab positions, each at most 1% (₹5,000) of the lab capital: open risk can reach 4%.
     maxConcurrentPositions: 4,
     maxOpenRiskPercent: 4,

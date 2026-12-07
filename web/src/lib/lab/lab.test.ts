@@ -56,25 +56,30 @@ describe("scanCandle5m", () => {
     assert.equal(scanCandle5m(session).filter((s) => s.kind === "OR_BREAKOUT").length, 0);
   });
 
-  it("opens no new 5-minute entry at or after 13:30 IST, but still fires one bar before the cutoff", () => {
+  it("opens no new 5-minute entry at or after 14:15 IST, but still fires one bar before the cutoff", () => {
     const breakoutAt = (minute: number) => [
       bar(OPEN, 100, 100.5, 99.5, 100, 1000),
       bar(OPEN + 5, 100, 100.2, 98.8, 99, 1000),
       bar(OPEN + 10, 99.1, 100.4, 99, 100.2, 1000),
       bar(minute, 100.3, 101.6, 100.2, 101.4, 2000),
     ];
-    assert.equal(scanCandle5m(breakoutAt(13 * 60 + 25)).length, 1);
-    assert.deepEqual(scanCandle5m(breakoutAt(13 * 60 + 30)), []);
+    assert.equal(scanCandle5m(breakoutAt(14 * 60 + 10)).length, 1);
+    assert.deepEqual(scanCandle5m(breakoutAt(14 * 60 + 15)), []);
   });
 
-  it("does not fire on index candles with no volume when only the engulfing rule could apply", () => {
+  it("fires an engulfing reclaim on price alone when no futures volume has arrived yet", () => {
+    // Same bars as the VWAP engulfing test, all with no volume: VWAP is null, so EMA21 is the reach and volume is not judged.
     const session: Candle[] = [];
-    for (let m = OPEN; m < OPEN + 90; m += 5) session.push(bar(m, 100, 101, 99, 100, null));
-    session.push(bar(OPEN + 90, 100.5, 101, 99.5, 100, null), bar(OPEN + 95, 99.9, 101, 99.5, 100.8, null));
-    assert.deepEqual(scanCandle5m(session), []);
+    for (let i = 0; i < 18; i++) session.push(bar(OPEN + i * 5, 100, 101, 99, i % 2 === 0 ? 100 : 99.8, null));
+    session.push(bar(OPEN + 90, 100.5, 101, 99, 100, null));
+    session.push(bar(OPEN + 95, 99.9, 100.9, 99.5, 100.8, null));
+    const [sig] = scanCandle5m(session);
+    assert.equal(sig?.kind, "ENGULF_VWAP");
+    assert.equal(sig?.vwap, null);
+    assert.ok(sig?.reasons?.includes("No VWAP (no volume yet)"));
   });
 
-  it("fires a VWAP-rejection bullish engulfing only with at least 1.4x average volume", () => {
+  it("fires a VWAP-rejection bullish engulfing only with at least 1.15x average volume", () => {
     // Base closes oscillate 100 / 99.8 so RSI stays below the 78 exhaustion cap after the engulfing bar.
     const build = (engulfVolume: number) => {
       const session: Candle[] = [];
@@ -87,10 +92,10 @@ describe("scanCandle5m", () => {
     assert.equal(sig?.kind, "ENGULF_VWAP");
     assert.equal(sig?.direction, "LONG");
     assert.equal(sig?.stop, 99.5);
-    assert.deepEqual(scanCandle5m(build(120)), []);
+    assert.deepEqual(scanCandle5m(build(110)), []);
   });
 
-  it("fires an inside-bar breakout on at least 1.3x the average volume, after a directional mother bar", () => {
+  it("fires an inside-bar breakout on at least 1.15x the average volume, after a directional mother bar", () => {
     // Closes stay inside the 101 opening-range high, so only the inside-bar branch can fire.
     // Base closes alternate so RSI stays below the 78 cap; the inside bar is 0.6 wide, under 0.8 ATR.
     const build = (breakVolume: number) => {
@@ -107,7 +112,7 @@ describe("scanCandle5m", () => {
     assert.equal(sig?.direction, "LONG");
     assert.equal(sig?.stop, 99.9);
     assert.equal(sig?.orbHigh, 101);
-    assert.deepEqual(scanCandle5m(build(120)), []);
+    assert.deepEqual(scanCandle5m(build(110)), []);
   });
 });
 
@@ -137,30 +142,33 @@ describe("scanScalp2m", () => {
     assert.equal(sig?.stop, 100.85);
   });
 
-  it("fails closed on index spot bars with no volume, because the session VWAP needs volume", () => {
+  it("fires on EMA and RSI alone when no futures volume has arrived: no VWAP test, and the volume check passes", () => {
     const session = [
       ...rising(null),
       bar(OPEN + 20, 100.9, 101.15, 100.85, 101.1, null),
       bar(OPEN + 22, 101.1, 101.45, 101.05, 101.4, null),
     ];
-    assert.deepEqual(scanScalp2m(session), []);
+    const [sig] = scanScalp2m(session);
+    assert.equal(sig?.kind, "MICRO_SWING_BREAK");
+    assert.equal(sig?.vwap, null);
+    assert.ok(sig?.reasons?.includes("No VWAP (no volume yet)"));
   });
 
-  it("rejects the breakout when the breakout bar's volume is below 1.2x the average", () => {
+  it("rejects the breakout when the breakout bar's volume is below 1.0x the average", () => {
     const session = [
       ...rising(100),
       bar(OPEN + 20, 100.9, 101.15, 100.85, 101.1, 100),
-      bar(OPEN + 22, 101.1, 101.45, 101.05, 101.4, 100),
+      bar(OPEN + 22, 101.1, 101.45, 101.05, 101.4, 90),
     ];
     assert.deepEqual(scanScalp2m(session), []);
   });
 
-  it("rejects the breakout when the lead candle has a wick of 25% or more against it", () => {
-    // Body 64% of the range, but the upper wick is 28% of it: not a strong candle, so the pair does not count.
+  it("rejects the breakout when the lead candle has a wick of 35% or more against it", () => {
+    // Body 60% of the range, but the upper wick is 40% of it: not a strong candle, so the pair does not count.
     const session = [
       ...rising(100),
-      bar(OPEN + 20, 100.9, 101.36, 100.86, 101.22, 100),
-      bar(OPEN + 22, 101.22, 101.45, 101.17, 101.4, 150),
+      bar(OPEN + 20, 100.9, 101.4, 100.9, 101.2, 100),
+      bar(OPEN + 22, 101.2, 101.45, 101.15, 101.4, 150),
     ];
     assert.deepEqual(scanScalp2m(session), []);
   });

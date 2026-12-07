@@ -169,9 +169,11 @@ export function boundStop(direction: "LONG" | "SHORT", structural: number, close
 }
 
 // Short labels for the chart qualities a setup passed. Shown on /opportunities so a reader sees why it qualified.
-export function confluenceReasons(direction: "LONG" | "SHORT", rsi: number, volumeRatio: number | null, atr: number): string[] {
+// `hasVwap` is false while no futures volume has arrived: the card then says the VWAP test was skipped.
+export function confluenceReasons(direction: "LONG" | "SHORT", rsi: number, volumeRatio: number | null, atr: number, hasVwap = true): string[] {
   const up = direction === "LONG";
-  const reasons = [up ? "EMA9>EMA21" : "EMA9<EMA21", up ? "Above VWAP" : "Below VWAP", `RSI ${Math.round(rsi)}`, `ATR ${atr.toFixed(2)}`];
+  const vwapLabel = hasVwap ? (up ? "Above VWAP" : "Below VWAP") : "No VWAP (no volume yet)";
+  const reasons = [up ? "EMA9>EMA21" : "EMA9<EMA21", vwapLabel, `RSI ${Math.round(rsi)}`, `ATR ${atr.toFixed(2)}`];
   if (volumeRatio !== null) reasons.push(`${volumeRatio.toFixed(1)}x Vol`);
   return reasons;
 }

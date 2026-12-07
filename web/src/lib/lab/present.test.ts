@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Candle } from "../types.ts";
-import { candleCutoffNote, chartModel, LAB_PER_TRADE_RISK, matchesProfileFilter, parseProfileFilter, PATTERN_LABEL, recordBadge, sizingText } from "./present.ts";
+import { candleCutoffNote, chartModel, instrumentDetail, LAB_PER_TRADE_RISK, matchesProfileFilter, parseProfileFilter, PATTERN_LABEL, recordBadge, scanStatusText, sizingText } from "./present.ts";
 
 const ts = (hhmm: string) => `2026-10-05T${hhmm}:00+05:30`;
 const bar = (hhmm: string, o: number, h: number, l: number, c: number, volume: number | null): Candle => ({ timestamp: ts(hhmm), open: o, high: h, low: l, close: c, volume });
@@ -80,9 +80,33 @@ describe("sizingText", () => {
   });
 });
 
+describe("sizingText one-lot floor", () => {
+  it("says a lone lot over the ₹5,000 budget used the ₹7,500 floor", () => {
+    const floor = { lots: 1, quantity: 30, lotSize: 30, riskRupees: 6821, oneLotRiskRupees: 6821, status: "SIZED" };
+    assert.equal(sizingText(floor), "1 lot · qty 30 · risk ₹6,821 (one-lot floor, max ₹7,500)");
+  });
+});
+
 describe("candleCutoffNote", () => {
-  it("is silent before 13:30 IST and states the pause from 13:30 on, with active trades still managed", () => {
-    assert.equal(candleCutoffNote(new Date("2026-10-05T07:59:00Z")), null); // 13:29 IST
-    assert.equal(candleCutoffNote(new Date("2026-10-05T08:00:00Z")), "New 5m entries paused after 13:30 IST — active trades still managed until 15:15 IST"); // 13:30 IST
+  it("is silent before 14:15 IST and states the pause from 14:15 on, with active trades still managed", () => {
+    assert.equal(candleCutoffNote(new Date("2026-10-05T08:44:00Z")), null); // 14:14 IST
+    assert.equal(candleCutoffNote(new Date("2026-10-05T08:45:00Z")), "New 5m entries paused after 14:15 IST — active trades still managed until 15:15 IST"); // 14:15 IST
+  });
+});
+
+describe("instrumentDetail", () => {
+  it("shows the exchange for a cash stock, never a strike and side", () => {
+    assert.equal(instrumentDetail({ instrumentType: "STOCK", legs: [{ strike: 0, type: "CE" }], strategy: "Breakout" }), "EQ · NSE");
+  });
+  it("shows the strike and side for an option, and the strategy when no leg is recorded", () => {
+    assert.equal(instrumentDetail({ instrumentType: "OPTION", legs: [{ strike: 64200, type: "CE" }], strategy: "x" }), "64200 CE");
+    assert.equal(instrumentDetail({ legs: [], strategy: "Lab Scalp 2m Momentum" }), "Lab Scalp 2m Momentum");
+  });
+});
+
+describe("scanStatusText", () => {
+  it("shows the last scan and each profile's active window", () => {
+    assert.equal(scanStatusText("2026-10-05T08:27:00Z"), "Last scan 13:57 IST · Active until 14:15 IST (5m) / 15:14 IST (2m)"); // 13:57 IST
+    assert.equal(scanStatusText(null), "Last scan not yet on this server · Active until 14:15 IST (5m) / 15:14 IST (2m)");
   });
 });
