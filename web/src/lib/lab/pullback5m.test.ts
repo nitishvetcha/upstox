@@ -41,12 +41,19 @@ describe("scanPullback5m", () => {
     assert.ok(sig!.stop <= 100.1 + 1e-9, "stop at or below the pullback low (100.10)");
   });
 
-  it("does not fire on a confirmation bar below RVOL 1.5, or one with no volume to measure it", () => {
-    // The average is 1000 a bar, so 1000 is RVOL 1.0; a bar with no volume has no RVOL.
+  it("does not fire on a confirmation bar with real volume below RVOL 1.5", () => {
+    // The average is 1000 a bar, so 1000 is RVOL 1.0.
     const quiet = pullbackSession().map((c, i, all) => (i === all.length - 1 ? { ...c, volume: 1000 } : c));
     assert.equal(scanPullback5m(quiet).length, 0);
-    const blind = pullbackSession().map((c, i, all) => (i === all.length - 1 ? { ...c, volume: null } : c));
-    assert.equal(scanPullback5m(blind).length, 0);
+  });
+
+  it("on a bar with no volume, fires only when the body is at least 60%", () => {
+    // Body 0.56 of the range: under the 0.60 no-volume floor, so no signal. The entry's 0.50 body guard alone would pass it.
+    const thin = pullbackSession().map((c, i, all) => (i === all.length - 1 ? bar(TEN + 5, 100.45, 100.9, 100.4, 100.73, null) : c));
+    assert.equal(scanPullback5m(thin).length, 0, "body 56% is below the 60% no-volume floor");
+    // Body 0.80 of the range: clears the floor and the 72 score floor.
+    const full = pullbackSession().map((c, i, all) => (i === all.length - 1 ? { ...c, volume: null } : c));
+    assert.equal(scanPullback5m(full).length, 1, "a 80% body clears the no-volume floor");
   });
 
   it("does not fire when the confirmation bar fails to close above the pullback high", () => {

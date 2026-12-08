@@ -44,7 +44,7 @@ describe("sizeStock", () => {
 describe("scanStockBar", () => {
   const SEED = { m5: PRIOR_SESSION.m5, m15: PRIOR_SESSION.m15 };
 
-  it("fires an A+ long breakout at 10:15 with a 0.8%+ stop and 2.5R target when the prior session seeds the EMAs", () => {
+  it("fires an A+ long breakout at 10:15 with a 0.8%+ stop and 1.8R target when the prior session seeds the EMAs", () => {
     const bars = breakoutBars();
     const setup = scanStockBar(bars, bars.length - 1, () => true, SEED);
     assert.ok(setup, "a setup");
@@ -53,7 +53,7 @@ describe("scanStockBar", () => {
     assert.ok(setup.score >= 85, `score ${setup.score}`);
     assert.equal(setup.stop, Math.round((setup.entry - setup.riskPerShare) * 100) / 100);
     assert.ok(setup.riskPerShare >= setup.entry * 0.008 - 0.01, "stop at least 0.8% of entry");
-    assert.ok(Math.abs(setup.target - (setup.entry + 2.5 * setup.riskPerShare)) < 0.02, `target ${setup.target}`);
+    assert.ok(Math.abs(setup.target - (setup.entry + 1.8 * setup.riskPerShare)) < 0.02, `target ${setup.target}`);
     assert.ok(setup.quantity * setup.riskPerShare <= 5_000);
   });
 
@@ -84,14 +84,14 @@ describe("stepStockPosition", () => {
     assert.deepEqual(exit, { reason: "TARGET", price: 102.5 });
   });
 
-  it("moves the stop to entry at +1R, then trails 0.8x ATR behind the peak from +1.5R", () => {
+  it("moves the stop to entry at +1R, then trails 0.8x ATR behind the peak from +1.3R", () => {
     const at1R = stepStockPosition(long(), bar(istStamp(10 * 60), 100, 101, 100.2, 100.8));
     assert.equal(at1R.position.stop, 100, "breakeven");
     assert.equal(at1R.position.stopKind, "BREAKEVEN");
-    const at15R = stepStockPosition(at1R.position, bar(istStamp(10 * 60 + 5), 100.8, 101.5, 100.9, 101.4));
-    assert.equal(at15R.position.stop, 101.1, "peak 101.5 less 0.8 x 0.5 ATR");
-    assert.equal(at15R.position.stopKind, "TRAIL");
-    assert.equal(at15R.exit, null);
+    const at13R = stepStockPosition(at1R.position, bar(istStamp(10 * 60 + 5), 100.8, 101.5, 100.9, 101.4));
+    assert.equal(at13R.position.stop, 101.1, "peak 101.5 less 0.8 x 0.5 ATR");
+    assert.equal(at13R.position.stopKind, "TRAIL");
+    assert.equal(at13R.exit, null);
   });
 
   it("exits on the trailing stop and fills at the bar open when that opened below the stop", () => {

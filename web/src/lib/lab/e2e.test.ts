@@ -28,6 +28,8 @@ function liveSnapshot(now: Date): Snapshot {
 }
 
 type Bars = { spot: Candle[]; futures: Candle[] };
+// The opening range is 1.0 point wide (99.5 to 100.5): 0.5x this daily ATR, inside the candle lane's 0.35x-1.20x band.
+const E2E_DAILY = { priorHigh: 0, priorLow: 1e9, atr14: 2 };
 // One minute: [minute, open, high, low, close, futures volume].
 type Row = [number, number, number, number, number, number];
 
@@ -150,6 +152,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
       candles: feed(candleSession(), now, 5),
       snapshot: async () => snapshot,
       provenanceOk: () => true,
+      dailyContext: () => E2E_DAILY,
       existing: () => m.store.listPaperOpportunities(),
       save: (o) => m.store.savePaperOpportunity(o),
     });
@@ -200,6 +203,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
       candles: feed(pullbackSession(), now, 5),
       snapshot: async () => snapshot,
       provenanceOk: () => true,
+      dailyContext: () => E2E_DAILY,
       existing: () => m.store.listPaperOpportunities(),
       save: (o) => m.store.savePaperOpportunity(o),
     });

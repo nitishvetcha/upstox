@@ -5,7 +5,7 @@ import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { createPaperOpportunity } from "../services/paperOpportunityMonitor.ts";
 import { midSpreadPct } from "../services/executionFilters.ts";
 import { r2 } from "../paperMath.ts";
-import { averageVolume, completedBars, istDate, SESSION_OPEN_MIN, sessionIndicators } from "./bars.ts";
+import { averageVolume, completedBars, istDate, SESSION_OPEN_MIN, sessionIndicators, type DailyContext } from "./bars.ts";
 import { istMinutes, istToday } from "../time.ts";
 import { scoreAtCreation } from "./scoring.ts";
 import { scanCandle5m } from "./candle5m.ts";
@@ -66,10 +66,11 @@ const NO_SIGNAL: Record<LabProfile, string> = {
   "lab-candle-5m": "no breakout", "lab-scalp-2m": "no trend pullback", "lab-options-runner": "no afternoon break", "lab-stocks-intraday": "no equity break",
 };
 
-const SCANNERS: Record<LabProfile, (session: Candle[]) => LabSignal[]> = {
-  "lab-candle-5m": scanCandle5m,
-  "lab-scalp-2m": scanPullback5m,
-  "lab-options-runner": (session) => scanAfternoonRunner(session, LAB_RULES["lab-options-runner"]),
+// The daily context (prior 3 sessions, ATR14) gates the candle and runner scanners. Null blocks them: see deps.dailyContext.
+const SCANNERS: Record<LabProfile, (session: Candle[], daily: DailyContext | null) => LabSignal[]> = {
+  "lab-candle-5m": (session, daily) => scanCandle5m(session, daily),
+  "lab-scalp-2m": (session) => scanPullback5m(session),
+  "lab-options-runner": (session, daily) => scanAfternoonRunner(session, LAB_RULES["lab-options-runner"], daily),
   // Equities are scanned and paper-traded by stocksLive.ts, never as index options.
   "lab-stocks-intraday": () => [],
 };
@@ -85,6 +86,9 @@ export interface LabCollectDeps {
   save(opportunity: PaperOpportunity): void;
   // Receives one compact quote per opportunity recorded in this run: the contract the lab signal would trade.
   recordPremium?(rows: PremiumObservation[]): void;
+  // Prior-session context for the candle and runner gates. Not wired in production yet (the live bars hold today only), so
+  // those two lanes record nothing until a caller supplies it.
+  dailyContext?(index: UnderlyingId): DailyContext | null;
 }
 
 export interface LabCollectResult {
@@ -129,7 +133,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
         const firstBar = session[0] ? istHHMM(session[0].timestamp) : null;
         // Bars that start after the open leave the opening range (and its volume history) incomplete for the day.
         const lateStart = session[0] !== undefined && istMinutes(new Date(session[0].timestamp)).minutes > SESSION_OPEN_MIN;
-        const signals = SCANNERS[profile](session);
+        const signals = SCANNERS[profile](session, deps.dailyContext?.(index) ?? null);
         const lastIndex = session.length - 1;
         const last = session[lastIndex]!;
         const indicators = sessionIndicators(session);

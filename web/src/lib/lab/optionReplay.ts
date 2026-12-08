@@ -2,7 +2,7 @@
 // index bars. No option premium history is stored, so these are MODELLED premiums, not market fills. Every assumption is a
 // named constant below; change them here, and say so in any report that uses them.
 import { greeks, type OptionType } from "../options/greeks.ts";
-import { istDate, istMinute, resampleSessions, SQUARE_OFF_MIN } from "./bars.ts";
+import { dailyContext, istDate, istMinute, resampleSessions, SQUARE_OFF_MIN } from "./bars.ts";
 import { scanCandle5m } from "./candle5m.ts";
 import { scanPullback5m } from "./pullback5m.ts";
 import { LAB_RULES, type LabProfile, type LabRules, type LabSignal, type RunnerRules } from "./profiles.ts";
@@ -56,7 +56,10 @@ export function strikeFor(index: IndexId, spot: number, type: OptionType, moneyn
   return type === "CE" ? atm + step : atm - step;
 }
 
-const halfSpread = (premium: number) => Math.max(OPTION_ASSUMPTIONS.spreadMinRupees, OPTION_ASSUMPTIONS.spreadPct * premium) / 2;
+// Bid-ask spread as a fraction of premium: the liquid case and the stress case the report prints side by side.
+export const SPREAD_LIQUID = 0.0035;
+export const SPREAD_STRESS = OPTION_ASSUMPTIONS.spreadPct;
+const halfSpread = (premium: number, spreadPct: number) => Math.max(OPTION_ASSUMPTIONS.spreadMinRupees, spreadPct * premium) / 2;
 
 // NSE option charges for one round trip of `qty` units: brokerage per order, STT on the sell, exchange, SEBI, stamp, GST.
 export function optionChargesRupees(buyPremium: number, sellPremium: number, qty: number): number {
@@ -92,10 +95,10 @@ export interface OptionTrade {
 }
 
 function settle(
-  base: { profile: LabProfile; index: IndexId; moneyness: Moneyness; date: string; direction: "LONG" | "SHORT"; kind: string; signalTime: string; expiry: string; strike: number; fill: number; risk: number; entryMs: number; lot: number },
+  base: { profile: LabProfile; index: IndexId; moneyness: Moneyness; date: string; direction: "LONG" | "SHORT"; kind: string; signalTime: string; expiry: string; strike: number; fill: number; risk: number; entryMs: number; lot: number; spreadPct: number },
   exitMid: number, exitTime: string, exitReason: string,
 ): OptionTrade {
-  const exitSell = Math.max(0, exitMid - halfSpread(exitMid));
+  const exitSell = Math.max(0, exitMid - halfSpread(exitMid, base.spreadPct));
   const grossR = (exitSell - base.fill) / base.risk;
   const netRupees = (exitSell - base.fill) * base.lot - optionChargesRupees(base.fill, exitSell, base.lot);
   return {
@@ -110,7 +113,9 @@ function settle(
 // One intraday signal on the index's 5m session: entry at the signal bar's close premium, the profile's premium stop, target,
 // breakeven and peak trail, the timed hold (when `timed`) and the 15:15 square-off. Adverse extremes are checked before favourable
 // ones, so an ambiguous bar books the stop.
-export function simulateOptionSignal(signal: LabSignal, session: Candle[], index: IndexId, moneyness: Moneyness, timed: boolean): OptionTrade | null {
+export function simulateOptionSignal(
+  signal: LabSignal, session: Candle[], index: IndexId, moneyness: Moneyness, timed: boolean, spreadPct = OPTION_ASSUMPTIONS.spreadPct,
+): OptionTrade | null {
   const k = session.findIndex((c) => c.timestamp === signal.signalTime);
   if (k < 0) return null;
   const rules = LAB_RULES[signal.profile];
@@ -121,10 +126,10 @@ export function simulateOptionSignal(signal: LabSignal, session: Candle[], index
   const expiry = expiryOn(index, istDate(signal.signalTime));
   const strike = strikeFor(index, signal.entry, type, moneyness);
   const mid0 = modelPremium(index, signal.entry, strike, type, new Date(entryMs), expiry);
-  const fill = mid0 + halfSpread(mid0);
+  const fill = mid0 + halfSpread(mid0, spreadPct);
   const risk = fill * rules.stopPct;
   const target = fill * (1 + rules.targetPct);
-  const base = { profile: signal.profile, index, moneyness, date: istDate(signal.signalTime), direction: signal.direction, kind: signal.kind, signalTime: signal.signalTime, expiry, strike, fill, risk, entryMs, lot: spec.lot };
+  const base = { profile: signal.profile, index, moneyness, date: istDate(signal.signalTime), direction: signal.direction, kind: signal.kind, signalTime: signal.signalTime, expiry, strike, fill, risk, entryMs, lot: spec.lot, spreadPct };
   const premium = (spot: number, at: string) => modelPremium(index, spot, strike, type, new Date(at), expiry);
 
   let stop = fill * (1 - rules.stopPct);
@@ -158,14 +163,18 @@ export function simulateOptionSignal(signal: LabSignal, session: Candle[], index
 
 // Intraday index lane over a 1-minute index series: the same scanner and busy-gate as the underlying replay (one open trade
 // per index per profile), priced through the option model.
-export function replayIndexLane(profile: "lab-candle-5m" | "lab-scalp-2m", minuteBars: Candle[], index: IndexId, moneyness: Moneyness, timed: boolean): OptionTrade[] {
-  const scan = profile === "lab-candle-5m" ? scanCandle5m : scanPullback5m;
+export function replayIndexLane(
+  profile: "lab-candle-5m" | "lab-scalp-2m", minuteBars: Candle[], index: IndexId, moneyness: Moneyness, timed: boolean, spreadPct = OPTION_ASSUMPTIONS.spreadPct,
+): OptionTrade[] {
+  const sessions = resampleSessions(minuteBars, 5);
   const out: OptionTrade[] = [];
-  for (const session of resampleSessions(minuteBars, 5)) {
+  for (let s = 0; s < sessions.length; s++) {
+    const session = sessions[s]!;
     let busyUntil = -Infinity;
-    for (const signal of scan(session)) {
+    const signals = profile === "lab-candle-5m" ? scanCandle5m(session, dailyContext(sessions, s)) : scanPullback5m(session);
+    for (const signal of signals) {
       if (Date.parse(signal.signalTime) < busyUntil) continue;
-      const trade = simulateOptionSignal(signal, session, index, moneyness, timed);
+      const trade = simulateOptionSignal(signal, session, index, moneyness, timed, spreadPct);
       if (!trade) continue;
       out.push(trade);
       busyUntil = Date.parse(trade.exitTime);
@@ -177,7 +186,7 @@ export function replayIndexLane(profile: "lab-candle-5m" | "lab-scalp-2m", minut
 // Option Runner Lab over a 1-minute index series: enters on the afternoon signal, holds overnight on the entry contract, and
 // exits through the runner's own rules: the 09:15–09:20 gap exit, the stop ladder (runnerStop), the 14:30 expiry cutoff and the
 // 2-day cap while not trailing above entry.
-export function replayIndexRunner(minuteBars: Candle[], index: IndexId): OptionTrade[] {
+export function replayIndexRunner(minuteBars: Candle[], index: IndexId, moneyness: Moneyness = "ATM", spreadPct = OPTION_ASSUMPTIONS.spreadPct): OptionTrade[] {
   const rules = LAB_RULES["lab-options-runner"];
   const runner = rules.runner!;
   const sessions = resampleSessions(minuteBars, 5);
@@ -188,7 +197,7 @@ export function replayIndexRunner(minuteBars: Candle[], index: IndexId): OptionT
     const session = sessions[s]!;
     const prevClose = s > 0 ? sessions[s - 1]![sessions[s - 1]!.length - 1]!.close : null;
     if (!open) {
-      const signal = scanAfternoonRunner(session, rules)[0];
+      const signal = scanAfternoonRunner(session, rules, dailyContext(sessions, s))[0];
       if (!signal) continue;
       const day = istDate(signal.signalTime);
       const k = session.findIndex((c) => c.timestamp === signal.signalTime);
@@ -197,13 +206,13 @@ export function replayIndexRunner(minuteBars: Candle[], index: IndexId): OptionT
       let expiry = expiryOn(index, day);
       if (expiry === day && istMinute(signal.signalTime) >= runner.zeroDteAfterMinute) expiry = expiryOn(index, new Date(Date.parse(`${day}T12:00:00+05:30`) + DAY_MS).toISOString().slice(0, 10));
       const type: OptionType = signal.direction === "LONG" ? "CE" : "PE";
-      const strike = strikeFor(index, signal.entry, type, "ATM");
+      const strike = strikeFor(index, signal.entry, type, moneyness);
       const mid0 = modelPremium(index, signal.entry, strike, type, new Date(entryMs), expiry);
-      const fill = mid0 + halfSpread(mid0);
+      const fill = mid0 + halfSpread(mid0, spreadPct);
       const atr = runnerEntryRisk(signal.direction === "LONG" ? "BULLISH" : "BEARISH", session.slice(0, k + 1))?.atr ?? 0;
       open = {
         signal, entryDay: day, expiry, strike, type, fill, peak: fill, atr, entryMs, direction: signal.direction, kind: signal.kind,
-        risk: fill * rules.stopPct,
+        risk: fill * rules.stopPct, moneyness, spreadPct,
       };
       // Walk the rest of the entry session first.
       const trade = walkRunner(open, session.slice(k + 1), prevClose, index, rules, runner);
@@ -229,6 +238,8 @@ interface RunnerPosition {
   direction: "LONG" | "SHORT";
   kind: string;
   risk: number;
+  moneyness: Moneyness;
+  spreadPct: number;
 }
 
 // Walks one session of an open runner position. Returns the trade when it closes, null while it stays open.
@@ -236,8 +247,9 @@ function walkRunner(pos: RunnerPosition, bars: Candle[], prevClose: number | nul
   const long = pos.direction === "LONG";
   const premium = (spot: number, at: string) => modelPremium(index, spot, pos.strike, pos.type, new Date(at), pos.expiry);
   const build = (exitMid: number, exitTime: string, reason: string): OptionTrade => settle({
-    profile: "lab-options-runner", index, moneyness: "ATM", date: pos.entryDay, direction: pos.direction, kind: pos.kind,
+    profile: "lab-options-runner", index, moneyness: pos.moneyness, date: pos.entryDay, direction: pos.direction, kind: pos.kind,
     signalTime: pos.signal.signalTime, expiry: pos.expiry, strike: pos.strike, fill: pos.fill, risk: pos.risk, entryMs: pos.entryMs, lot: INDEX_OPTION_SPECS[index].lot,
+    spreadPct: pos.spreadPct,
   }, exitMid, exitTime, reason);
 
   for (const bar of bars) {

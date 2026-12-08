@@ -50,6 +50,26 @@ export function resampleSessions(bars: Candle[], minutes: number): Candle[][] {
   return [...sessions.keys()].sort().map((date) => sessions.get(date)!);
 }
 
+export interface DailyContext { priorHigh: number; priorLow: number; atr14: number }
+
+// Daily context for session `s`, from the sessions before it only: the high and low of the last 3 sessions, and ATR(14).
+// Null until 15 earlier sessions exist. shortcut: ATR is a simple mean of true range, not Wilder smoothing; upgrade if the
+// daily ATR is ever compared against a Wilder value elsewhere.
+export function dailyContext(sessions: Candle[][], s: number): DailyContext | null {
+  if (s < 15) return null;
+  const days = sessions.slice(0, s).map((day) => ({
+    high: Math.max(...day.map((c) => c.high)), low: Math.min(...day.map((c) => c.low)), close: day[day.length - 1]!.close,
+  }));
+  let trSum = 0;
+  for (let k = days.length - 14; k < days.length; k++) {
+    const d = days[k]!;
+    const prevClose = days[k - 1]!.close;
+    trSum += Math.max(d.high - d.low, Math.abs(d.high - prevClose), Math.abs(d.low - prevClose));
+  }
+  const last3 = days.slice(-3);
+  return { priorHigh: Math.max(...last3.map((d) => d.high)), priorLow: Math.min(...last3.map((d) => d.low)), atr14: trSum / 14 };
+}
+
 // Index spot bars carry no volume. The futures bar at the same timestamp supplies it; a spot bar with no match keeps null,
 // so every volume rule fails closed on it.
 export function withVolume(bars: Candle[], volumeBars: Candle[]): Candle[] {

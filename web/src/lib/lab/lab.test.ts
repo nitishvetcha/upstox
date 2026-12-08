@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Candle } from "../types.ts";
 import { istMinute, resampleSessions } from "./bars.ts";
-import { scanCandle5m } from "./candle5m.ts";
+import { scanCandle5m as scanCandleWithDaily } from "./candle5m.ts";
 import { simulateLabSignal } from "./simulate.ts";
 import { profileOf } from "./profiles.ts";
 import { replayLabProfile, summarizeReplay } from "./backtest.ts";
@@ -41,7 +41,21 @@ const BREAK_START = OPEN + 15 + WARM_UP.length * 5; // 10:00
 // Oscillating closes with a slow net rise: RSI stays under the exhaustion cap and the 15m EMA points up (the htf filter).
 const drift = (i: number) => 100 + 0.03 * i + (i % 2 === 0 ? 0.1 : -0.1);
 
+// The fixtures' opening range is 1.7 points wide (98.8 to 100.5): 0.68x this daily ATR, inside the 0.35x-1.20x band.
+const OR_DAILY = { priorHigh: 0, priorLow: 1e9, atr14: 2.5 };
+const scanCandle5m = (session: Candle[]) => scanCandleWithDaily(session, OR_DAILY);
+
 describe("scanCandle5m", () => {
+  it("needs the opening range between 0.35x and 1.20x the daily ATR(14), and no signal without that context", () => {
+    const session = [...OR_BARS, ...WARM_UP, bar(BREAK_START, 100.3, 101.6, 100.2, 101.4, 2000), bar(BREAK_START + 5, 100.6, 101.4, 100.5, 101.2, 2000)];
+    const orRange = 100.5 - 98.8;
+    const withAtr = (atr14: number) => scanCandleWithDaily(session, { priorHigh: 0, priorLow: 1e9, atr14 }).filter((s) => s.kind === "OR_BREAKOUT");
+    assert.equal(withAtr(2.5).length, 1, "0.68x the ATR is inside the band");
+    assert.deepEqual(withAtr(orRange / 1.25), [], "1.25x the ATR is above the 1.20x ceiling");
+    assert.deepEqual(withAtr(orRange / 0.3), [], "0.3x the ATR is below the 0.35x floor");
+    assert.deepEqual(scanCandleWithDaily(session, null), [], "no daily context: the width cannot be checked");
+  });
+
   it("fires one long on the first pullback to the opening-range high after the breakout, never on the breakout bar", () => {
     // Opening range high 100.5. The 10:00 bar closes at 101.4 on 2x volume: it arms the long. The 10:05 bar pulls back to the
     // range edge (low 100.5, inside 0.25 ATR of it), then closes bullish above it on volume. The stop sits at the pullback low.
@@ -252,7 +266,14 @@ describe("replayLabProfile and summarizeReplay", () => {
         prev = c;
       }
     });
-    const results = replayLabProfile("lab-candle-5m", bars, true);
+    // Fifteen flat sessions before the test day give the candle lane its daily ATR (0.5 points: the 0.4-point opening range fits).
+    // Flat bars never break the range, so they add no trades.
+    const priorDays: Candle[] = Array.from({ length: 15 }, (_, d) => Array.from({ length: 30 }, (_, k) => {
+      const m = OPEN + k;
+      const day = `2026-11-${String(10 + d).padStart(2, "0")}`;
+      return { timestamp: `${day}T${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}:00+05:30`, open: 100, high: 100.25, low: 99.75, close: 100, volume: 100 };
+    })).flat();
+    const results = replayLabProfile("lab-candle-5m", [...priorDays, ...bars], true);
     // The ORB armed on the breakout bucket takes the move: its first pullback (10:10) is the entry, and the inside-bar break
     // on the same bucket is skipped. One open trade per underlying per profile.
     assert.equal(results.length, 1);

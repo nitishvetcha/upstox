@@ -1,5 +1,6 @@
 // lab-candle-5m: 5-minute signals for one IST session (pure). Signals repeat through the session, at least 4 bars apart per direction.
 // Every pattern needs the same trend confluence. LONG: EMA9 >= EMA21 and EMA9 rising, and close > VWAP when a session VWAP exists. SHORT: the mirror.
+// The 09:15-09:30 range must be 0.35x to 1.20x the daily ATR(14) (dailyContext in bars.ts); without it no signal.
 //   ORB_5M_BREAKOUT         fresh 5m close beyond the 09:15-09:30 range, then a first-pullback confirmation: a later bar within
 //                           6 bars whose low stays within 0.25 ATR of the range edge (no lower than edge - 0.25 ATR) and closes
 //                           bullish back above it. Body >= 55%, volume >= 1.3x when present, RSI 52-76 (24-48 short),
@@ -14,13 +15,15 @@
 import type { Candle } from "../types.ts";
 import {
   averageVolume, bodyShare, boundStop, confluenceReasons, istDate, istMinute, runningVwap, sessionIndicators,
-  SESSION_OPEN_MIN,
+  SESSION_OPEN_MIN, type DailyContext,
 } from "./bars.ts";
 import { htfPasses, htfSeries } from "./htf.ts";
 import type { LabSignal } from "./profiles.ts";
 import { executionPoints, finishScore, opposingWickShare, scoreSetup, type SetupInput } from "./scoring.ts";
 
 const OR_END = SESSION_OPEN_MIN + 15; // 09:30
+const OR_MIN_ATR = 0.35;             // opening range width, as a multiple of the daily ATR(14)
+const OR_MAX_ATR = 1.20;
 // Last entry minute: 13:30 IST.
 export const ENTRY_CUTOFF_MIN = 13 * 60 + 30;
 const DRAIN_FROM_MIN = 10 * 60;      // 10:00 IST: the hour the stored history lost in
@@ -42,13 +45,15 @@ const PATTERN_VOLUME = 1.3;
 
 type Direction = "LONG" | "SHORT";
 
-export function scanCandle5m(session: Candle[]): LabSignal[] {
+export function scanCandle5m(session: Candle[], daily: DailyContext | null = null): LabSignal[] {
   if (session.length === 0) return [];
   const date = istDate(session[0]!.timestamp);
   const opening = session.filter((c) => istMinute(c.timestamp) < OR_END);
   if (opening.length < 3) return [];
   const orbHigh = Math.max(...opening.map((c) => c.high));
   const orbLow = Math.min(...opening.map((c) => c.low));
+  // The opening range must be 0.35x to 1.20x the daily ATR(14). Without daily context the width cannot be checked: no signal.
+  if (!daily || orbHigh - orbLow < OR_MIN_ATR * daily.atr14 || orbHigh - orbLow > OR_MAX_ATR * daily.atr14) return [];
   const ind = sessionIndicators(session);
   const htf = htfSeries(session, 5);
   // Cooldown per direction and pattern: an inside-bar fire on the breakout bar must not block the ORB pullback that follows it.

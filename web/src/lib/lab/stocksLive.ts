@@ -8,7 +8,7 @@ import type { Candle } from "../types.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 import { LAB_STOCK_LIVE } from "./stockUniverse.ts";
-import { NO_PRIOR, niftyCloseByTime, relativeStrengthOk, scanStockBar, sessionVwap, STOCK_MAX_OPEN, type StockBar, type StockPrior, type StockSetup } from "./stocks.ts";
+import { NO_PRIOR, scanStockBar, sessionVwap, STOCK_MAX_OPEN, type StockBar, type StockPrior, type StockSetup } from "./stocks.ts";
 
 export const LAB_STOCKS_STRATEGY = "Lab Stocks Intraday";
 // A completed bar older than this (its close plus the cycle slack) is stale data: no new entry is taken on it.
@@ -117,16 +117,13 @@ export async function runLabStocksCycle(deps: LabStocksDeps): Promise<LabStocksC
   if (openCount >= STOCK_MAX_OPEN || result.rateLimited) return result;
 
   let niftySide: "LONG" | "SHORT" | null = null;
-  let niftyClose = new Map<string, number>();
   try {
-    const niftyToday = await deps.niftyBars();
-    niftySide = niftySideOf(niftyToday);
-    niftyClose = niftyCloseByTime(niftyToday);
+    niftySide = niftySideOf(await deps.niftyBars());
   } catch (err) {
     note("NIFTY", err);
     return result;
   }
-  // Both gates: NIFTY on the same side of its VWAP, and the stock beating NIFTY over the last 60 minutes by RS_MARGIN.
+  // The gate: NIFTY on the same side of its VWAP as the trade.
   const aligned = (dir: "LONG" | "SHORT") => niftySide === dir;
 
   const candidates: { symbol: string; instrumentKey: string; setup: StockSetup }[] = [];
@@ -152,7 +149,7 @@ export async function runLabStocksCycle(deps: LabStocksDeps): Promise<LabStocksC
         note(symbol, err);
         return;
       }
-      const setup = scanStockBar(bars, i, (dir) => aligned(dir) && relativeStrengthOk(bars, i, niftyClose, dir), prior);
+      const setup = scanStockBar(bars, i, aligned, prior);
       if (setup) candidates.push({ symbol, instrumentKey, setup });
     }));
   }

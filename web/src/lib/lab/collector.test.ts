@@ -31,6 +31,8 @@ const BREAKOUT_BARS: Candle[] = [
 const SIGNAL_CLOSED_AT = Date.parse(ts("10:10"));
 // Only the 5-minute lane carries a breakout here; the 2-minute lane stays empty.
 const fiveMinute = (index: UnderlyingId, barMinutes: number) => (index === "nifty" && barMinutes === 5 ? BREAKOUT_BARS : []);
+// The opening range is 1.7 points: 0.68x this daily ATR, inside the candle lane's 0.35x-1.20x band.
+const BREAKOUT_DAILY = { priorHigh: 0, priorLow: 1e9, atr14: 2.5 };
 
 function setup(overrides: Partial<LabCollectDeps> = {}) {
   const saved: PaperOpportunity[] = [];
@@ -42,6 +44,7 @@ function setup(overrides: Partial<LabCollectDeps> = {}) {
     provenanceOk: () => true,
     existing: () => [],
     save: (o) => void saved.push(o),
+    dailyContext: () => BREAKOUT_DAILY,
     ...overrides,
   };
   return { deps, saved };

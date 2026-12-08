@@ -38,9 +38,7 @@ function deps(overrides: Overrides & { ledger: LabStocksLedger }) {
     universe: UNIVERSE,
     bars: async () => bars,
     priorSession: async () => PRIOR_SESSION,
-    // NIFTY follows the stock's path at a tenth of its move: it keeps the VWAP side and volume, and leaves ~0.7% of relative
-    // strength over the 60 minutes, which clears the 0.5% margin.
-    niftyBars: async () => bars.map((b) => ({ ...b, open: 100 + (b.open - 100) * 0.1, high: 100 + (b.high - 100) * 0.1, low: 100 + (b.low - 100) * 0.1, close: 100 + (b.close - 100) * 0.1 })),
+    niftyBars: async () => bars,
     makeOpportunity: (setup, symbol) => ({ id: `opp-${symbol}`, symbol, grade: setup.grade } as unknown as PaperOpportunity),
     saveOpportunity: (opp) => saved.push(opp),
     saved,

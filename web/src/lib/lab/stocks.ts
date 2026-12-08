@@ -11,9 +11,9 @@ export const STOCK_MAX_OPEN = 5;
 export const STOCK_STOP_ATR = 1.5;               // initial stop distance: 1.5 x ATR(14) ...
 export const STOCK_STOP_FLOOR = 0.008;           // ... clamped to at least 0.8% of the entry price (5m noise stop-outs)
 export const STOCK_STOP_CAP = 0.018;             // ... and at most 1.8%
-export const STOCK_T1_R = 2.5;
+export const STOCK_T1_R = 1.8;
 export const STOCK_BREAKEVEN_R = 1.0;            // stop to entry once the peak reaches +1R
-export const STOCK_TRAIL_FROM_R = 1.5;           // trailing stop starts once the peak reaches +1.5R
+export const STOCK_TRAIL_FROM_R = 1.3;           // trailing stop starts once the peak reaches +1.3R
 export const STOCK_TRAIL_ATR = 0.8;              // trail 0.8 x ATR behind the peak
 export const STOCK_SQUARE_OFF_MIN = 15 * 60 + 15; // flat by 15:15 IST
 export const STOCK_MIN_SCORE = 82;               // conviction floor; the lane also takes A+ only (score >= 85, scoring.gradeOf)
@@ -139,23 +139,6 @@ const ramp = (v: number, lo: number, hi: number) => Math.max(0, Math.min(1, (v -
 // The backtest has no stored NIFTY intraday history, so it passes () => true and says so in its report.
 // The previous session's closes, the seed for the EMAs and RSI: `m5` the 5m closes, `m15` the 15m closes (closes15mOf).
 // Without it the EMAs are flat means in the first hour and the 15m stack is pending, so the morning window cannot trade.
-// Relative strength vs NIFTY 50: the stock's 60-minute return beats NIFTY's over the same window by at least RS_MARGIN for a long
-// (trails it by that much for a short). Missing NIFTY bars block the entry: the gate cannot be checked.
-export const RS_LOOKBACK_BARS = 12; // 12 five-minute bars = 60 minutes
-export const RS_MARGIN = 0.005;
-export function niftyCloseByTime(bars: Candle[]): Map<string, number> {
-  return new Map(bars.map((b) => [b.timestamp, b.close]));
-}
-export function relativeStrengthOk(stock: Candle[], i: number, nifty: Map<string, number>, dir: "LONG" | "SHORT"): boolean {
-  if (i < RS_LOOKBACK_BARS) return false;
-  const past = stock[i - RS_LOOKBACK_BARS]!;
-  const now = stock[i]!;
-  const niftyPast = nifty.get(past.timestamp);
-  const niftyNow = nifty.get(now.timestamp);
-  if (niftyPast === undefined || niftyNow === undefined || !(past.close > 0) || !(niftyPast > 0)) return false;
-  const relative = (now.close / past.close - 1) - (niftyNow / niftyPast - 1);
-  return dir === "LONG" ? relative >= RS_MARGIN : relative <= -RS_MARGIN;
-}
 
 export interface StockPrior { m5: number[]; m15: number[] }
 export const NO_PRIOR: StockPrior = { m5: [], m15: [] };
@@ -332,11 +315,9 @@ export interface StockReplayTrade {
 }
 
 // Replays the intraday rules over stored 5m bars for many symbols at once. Positions are capped at STOCK_MAX_OPEN across
-// symbols, one per symbol, and each session is flat by the square-off. The replay applies the relative-strength gate against
-// NIFTY when NIFTY bars are passed. It does not apply the live VWAP-side alignment, so it is looser than the live scan on that.
-export function replayStockIntraday(barsBySymbol: Map<string, Candle[]>, niftyBars?: Candle[]): StockReplayTrade[] {
-  // With NIFTY 5m bars the relative-strength gate runs; without them the entry is not gated (the older, looser replay).
-  const nifty = niftyBars ? niftyCloseByTime(niftyBars) : null;
+// symbols, one per symbol, and each session is flat by the square-off. It does not apply the live VWAP-side alignment,
+// so it is looser than the live scan on that.
+export function replayStockIntraday(barsBySymbol: Map<string, Candle[]>): StockReplayTrade[] {
   const byDay = new Map<string, Map<string, Candle[]>>();
   for (const [symbol, bars] of barsBySymbol) {
     for (const bar of bars) {
@@ -373,8 +354,7 @@ export function replayStockIntraday(barsBySymbol: Map<string, Candle[]>, niftyBa
         if (open.has(symbol)) continue;
         const index = symbolBars.findIndex((b) => b.timestamp === ts);
         if (index < 0) continue;
-        const aligned = (dir: "LONG" | "SHORT") => (nifty ? relativeStrengthOk(symbolBars, index, nifty, dir) : true);
-        const setup = scanStockBar(symbolBars, index, aligned, seeds.get(symbol) ?? NO_PRIOR);
+        const setup = scanStockBar(symbolBars, index, () => true, seeds.get(symbol) ?? NO_PRIOR);
         if (setup) candidates.push({ symbol, setup, index, symbolBars });
       }
       candidates.sort((a, b) => b.setup.score - a.setup.score);

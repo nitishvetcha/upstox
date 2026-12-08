@@ -2,15 +2,19 @@
 // Replays the lab lanes over stored 1-minute history in .data/history and writes results under .test-data/lab-backtest/<run>/.
 // Places no orders and touches no paper ledger.
 //   Index lanes (candle, pullback, runner): NIFTY 50 and BANKNIFTY bars priced through the MODELLED option premium
-//     (src/lib/lab/optionReplay.ts): Black-Scholes on the index, assumed vol, spread and NSE option charges. Not market premiums.
-//   Stocks lane: NSE equity 5m bars with the NIFTY relative-strength gate, printed with and without the gate.
-// In-sample 2022–2024 and out-of-sample 2025–2026 are printed side by side.
+//     (src/lib/lab/optionReplay.ts): Black-Scholes on the index, assumed vol, NSE option charges. Each variant runs at a 0.35%
+//     liquid spread and a 1.0% stress spread. Not market premiums.
+//   Stocks lane: NSE equity 5m bars, equity costs only (no option spread).
+// In-sample 2022–2024 and out-of-sample 2025–2026 are printed side by side. The 2025–2026 rules were tuned on those results,
+// so OOS is no longer a clean test for these lanes.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { replayStockIntraday, type StockReplayTrade } from "../src/lib/lab/stocks.ts";
 import { LAB_STOCK_UNIVERSE } from "../src/lib/lab/stockUniverse.ts";
 import { resampleSessions } from "../src/lib/lab/bars.ts";
-import { replayIndexLane, replayIndexRunner, summarizeOptionTrades, type IndexId, type OptionTrade } from "../src/lib/lab/optionReplay.ts";
+import {
+  replayIndexLane, replayIndexRunner, SPREAD_LIQUID, SPREAD_STRESS, summarizeOptionTrades, type IndexId, type Moneyness, type OptionTrade,
+} from "../src/lib/lab/optionReplay.ts";
 import type { Candle } from "../src/lib/types.ts";
 
 const HISTORY_DIR = path.join(process.cwd(), ".data", "history");
@@ -48,32 +52,38 @@ const INDEX_FILES: Record<IndexId, string[]> = {
   BANKNIFTY: filesMatching(/^NSE_INDEX_Nifty_Bank_1m_.*\.json$/),
 };
 // Upstox index candles carry volume 0 on every bar. Zero is "no volume" here: the scanners judge such bars on price (null volume),
-// so the volume ratios they need are unavailable and the pullback's RVOL gate cannot pass on index bars.
+// so the volume ratios they need are unavailable and the pullback's no-volume fallback applies.
 const indexBars = new Map<IndexId, Candle[]>();
 for (const id of ["NIFTY", "BANKNIFTY"] as const) {
   if (INDEX_FILES[id].length) indexBars.set(id, loadMinuteBars(INDEX_FILES[id]).map((c) => ({ ...c, volume: c.volume ? c.volume : null })));
 }
-const niftyFiveMinute = indexBars.has("NIFTY") ? resampleSessions(indexBars.get("NIFTY")!, 5).flat() : [];
 
-// Option-model trades per index lane (TIMED exits, ATM). Lane ids: the candle lane, the 5m pullback, the overnight runner.
+// Index lanes. Each variant runs over both indices at both spreads.
 type Lane = "lab-candle-5m" | "lab-scalp-2m" | "lab-options-runner";
-const optionTrades = new Map<Lane, OptionTrade[]>();
-for (const lane of ["lab-candle-5m", "lab-scalp-2m", "lab-options-runner"] as Lane[]) optionTrades.set(lane, []);
-for (const [index, bars] of indexBars) {
-  optionTrades.get("lab-candle-5m")!.push(...replayIndexLane("lab-candle-5m", bars, index, "ATM", true));
-  optionTrades.get("lab-scalp-2m")!.push(...replayIndexLane("lab-scalp-2m", bars, index, "ATM", true));
-  optionTrades.get("lab-options-runner")!.push(...replayIndexRunner(bars, index));
+const VARIANTS: { label: string; lane: Lane; moneyness: Moneyness }[] = [
+  { label: "lab-candle-5m (ORB first pullback)", lane: "lab-candle-5m", moneyness: "ATM" },
+  { label: "5m Trend Pullback", lane: "lab-scalp-2m", moneyness: "ATM" },
+  { label: "lab-options-runner ATM (1-2 day hold)", lane: "lab-options-runner", moneyness: "ATM" },
+  { label: "lab-options-runner OTM1 (1-2 day hold)", lane: "lab-options-runner", moneyness: "OTM1" },
+];
+
+function runLane(lane: Lane, moneyness: Moneyness, spreadPct: number): OptionTrade[] {
+  const out: OptionTrade[] = [];
+  for (const [index, bars] of indexBars) {
+    if (lane === "lab-options-runner") out.push(...replayIndexRunner(bars, index, moneyness, spreadPct));
+    else out.push(...replayIndexLane(lane, bars, index, moneyness, true, spreadPct));
+  }
+  return out;
 }
 
-// Stock lane: the same instruments as before, with and without the NIFTY relative-strength gate.
+// Stock lane: equity 5m bars, the same scanner as the live lane (VWAP-side gate not applied in the replay).
 const symbolByKey = new Map(LAB_STOCK_UNIVERSE.map((u) => [u.instrumentKey, u.symbol]));
 const stockBars = new Map<string, Candle[]>();
 for (const [key, files] of [...equityByInstrument.entries()].slice(0, limit)) {
   const symbol = symbolByKey.get(`NSE_EQ|${key.replace("NSE_EQ_", "")}`);
   if (symbol) stockBars.set(symbol, resampleSessions(loadMinuteBars(files), 5).flat());
 }
-const stockTradesGated: StockReplayTrade[] = replayStockIntraday(stockBars, niftyFiveMinute.length ? niftyFiveMinute : undefined);
-const stockTradesUngated: StockReplayTrade[] = replayStockIntraday(stockBars);
+const stockTrades: StockReplayTrade[] = replayStockIntraday(stockBars);
 
 const IS = (date: string) => date >= "2022-01-01" && date <= "2024-12-31";
 const OOS = (date: string) => date >= "2025-01-01" && date <= "2026-12-31";
@@ -99,39 +109,49 @@ const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const outDir = path.join(OUT_ROOT, stamp);
 fs.mkdirSync(outDir, { recursive: true });
 const optionHeader = "profile,index,moneyness,date,direction,kind,signalTime,expiry,strike,fill,exitTime,exitPremium,exitReason,minutesHeld,grossR,netR";
-for (const [lane, trades] of optionTrades) {
+const writeCsv = (file: string, trades: OptionTrade[]) => {
   const body = trades.map((t) => [t.profile, t.index, t.moneyness, t.date, t.direction, t.kind, t.signalTime, t.expiry, t.strike, t.fill.toFixed(2), t.exitTime, t.exitPremium.toFixed(2), t.exitReason, t.minutesHeld, t.grossR, t.netR].join(","));
-  fs.writeFileSync(path.join(outDir, `options-${lane}.csv`), [optionHeader, ...body].join("\n") + "\n");
-}
-
-// Side-by-side table: one row per lane and period.
-type Row = { lane: string; period: string; trades: number; winRate: number | null; grossR: number; netR: number | null; pfGross: number | null; pfNet: number | null };
-const rows: Row[] = [];
-const LANE_LABEL: Record<Lane, string> = {
-  "lab-candle-5m": "lab-candle-5m (ORB first pullback)",
-  "lab-scalp-2m": "5m Trend Pullback",
-  "lab-options-runner": "lab-options-runner (1-2 day hold)",
+  fs.writeFileSync(path.join(outDir, file), [optionHeader, ...body].join("\n") + "\n");
 };
-for (const lane of ["lab-candle-5m", "lab-scalp-2m", "lab-options-runner"] as Lane[]) {
+
+// One row per variant and period. Trades, WinRate and Gross come from the 0.35% run; net R and PF are shown at both spreads.
+type Row = {
+  lane: string; period: string; trades: string; winRate: number | null; grossR: number | null;
+  netLiquid: number | null; netStress: number | null; pfGross: number | null; pfNetLiquid: number | null; pfNetStress: number | null;
+};
+const rows: Row[] = [];
+for (const v of VARIANTS) {
+  const slug = `${v.lane}-${v.moneyness}`;
+  const liquid = runLane(v.lane, v.moneyness, SPREAD_LIQUID);
+  const stress = runLane(v.lane, v.moneyness, SPREAD_STRESS);
+  writeCsv(`options-${slug}-liquid.csv`, liquid);
+  writeCsv(`options-${slug}-stress.csv`, stress);
   for (const [period, keep] of [["IS 22-24", IS], ["OOS 25-26", OOS]] as const) {
-    const s = summarizeOptionTrades(optionTrades.get(lane)!.filter((t) => keep(t.date)));
-    rows.push({ lane: LANE_LABEL[lane], period, trades: s.trades, winRate: s.winRate, grossR: s.grossR, netR: s.netR, pfGross: s.pfGross, pfNet: s.pfNet });
+    const L = summarizeOptionTrades(liquid.filter((t) => keep(t.date)));
+    const S = summarizeOptionTrades(stress.filter((t) => keep(t.date)));
+    rows.push({
+      lane: v.label, period, trades: `${L.trades}/${S.trades}`, winRate: L.winRate, grossR: L.grossR,
+      netLiquid: L.netR, netStress: S.netR, pfGross: L.pfGross, pfNetLiquid: L.pfNet, pfNetStress: S.pfNet,
+    });
   }
 }
-for (const [label, list] of [["lab-stocks-intraday (NIFTY RS gate)", stockTradesGated], ["lab-stocks-intraday (no gate)", stockTradesUngated]] as const) {
-  for (const [period, keep] of [["IS 22-24", IS], ["OOS 25-26", OOS]] as const) {
-    const s = stockSummary(list.filter((t) => keep(t.date)));
-    rows.push({ lane: label, period, trades: s.trades, winRate: s.winRate, grossR: s.grossR, netR: s.netR, pfGross: s.pfGross, pfNet: s.pfNet });
-  }
-}
-fs.writeFileSync(path.join(outDir, "summary.json"), JSON.stringify({ generatedAt: new Date().toISOString(), rows }, null, 2));
+const stockRows = (["IS 22-24", "OOS 25-26"] as const).map((period) => {
+  const keep = period === "IS 22-24" ? IS : OOS;
+  const s = stockSummary(stockTrades.filter((t) => keep(t.date)));
+  // Equity costs have no option spread, so the same net R fills both columns.
+  return { lane: "lab-stocks-intraday (equity costs)", period, trades: String(s.trades), winRate: s.winRate, grossR: s.grossR, netLiquid: s.netR, netStress: s.netR, pfGross: s.pfGross, pfNetLiquid: s.pfNet, pfNetStress: s.pfNet };
+});
+rows.push(...stockRows);
+fs.writeFileSync(path.join(outDir, "summary.json"), JSON.stringify({ generatedAt: new Date().toISOString(), spreads: { liquid: SPREAD_LIQUID, stress: SPREAD_STRESS }, rows }, null, 2));
 
 const indexCoverage = [...indexBars].map(([id, bars]) => `${id} 1m bars ${bars.length} (${bars[0]?.timestamp.slice(0, 10)} to ${bars[bars.length - 1]?.timestamp.slice(0, 10)})`).join("; ");
 console.log(`Index coverage: ${indexCoverage || "none"}`);
 console.log(`Stock instruments with 5m bars: ${stockBars.size}`);
-console.log("Index lanes: MODELLED option premium (Black-Scholes, assumed vol, 1% spread, NSE charges). Net R is that model, not market fills.\n");
-console.log("Lane                                   Period     Trades  WinRate   GrossR     NetR  PF(gross)  PF(net)");
+console.log(`Index lanes: MODELLED option premium (Black-Scholes, assumed vol, NSE charges). Spreads: ${(SPREAD_LIQUID * 100).toFixed(2)}% liquid, ${(SPREAD_STRESS * 100).toFixed(1)}% stress.`);
+console.log("Trades shows liquid/stress counts. Gross R and WinRate are from the liquid run. Net R and PF are modelled, not market fills.");
+console.log("OOS 25-26 was used to tune these rules: it is not a clean out-of-sample test for these lanes.\n");
+console.log(`${"Lane".padEnd(40)} ${"Period".padEnd(10)} ${"Trades".padStart(9)} ${"WinRate".padStart(8)} ${"GrossR".padStart(9)} ${"NetR 0.35%".padStart(10)} ${"NetR 1.0%".padStart(10)} ${"PF(gross)".padStart(10)} ${"PF 0.35%".padStart(9)} ${"PF 1.0%".padStart(8)}`);
 for (const r of rows) {
-  console.log(`${r.lane.padEnd(38)} ${r.period.padEnd(10)} ${String(r.trades).padStart(6)}  ${pct(r.winRate).padStart(7)}  ${f2(r.grossR).padStart(7)}  ${f2(r.netR).padStart(7)}  ${f2(r.pfGross).padStart(9)}  ${f2(r.pfNet).padStart(7)}`);
+  console.log(`${r.lane.padEnd(40)} ${r.period.padEnd(10)} ${r.trades.padStart(9)} ${pct(r.winRate).padStart(8)} ${f2(r.grossR).padStart(9)} ${f2(r.netLiquid).padStart(10)} ${f2(r.netStress).padStart(10)} ${f2(r.pfGross).padStart(10)} ${f2(r.pfNetLiquid).padStart(9)} ${f2(r.pfNetStress).padStart(8)}`);
 }
 console.log(`\nWritten: ${outDir}`);

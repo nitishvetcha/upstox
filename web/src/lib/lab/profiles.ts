@@ -100,9 +100,9 @@ export const LAB_RULES: Record<LabProfile, LabRules> = {
     timeframe: "5m",
     barMinutes: 5,
     stopPct: 0.012,         // stock stop cap (1.2%); the live stop is 1.0 x ATR(14) inside it (stocks.ts)
-    targetPct: 0.030,       // T1 = 2.5R on the 1.2% cap (stocks.ts STOCK_T1_R)
+    targetPct: 0.0216,      // T1 = 1.8R on the 1.2% cap (stocks.ts STOCK_T1_R)
     breakevenR: 1,          // stop to entry at +1R
-    trailPct: 0,            // trails 0.8 x ATR behind the peak from +1.5R (stocks.ts), not a percentage
+    trailPct: 0,            // trails 0.8 x ATR behind the peak from +1.3R (stocks.ts), not a percentage
     timeExitMinutes: 0,     // unused: the lane is UNTIMED and squares off at 15:15 IST
     timeExitReason: "TIME_EXIT_25M",
     maxSpreadOfLtp: null,
@@ -189,7 +189,7 @@ export function labRuleSummary(profile: LabProfile): string {
       "RVOL ≥ 2.2x, 15m and 5m EMA9 > EMA21 > VWAP (short: inverse), RSI 58–74 (short 26–42), body ≥ 70%, A+ only",
       "NIFTY 50 aligned to VWAP",
       "stop 1.0x ATR(14), capped 1.2%; qty × stop ≤ ₹5,000",
-      "T1 +2.5R, stop to entry at +1R, trail 0.8x ATR from +1.5R",
+      "T1 +1.8R, stop to entry at +1R, trail 0.8x ATR from +1.3R",
       "square-off 15:15 IST",
     ].join(" · ");
   }

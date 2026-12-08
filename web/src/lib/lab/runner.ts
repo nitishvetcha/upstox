@@ -2,7 +2,8 @@
 // exit (intradayTimeExit and the runner stop in runnerStop); the collector applies the expiry-day entry cutoff.
 import type { Candle } from "../types.ts";
 import { r2 } from "../paperMath.ts";
-import { averageVolume, bodyShare, boundStop, confluenceReasons, istDate, istMinute, runningVwap, sessionIndicators } from "./bars.ts";
+import { averageVolume, bodyShare, boundStop, confluenceReasons, istDate, istMinute, runningVwap, sessionIndicators, type DailyContext } from "./bars.ts";
+import { htfPasses, htfSeries } from "./htf.ts";
 import { executionPoints, finishScore, opposingWickShare, scoreSetup, type SetupInput } from "./scoring.ts";
 import type { LabRules, LabSignal, RunnerRules } from "./profiles.ts";
 import { isTradingDay, istMinutes, istToday } from "../time.ts";
@@ -14,6 +15,7 @@ const MIN_RANGE_BARS = 3;      // the afternoon consolidation needs this many ba
 const LONG_RSI: [number, number] = [55, 74];
 const SHORT_RSI: [number, number] = [26, 45];
 const STRONG_CLOSE_SHARE = 0.75; // LONG closes in the top 25% of the day's range so far; SHORT in the bottom 25%
+const DAY_RANGE_ATR = 1.1;     // today's range so far must be at least 1.1x the daily ATR(14)
 
 // The runner's three-stage premium stop, in R multiples of the initial stop (30% = 1R). Null: the initial stop applies.
 //   +1R   (+30%):  stop to entry
@@ -93,12 +95,15 @@ function nextDay(ymd: string): string {
 }
 
 // Afternoon continuation: price closes beyond the 13:30-onward consolidation range, on the trend side of VWAP and the
-// 9/21 EMAs, with RSI in the momentum band and enough volume. One signal per direction per session.
-export function scanAfternoonRunner(session: Candle[], rules: LabRules): LabSignal[] {
+// 9/21 EMAs, with RSI in the momentum band and enough volume. One signal per direction per session. Selective daily gates
+// on top: the close breaks the prior 3 sessions' high (LONG) or low (SHORT), today's range is at least 1.1x daily ATR(14),
+// and the 15m close sits on its EMA 20 trend side. Without `daily` context the gates cannot be checked, so no signal.
+export function scanAfternoonRunner(session: Candle[], rules: LabRules, daily: DailyContext | null = null): LabSignal[] {
   const u = rules.runner;
-  if (!u || session.length === 0) return [];
+  if (!u || session.length === 0 || !daily) return [];
   const date = istDate(session[0]!.timestamp);
   const ind = sessionIndicators(session);
+  const htf = htfSeries(session, 5);
   const fired = { LONG: false, SHORT: false };
   const out: LabSignal[] = [];
 
@@ -149,14 +154,15 @@ export function scanAfternoonRunner(session: Candle[], rules: LabRules): LabSign
     const dayRange = dayHigh - dayLow;
     const closeShare = dayRange > 0 ? (bar.close - dayLow) / dayRange : null;
 
+    const wideDay = dayRange >= DAY_RANGE_ATR * daily.atr14;
     const longTrend = e9 > e21 && (vwap === null || bar.close > vwap);
     if (!fired.LONG && longTrend && rsi >= LONG_RSI[0] && rsi <= LONG_RSI[1] && volumeOk && bar.close > high &&
-        closeShare !== null && closeShare >= STRONG_CLOSE_SHARE) {
+        closeShare !== null && closeShare >= STRONG_CLOSE_SHARE && bar.close > daily.priorHigh && wideDay && htfPasses(htf[i] ?? null, "LONG")) {
       fire("LONG", low, (bar.close - high) / atr);
     }
     const shortTrend = e9 < e21 && (vwap === null || bar.close < vwap);
     if (!fired.SHORT && shortTrend && rsi >= SHORT_RSI[0] && rsi <= SHORT_RSI[1] && volumeOk && bar.close < low &&
-        closeShare !== null && closeShare <= 1 - STRONG_CLOSE_SHARE) {
+        closeShare !== null && closeShare <= 1 - STRONG_CLOSE_SHARE && bar.close < daily.priorLow && wideDay && htfPasses(htf[i] ?? null, "SHORT")) {
       fire("SHORT", high, (low - bar.close) / atr);
     }
   }

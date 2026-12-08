@@ -3,7 +3,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { LAB_RULES, LAB_PROFILES, labRuleSummary } from "./profiles.ts";
-import { runnerGapExit, runnerStop, runnerTimeExit, scanAfternoonRunner } from "./runner.ts";
+import { runnerGapExit, runnerStop, runnerTimeExit, scanAfternoonRunner as scanRunnerWithDaily } from "./runner.ts";
 import { intradayTimeExit } from "../paperEngine.ts";
 import { collectLabOpportunities, type LabCollectDeps } from "./collector.ts";
 import { PROFILE_FILTERS } from "./present.ts";
@@ -11,6 +11,9 @@ import { mockSnapshotTradeInputs as mockSnapshot } from "../testFixtures/mockSna
 import type { Candle, Snapshot } from "../types.ts";
 
 const RUNNER = LAB_RULES["lab-options-runner"];
+// Permissive prior-session context: the daily gates pass, so the intraday-rule tests below run without them.
+const PERMISSIVE_DAILY = { priorHigh: 0, priorLow: 1e9, atr14: 0.01 };
+const scanAfternoonRunner = (tape: Candle[], rules: typeof RUNNER) => scanRunnerWithDaily(tape, rules, PERMISSIVE_DAILY);
 
 // IST wall clock to an ISO instant, e.g. ist("2026-12-07", "13:45").
 const ist = (day: string, hhmm: string) => new Date(`${day}T${hhmm}:00+05:30`);
@@ -132,6 +135,24 @@ describe("strong-close filter", () => {
   });
 });
 
+describe("daily gates: prior 3-session breakout, daily ATR range, 15m trend", () => {
+  const tape = runnerTape("2026-12-07T13:30:00", 19); // a LONG fires on this tape with the permissive context
+
+  it("fires nothing without daily context", () => {
+    assert.deepEqual(scanRunnerWithDaily(tape, RUNNER, null), []);
+  });
+
+  it("blocks a LONG whose close does not clear the prior 3 sessions' high", () => {
+    assert.ok(scanRunnerWithDaily(tape, RUNNER, PERMISSIVE_DAILY).some((s) => s.direction === "LONG"), "control: the tape fires");
+    assert.equal(scanRunnerWithDaily(tape, RUNNER, { priorHigh: 1000, priorLow: 0, atr14: 0.01 }).filter((s) => s.direction === "LONG").length, 0);
+  });
+
+  it("blocks when today's range is under 1.1x the daily ATR(14)", () => {
+    // A daily ATR of 1000 needs a 1,100-point day range, which no tape here reaches.
+    assert.equal(scanRunnerWithDaily(tape, RUNNER, { priorHigh: 0, priorLow: 1e9, atr14: 1000 }).length, 0);
+  });
+});
+
 describe("expiry-day roll at entry", () => {
   // A LONG runner signal on expiry day (2026-12-08) after 14:30 IST, clocked just after its own signal bar.
   function expiryDayRun(nextExpirySnapshot?: (index: string, current: string, now: Date) => Snapshot | null) {
@@ -147,6 +168,7 @@ describe("expiry-day roll at entry", () => {
       candles: async () => tape,
       snapshot: async () => snap,
       provenanceOk: () => true,
+      dailyContext: () => PERMISSIVE_DAILY,
       nextExpirySnapshot: async (index, current) => { requested.push(`${index}:${current}`); return nextExpirySnapshot?.(index, current, now) ?? null; },
       existing: () => [],
       save: (o) => { saved.push({ expiry: o.expiry, strategyProfile: o.strategyProfile }); },

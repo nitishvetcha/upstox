@@ -1,10 +1,9 @@
 // Option-premium replay: expiry weekdays, the Black-Scholes premium, NSE charges, the strike choice, the stop-out path through
-// simulateOptionSignal, and the NIFTY relative-strength gate.
+// simulateOptionSignal.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Candle } from "../types.ts";
 import { expiryOn, modelPremium, optionChargesRupees, simulateOptionSignal, strikeFor } from "./optionReplay.ts";
-import { relativeStrengthOk, RS_LOOKBACK_BARS, niftyCloseByTime } from "./stocks.ts";
 import type { LabSignal } from "./profiles.ts";
 
 const bar = (hhmm: string, o: number, h: number, l: number, c: number): Candle => ({
@@ -71,29 +70,5 @@ describe("simulateOptionSignal", () => {
     assert.match(trade!.exitReason, /STOP_LOSS|TRAILING_SL|BREAKEVEN_STOP/);
     assert.ok(trade!.grossR <= -0.95, `a 25% stop is about -1R: got ${trade!.grossR}`);
     assert.ok(trade!.netR < trade!.grossR, "charges make the net R worse than the gross R");
-  });
-});
-
-describe("relativeStrengthOk", () => {
-  // Stock rises 2% over 60 minutes, NIFTY rises 1%: outperforms by 1%, above the 0.5% margin.
-  // Five-minute bars from 10:00 IST; minute offsets are computed, so the clock rolls over correctly.
-  const clock = (i: number) => { const m = 600 + i * 5; return `2026-12-08T${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}:00+05:30`; };
-  const stock: Candle[] = Array.from({ length: RS_LOOKBACK_BARS + 1 }, (_, i) => ({
-    timestamp: clock(i), open: 100, high: 100, low: 100, close: i === RS_LOOKBACK_BARS ? 102 : 100, volume: 1,
-  }));
-  const nifty = niftyCloseByTime(stock.map((b, i) => ({ ...b, close: i === RS_LOOKBACK_BARS ? 101 : 100 })));
-  const last = RS_LOOKBACK_BARS;
-
-  it("passes a long that beats NIFTY by the margin, and blocks a long that does not", () => {
-    assert.equal(relativeStrengthOk(stock, last, nifty, "LONG"), true);
-    const flat = niftyCloseByTime(stock.map((b) => ({ ...b, close: 100 })));
-    assert.equal(relativeStrengthOk(stock, last, flat, "LONG"), true, "stock +2% vs NIFTY flat is still outperformance");
-    const strong = niftyCloseByTime(stock.map((b, i) => ({ ...b, close: i === RS_LOOKBACK_BARS ? 101.9 : 100 })));
-    assert.equal(relativeStrengthOk(stock, last, strong, "LONG"), false, "NIFTY +1.9% leaves less than the 0.5% margin");
-  });
-
-  it("blocks when NIFTY bars are missing, and when there is not a full lookback", () => {
-    assert.equal(relativeStrengthOk(stock, last, new Map(), "LONG"), false);
-    assert.equal(relativeStrengthOk(stock, RS_LOOKBACK_BARS - 1, nifty, "LONG"), false);
   });
 });

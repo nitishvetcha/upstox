@@ -1,5 +1,6 @@
 // lab-scalp-2m (replaced by a 5-minute trend pullback): signals for one IST session (pure). Repeats through the session, at least
-// 4 bars apart per direction. Entries only 10:00–14:30 IST, and only on a confirmation bar with RVOL >= 1.5 and score >= 80 (A or A+).
+// 4 bars apart per direction. Entries only 10:00–14:30 IST. A confirmation bar with volume needs RVOL >= 1.5 and score >= 80; one
+// with no volume (index bars) needs body >= 60% and score >= 72 instead.
 // LONG: 15m trend up (htf.ts: 15m close above a rising 15m EMA20), spot above a rising session VWAP, the pullback bar's low
 // touches VWAP or EMA21 and it closed back above VWAP, then the confirmation bar closes above the pullback bar's high with a
 // body of at least 50%. SHORT mirrors every rule.
@@ -14,6 +15,9 @@ export const PULLBACK_FROM_MIN = 10 * 60;   // 10:00 IST
 export const PULLBACK_TO_MIN = 14 * 60 + 30; // 14:30 IST, last entry minute (exclusive)
 export const PULLBACK_RVOL_MIN = 1.5;
 export const PULLBACK_SCORE_MIN = 80;
+// Index bars with no volume (0 or null): no RVOL, so the confirmation bar must show a fuller body and a lower score floor.
+export const PULLBACK_NO_VOL_BODY = 0.6;
+export const PULLBACK_NO_VOL_SCORE_MIN = 72;
 const COOLDOWN_BARS = 4;
 const CONFIRM_BODY = 0.5;
 const VOLUME_FLOOR = 1.0;
@@ -47,8 +51,9 @@ export function scanPullback5m(session: Candle[]): LabSignal[] {
     if (vwap === null || vwapRef === null || vwapPull === null || atr === null || atr <= 0 || rsi === null || e21 === null || e21Pull === null) continue;
 
     const avg = averageVolume(session, i, VOLUME_LOOKBACK, 1);
-    const volumeRatio = bar.volume !== null && avg !== null && avg > 0 ? bar.volume / avg : null;
-    const volumeOk = bar.volume === null || (volumeRatio !== null && volumeRatio >= VOLUME_FLOOR);
+    const noVolume = !bar.volume;
+    const volumeRatio = !noVolume && avg !== null && avg > 0 ? bar.volume! / avg : null;
+    const volumeOk = noVolume || (volumeRatio !== null && volumeRatio >= VOLUME_FLOOR);
     const body = bodyShare(bar);
     const htfState = htf[i] ?? null;
 
@@ -62,8 +67,11 @@ export function scanPullback5m(session: Candle[]): LabSignal[] {
       };
       // Execution waits for the option quote (collector), so the scanner scores the first four parts only.
       const scored = finishScore(scoreSetup(setup), executionPoints({ timeframe: "5m", minute, spreadPct: undefined, eventRisk: null }));
-      // High conviction only: the confirmation bar needs RVOL >= 1.5 (a bar without volume has no RVOL and is skipped) and Grade A or better.
-      if (volumeRatio === null || volumeRatio < PULLBACK_RVOL_MIN || scored.score < PULLBACK_SCORE_MIN) return;
+      // High conviction only. With volume: RVOL >= 1.5 and score >= 80. Without volume (index bars): body >= 0.6 and score >= 72.
+      const passes = noVolume
+        ? body >= PULLBACK_NO_VOL_BODY && scored.score >= PULLBACK_NO_VOL_SCORE_MIN
+        : volumeRatio !== null && volumeRatio >= PULLBACK_RVOL_MIN && scored.score >= PULLBACK_SCORE_MIN;
+      if (!passes) return;
       lastBar[direction] = i;
       out.push({
         profile: "lab-scalp-2m", date, direction, kind: "TREND_PULLBACK", patternName: "PULLBACK_5M_TREND", signalTime: bar.timestamp,
