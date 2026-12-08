@@ -25,9 +25,15 @@ export function replayLabProfile(profile: LabProfile, minuteBars: Candle[], time
   const { barMinutes, scan } = plan;
   const results: LabTradeResult[] = [];
   for (const session of resampleSessions(minuteBars, barMinutes)) {
+    // At most one open trade per underlying per profile, as the live collector enforces: a signal that fires while the last
+    // trade is still open is skipped, so one move cannot stack entries.
+    let busyUntil = -Infinity;
     for (const signal of scan(session)) {
+      if (Date.parse(signal.signalTime) < busyUntil) continue;
       const result = simulateLabSignal(signal, session, barMinutes, timed);
-      if (result) results.push(result);
+      if (!result) continue;
+      results.push(result);
+      busyUntil = Date.parse(result.exitTime);
     }
   }
   return results;

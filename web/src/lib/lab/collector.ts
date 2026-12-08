@@ -168,6 +168,11 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
               o.labMeta?.signalTime === signal.signalTime,
           );
           if (duplicate) continue;
+          // At most one open trade per underlying per profile: one breakout move must not open a second position on the same index.
+          if (known.some((o) => o.strategyProfile === profile && o.underlying === underlying && o.status === "OPEN")) {
+            blocked.push(`${index} ${profile}: a trade is already open on this index in this profile`);
+            continue;
+          }
           // One open trade per direction per profile across all indices: a second same-direction option would double the same bet.
           if (known.some((o) => o.strategyProfile === profile && o.direction === direction && o.status === "OPEN")) {
             blocked.push(`${index} ${profile}: a ${direction} trade is already open in this profile, across indices`);

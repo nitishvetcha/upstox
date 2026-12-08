@@ -253,9 +253,9 @@ describe("replayLabProfile and summarizeReplay", () => {
       }
     });
     const results = replayLabProfile("lab-candle-5m", bars, true);
-    // The inside-bar break on the breakout bucket and the ORB first pullback after it are separate cooldown keys, so both fire.
-    assert.equal(results.length, 2);
-    assert.ok(results.every((r) => r.direction === "LONG" && r.exitReason === "TIME_EXIT_25M"));
-    assert.ok(results.some((r) => r.kind === "OR_BREAKOUT"), "the ORB pullback is not suppressed by the inside-bar cooldown");
+    // The inside-bar break on the breakout bucket fires first and holds the position for 25 minutes, so the ORB pullback
+    // on the same move is skipped: one open trade per underlying per profile.
+    assert.equal(results.length, 1);
+    assert.equal(results[0]?.kind, "INSIDE_BAR_BREAK");
   });
 });
