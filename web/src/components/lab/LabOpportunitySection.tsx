@@ -1,13 +1,23 @@
 import { listPaperOpportunities, isFixture, type PaperOpportunity } from "@/lib/services/paperOpportunityStore";
 import { isLabProfile, labRuleSummary, profileOf } from "@/lib/lab/profiles";
 import {
-  barReadinessLine, breakdownText, latestCheckLine, candleCutoffNote, chartModel, gradeText, isLabSessionActivity, isWorkingLabSetup, recordBadge,
+  barReadinessLine, breakdownText, latestCheckLine, candleCutoffNote, gradeText, isLabSessionActivity, isWorkingLabSetup, recordBadge,
   scanStatusText, sizingText, type ProfileFilter,
 } from "@/lib/lab/present";
 import { lastLabBarReadiness, lastLabScan } from "@/lib/lab/scanStatus";
+import type { OptionLevels } from "@/lib/lab/chartSeries";
+import { getPaperTradingEngine } from "@/lib/services/paperStore";
 import { istToday } from "@/lib/time";
 import { numText } from "@/lib/displayNumbers";
 import { LabIntradayChart } from "./LabIntradayChart";
+
+// Premium levels for the option chart. The live trade's stop moves when the trail runs, so it is read from the trade.
+function optionLevelsOf(opp: PaperOpportunity): OptionLevels | null {
+  if (!opp.optionType || typeof opp.entry !== "number" || typeof opp.stop !== "number") return null;
+  const trade = opp.openedPaperTradeId ? getPaperTradingEngine().getTrades().find((t) => t.id === opp.openedPaperTradeId) : undefined;
+  const active = trade?.stopLoss ?? opp.stop;
+  return { entry: opp.entry, stop: opp.stop, trailStop: active !== opp.stop ? active : null, t1: typeof opp.target1 === "number" ? opp.target1 : null };
+}
 
 const MAX_CARDS = 20;
 
@@ -116,7 +126,25 @@ function LabCard({ opp }: { opp: PaperOpportunity }) {
         <p className="mt-1 text-xs text-amber-300/90">Last open attempt: {opp.lastOpenAttempt.reasons.join(" · ")}</p>
       )}
       {opp.labMeta && (
-        <LabIntradayChart model={chartModel(opp.labMeta, side, badge)} />
+        <LabIntradayChart
+          index={opp.underlying}
+          minutes={profile === "lab-scalp-2m" ? 2 : 5}
+          optionKey={opp.optionType ? (opp.instrumentKey ?? null) : null}
+          optionLabel={label}
+          side={side}
+          markText={badge}
+          signalTime={opp.labMeta.signalTime}
+          exitTime={opp.closedAt}
+          underlyingBars={opp.labMeta.bars}
+          optionLevels={optionLevelsOf(opp)}
+          underlyingLevels={{
+            entry: opp.labMeta.underlyingEntry,
+            stop: opp.labMeta.underlyingStop,
+            t1: opp.labMeta.underlyingTarget,
+            orHigh: opp.labMeta.orbHigh,
+            orLow: opp.labMeta.orbLow,
+          }}
+        />
       )}
     </article>
   );
