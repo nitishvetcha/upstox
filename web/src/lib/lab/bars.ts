@@ -57,6 +57,13 @@ export function withVolume(bars: Candle[], volumeBars: Candle[]): Candle[] {
   return bars.map((c) => ({ ...c, volume: volumeAt.get(c.timestamp) ?? null }));
 }
 
+// Spot bars with futures volume copied in. Without a futures series, or one with no volume at all, the bars carry null
+// volume: the scanners then run on EMA, RSI and ATR, with the VWAP and volume checks skipped.
+export function spotWithFuturesVolume(spot: Candle[], futures: Candle[] | null): Candle[] {
+  const hasVolume = futures !== null && futures.some((c) => (c.volume ?? 0) > 0);
+  return hasVolume ? withVolume(spot, futures) : spot.map((c) => ({ ...c, volume: null }));
+}
+
 // Bars whose interval has fully ended by nowMs. A bar still forming carries partial volume and must not be scanned.
 export function completedBars(bars: Candle[], barMinutes: number, nowMs: number): Candle[] {
   return bars.filter((c) => Date.parse(c.timestamp) + barMinutes * 60_000 <= nowMs);

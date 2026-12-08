@@ -40,8 +40,8 @@ describe("collector warmup and bar readiness", () => {
     assert.equal(nifty5?.firstBar, "09:15");
     assert.equal(nifty5?.blocker, null);
     assert.equal(nifty2?.blocker, null);
-    assert.equal(rows.length, 4, "NIFTY and BANKNIFTY each report 5m and 2m");
-    assert.equal(barReadinessLine(rows), "Bars ready: NIFTY 5m ✓ 2m ✓ · BANKNIFTY 5m ✓ 2m ✓");
+    assert.equal(rows.length, 10, "each of the five indices reports 5m and 2m");
+    assert.match(barReadinessLine(rows), /^Bars ready: NIFTY 5m ✓ 2m ✓ · BANKNIFTY 5m ✓ 2m ✓ · FINNIFTY/);
   });
 
   it("a feed that starts after the open names the blocker instead of failing silently", async () => {

@@ -14,12 +14,18 @@ import { atmRow, buildLabAnalysis } from "./premium.ts";
 import { contractObservation, type PremiumObservation } from "./premiumObservations.ts";
 import { evaluateTradeRisk } from "../services/risk/riskService.ts";
 import {
-  LAB_PER_TRADE_RISK, LAB_PROFILES, LAB_RULES, LAB_SINGLE_LOT_RISK, labRiskOverride, labSignalMaxAgeMs, targetRFor,
+  LAB_PER_TRADE_RISK, LAB_PROFILES, LAB_RULES, LAB_SINGLE_LOT_RISK, labFallbackLotSize, labRiskOverride, labSignalMaxAgeMs, targetRFor,
   type LabOpportunityMeta, type LabProfile, type LabSignal,
 } from "./profiles.ts";
 import { recordLabBarReadiness, recordLabScan, type LabBarReadiness, type LabLatestCheck } from "./scanStatus.ts";
 
-export const LAB_LIVE_INDEXES: UnderlyingId[] = ["nifty", "banknifty"];
+export const LAB_LIVE_INDEXES: UnderlyingId[] = ["nifty", "banknifty", "finnifty", "midcpnifty", "sensex"];
+
+// The contract lot when the option metadata has none. Sizing rejects an unknown lot, so the fallback keeps a lane sizable.
+function withFallbackLot(index: UnderlyingId, snapshot: Snapshot): Snapshot {
+  if (snapshot.lotSize && snapshot.lotSize > 0) return snapshot;
+  return { ...snapshot, lotSize: labFallbackLotSize(index, snapshot.expiry) };
+}
 
 // The strike a lab signal trades. Walks ATM and up to three steps out of the money (higher strikes for a CE, lower for a PE)
 // and takes the nearest one whose single lot fits the ₹5,000 budget. If none fits, the nearest that fits the ₹7,500 one-lot
@@ -133,7 +139,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
         });
         if (!fresh.length) continue;
 
-        snapshot ??= await deps.snapshot(index);
+        snapshot ??= withFallbackLot(index, await deps.snapshot(index));
         if (!deps.provenanceOk(snapshot)) {
           note(session.length, firstBar, "provenance not LIVE");
           errors.push(`${index} ${profile}: provenance not LIVE, lab signals skipped`);

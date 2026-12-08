@@ -1,6 +1,6 @@
 // Strategy Lab profiles. exec-v1 is the production strategy and the only profile a record without a `strategyProfile`
 // belongs to. Lab profiles are paper-only research and must never enter exec-v1 readiness.
-import type { Candle, StrategyName } from "../types.ts";
+import type { Candle, StrategyName, UnderlyingId } from "../types.ts";
 import type { RiskConfig } from "../services/risk/riskConfig.ts";
 import type { LabGrade, ScoreBreakdown } from "./scoring.ts";
 
@@ -173,10 +173,24 @@ export function labRiskOverride(
     singleLotRiskPercent: LAB_SINGLE_LOT_RISK_PERCENT,
     // Lab keeps trading on EXTREME event days; the opportunity is tagged instead (collector.ts). exec-v1 still blocks.
     blockExtremeEventRisk: false,
-    // Up to 4 open lab positions, each at most 1% (₹5,000) of the lab capital: open risk can reach 4%.
-    maxConcurrentPositions: 4,
-    maxOpenRiskPercent: 4,
+    // Up to 6 open lab positions, each at most 1% (₹5,000) of the lab capital: open risk can reach 6%. Six slots let
+    // trades on some of the five lab indices run without blocking signals on the others.
+    maxConcurrentPositions: 6,
+    maxOpenRiskPercent: 6,
   };
+}
+
+// Lot sizes used only when the option contract metadata carries none (sizing rejects an unknown lot). Contract metadata
+// is always preferred. SENSEX's lot changes on the Jan-2027 cycle, so its fallback depends on the expiry.
+export function labFallbackLotSize(index: UnderlyingId, expiry: string | null): number | null {
+  switch (index) {
+    case "nifty": return 65;
+    case "banknifty": return 30;
+    case "finnifty": return 60;
+    case "midcpnifty": return 120;
+    case "sensex": return expiry !== null && expiry >= "2027-01" ? 25 : 20;
+    default: return null;
+  }
 }
 
 export function isLabProfile(value: unknown): value is LabProfile {

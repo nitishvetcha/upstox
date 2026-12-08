@@ -8,7 +8,7 @@ import { resolveCredential } from "../services/upstoxAuth.ts";
 import { listPaperOpportunities, savePaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { serverProvenance } from "../services/paperOpportunityProvenance.ts";
 import { marketStatus } from "../time.ts";
-import { completedBars, resampleSessions, withVolume } from "./bars.ts";
+import { completedBars, resampleSessions, spotWithFuturesVolume } from "./bars.ts";
 import { collectLabOpportunities, type LabCollectResult } from "./collector.ts";
 import { recordPremiumObservations } from "./premiumObservations.ts";
 import { logEvent } from "../ops/structuredLog.ts";
@@ -45,13 +45,16 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
 // no volume, so a missing futures contract fails the index closed rather than silently disabling the volume rules.
 // Only completed bars leave this function: a bar still forming (its interval has not ended) is dropped, so no scan sees
 // partial volume. The 1-minute fallback can build a bucket from the minutes already closed; that bucket is dropped too.
+// Futures volume is optional: without a futures contract or series the lane scans on EMA, RSI and ATR (see spotWithFuturesVolume).
 async function laneBars(provider: Provider, index: UnderlyingId, barMinutes: number, nowMs: number): Promise<Candle[]> {
   const spotKey = getUnderlyingInstrument(index)?.underlyingKey;
   if (!spotKey) throw new Error(`no instrument key for ${index}`);
-  const futuresKey = await provider.getFuturesKey!(index);
-  if (!futuresKey) throw new Error(`no front-month futures contract for ${index}: volume rules disabled, index skipped`);
-  const [spot, futures] = await Promise.all([minuteBars(provider, spotKey, barMinutes, index), minuteBars(provider, futuresKey, barMinutes, index)]);
-  return completedBars(withVolume(spot, futures), barMinutes, nowMs);
+  const futuresKey = await provider.getFuturesKey!(index).catch(() => null);
+  const [spot, futures] = await Promise.all([
+    minuteBars(provider, spotKey, barMinutes, index),
+    futuresKey ? minuteBars(provider, futuresKey, barMinutes, index).catch(() => null) : Promise.resolve(null),
+  ]);
+  return completedBars(spotWithFuturesVolume(spot, futures), barMinutes, nowMs);
 }
 
 // Direct V3 minutes/N first. If that call fails, 1-minute bars are fetched and aggregated locally on the 09:15 grid.

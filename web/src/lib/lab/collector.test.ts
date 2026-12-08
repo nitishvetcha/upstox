@@ -118,7 +118,7 @@ describe("collectLabOpportunities", () => {
     const { deps, saved } = setup({
       candles: async (index, barMinutes) => {
         if (index === "nifty") throw new Error("boom");
-        return barMinutes === 5 ? BREAKOUT_BARS : [];
+        return index === "banknifty" && barMinutes === 5 ? BREAKOUT_BARS : [];
       },
     });
     const result = await collectLabOpportunities(deps);
