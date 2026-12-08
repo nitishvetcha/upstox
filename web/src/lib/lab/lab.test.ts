@@ -253,9 +253,9 @@ describe("replayLabProfile and summarizeReplay", () => {
       }
     });
     const results = replayLabProfile("lab-candle-5m", bars, true);
-    assert.equal(results.length, 1);
-    assert.equal(results[0]?.direction, "LONG");
-    assert.ok(["OR_BREAKOUT", "INSIDE_BAR_BREAK"].includes(results[0]?.kind ?? ""), `kind ${results[0]?.kind}`);
-    assert.equal(results[0]?.exitReason, "TIME_EXIT_25M");
+    // The inside-bar break on the breakout bucket and the ORB first pullback after it are separate cooldown keys, so both fire.
+    assert.equal(results.length, 2);
+    assert.ok(results.every((r) => r.direction === "LONG" && r.exitReason === "TIME_EXIT_25M"));
+    assert.ok(results.some((r) => r.kind === "OR_BREAKOUT"), "the ORB pullback is not suppressed by the inside-bar cooldown");
   });
 });

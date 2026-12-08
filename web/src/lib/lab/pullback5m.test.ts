@@ -41,6 +41,14 @@ describe("scanPullback5m", () => {
     assert.ok(sig!.stop <= 100.1 + 1e-9, "stop at or below the pullback low (100.10)");
   });
 
+  it("does not fire on a confirmation bar below RVOL 1.5, or one with no volume to measure it", () => {
+    // The average is 1000 a bar, so 1000 is RVOL 1.0; a bar with no volume has no RVOL.
+    const quiet = pullbackSession().map((c, i, all) => (i === all.length - 1 ? { ...c, volume: 1000 } : c));
+    assert.equal(scanPullback5m(quiet).length, 0);
+    const blind = pullbackSession().map((c, i, all) => (i === all.length - 1 ? { ...c, volume: null } : c));
+    assert.equal(scanPullback5m(blind).length, 0);
+  });
+
   it("does not fire when the confirmation bar fails to close above the pullback high", () => {
     const session = pullbackSession();
     session[session.length - 1] = bar(TEN + 5, 100.45, 100.5, 100.4, 100.48, 2000); // closes under the pullback high (100.55)

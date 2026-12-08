@@ -51,7 +51,8 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
   const orbLow = Math.min(...opening.map((c) => c.low));
   const ind = sessionIndicators(session);
   const htf = htfSeries(session, 5);
-  const lastBar: Record<Direction, number> = { LONG: -Infinity, SHORT: -Infinity };
+  // Cooldown per direction and pattern: an inside-bar fire on the breakout bar must not block the ORB pullback that follows it.
+  const lastBar: Record<string, number> = {};
   const lastStop: Record<Direction, number | null> = { LONG: null, SHORT: null };
   // The breakout bar index awaiting its first pullback, per direction (null: none).
   const armed: Record<Direction, number | null> = { LONG: null, SHORT: null };
@@ -59,14 +60,15 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
 
   const fire = (direction: Direction, kind: LabSignal["kind"], patternName: LabSignal["patternName"], bar: Candle, i: number, stop: number, reasons: string[], setup: SetupInput) => {
     const risk = direction === "LONG" ? bar.close - stop : stop - bar.close;
-    if (i - lastBar[direction] < COOLDOWN_BARS || !(risk > 0)) return;
+    const key = `${direction}:${kind}`;
+    if (i - (lastBar[key] ?? -Infinity) < COOLDOWN_BARS || !(risk > 0)) return;
     // Execution is not known until the collector has the option quote, so the scanner scores the first four parts only.
     const scored = finishScore(scoreSetup(setup), executionPoints({ timeframe: "5m", minute: istMinute(bar.timestamp), spreadPct: undefined, eventRisk: null }));
     // Without futures volume the volume points are missing, so the same setup tops out in the 70s: the bar is judged at 72.
     if (scored.score < (bar.volume === null ? MIN_SCORE_NO_VOLUME : MIN_SCORE)) return;
     const m = istMinute(bar.timestamp);
     if (m >= DRAIN_FROM_MIN && m < DRAIN_TO_MIN && scored.score < A_PLUS_SCORE) return;
-    lastBar[direction] = i;
+    lastBar[key] = i;
     lastStop[direction] = stop;
     out.push({
       profile: "lab-candle-5m", date, direction, kind, patternName, signalTime: bar.timestamp,
