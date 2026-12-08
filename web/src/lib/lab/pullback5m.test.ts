@@ -56,6 +56,17 @@ describe("scanPullback5m", () => {
     assert.equal(scanPullback5m(full).length, 1, "a 80% body clears the no-volume floor");
   });
 
+  it("treats a zero-volume index bar as no volume: EMA21 stands in for VWAP and the body and score floors apply", () => {
+    // Upstox index spot bars report volume 0. The last bar is the confirmation: body 80%, pulls back to EMA21 and closes up.
+    const zero = pullbackSession().map((c, i, all) => (i === all.length - 1 ? { ...c, volume: 0 } : c));
+    const sigs = scanPullback5m(zero);
+    assert.equal(sigs.length, 1, "a structural pullback on a zero-volume bar fires");
+    const [sig] = sigs;
+    assert.equal(sig!.vwap, null, "no VWAP without volume");
+    const score = sig?.score ?? 0;
+    assert.ok(score >= 72 && score <= 100, `rescaled score ${score}`);
+  });
+
   it("does not fire when the confirmation bar fails to close above the pullback high", () => {
     const session = pullbackSession();
     session[session.length - 1] = bar(TEN + 5, 100.45, 100.5, 100.4, 100.48, 2000); // closes under the pullback high (100.55)

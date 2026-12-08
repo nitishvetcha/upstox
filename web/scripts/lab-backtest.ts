@@ -64,7 +64,6 @@ const VARIANTS: { label: string; lane: Lane; moneyness: Moneyness }[] = [
   { label: "lab-candle-5m (ORB first pullback)", lane: "lab-candle-5m", moneyness: "ATM" },
   { label: "5m Trend Pullback", lane: "lab-scalp-2m", moneyness: "ATM" },
   { label: "lab-options-runner ATM (1-2 day hold)", lane: "lab-options-runner", moneyness: "ATM" },
-  { label: "lab-options-runner OTM1 (1-2 day hold)", lane: "lab-options-runner", moneyness: "OTM1" },
 ];
 
 function runLane(lane: Lane, moneyness: Moneyness, spreadPct: number): OptionTrade[] {

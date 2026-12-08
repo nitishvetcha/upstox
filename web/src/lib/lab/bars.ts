@@ -57,9 +57,15 @@ export interface DailyContext { priorHigh: number; priorLow: number; atr14: numb
 // daily ATR is ever compared against a Wilder value elsewhere.
 export function dailyContext(sessions: Candle[][], s: number): DailyContext | null {
   if (s < 15) return null;
-  const days = sessions.slice(0, s).map((day) => ({
+  return dailyContextFromDays(sessions.slice(0, s).map((day) => ({
     high: Math.max(...day.map((c) => c.high)), low: Math.min(...day.map((c) => c.low)), close: day[day.length - 1]!.close,
-  }));
+  })));
+}
+
+// The same context from completed daily bars, oldest first, earlier than the session being scanned. Null with fewer than 15.
+// Live uses this with Upstox daily candles; the backtest reaches it through dailyContext above.
+export function dailyContextFromDays(days: { high: number; low: number; close: number }[]): DailyContext | null {
+  if (days.length < 15) return null;
   let trSum = 0;
   for (let k = days.length - 14; k < days.length; k++) {
     const d = days[k]!;

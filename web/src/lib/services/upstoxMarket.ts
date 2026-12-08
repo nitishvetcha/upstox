@@ -424,6 +424,14 @@ export function upstoxProvider(token: string, now = () => new Date()): MarketDat
     return normalizeCandles(data);
   };
 
+  // Daily bars for a date range, one request cached for hours. The lab reads these once per IST day for its daily gates.
+  const getDailyCandles = async (instrumentKey: string, from: string, to: string, index: UnderlyingId): Promise<Candle[]> => {
+    const key = encodeURIComponent(instrumentKey);
+    const data = await cached(`daily-history:${instrumentKey}:${from}:${to}`, 6 * 60 * 60_000, () =>
+      get(token, `/v3/historical-candle/${key}/days/1/${to}/${from}`, {}, { index }));
+    return normalizeCandles(data);
+  };
+
   // Front-month futures key for an index: the volume source for index bars. Null when no valid contract resolves.
   const getFuturesKey = async (index: UnderlyingId): Promise<string | null> => {
     const inst = getUnderlyingInstrument(index);
@@ -785,6 +793,7 @@ export function upstoxProvider(token: string, now = () => new Date()): MarketDat
     getCandles,
     getMinuteCandles,
     getHistoricalMinuteCandles,
+    getDailyCandles,
     getFuturesKey,
     getBreadth,
   };

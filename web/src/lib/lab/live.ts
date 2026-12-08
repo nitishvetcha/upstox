@@ -13,7 +13,8 @@ import { serverProvenance } from "../services/paperOpportunityProvenance.ts";
 import { marketStatus } from "../time.ts";
 import { completedBars, istDate, resampleSessions, spotWithFuturesVolume } from "./bars.ts";
 import { istToday } from "../time.ts";
-import { collectLabOpportunities, type LabCollectResult } from "./collector.ts";
+import { collectLabOpportunities, LAB_LIVE_INDEXES, type LabCollectResult } from "./collector.ts";
+import { cachedDailyContext, refreshDailyContext } from "./dailyContext.ts";
 import { LAB_STOCKS_STRATEGY, runLabStocksCycle, STOCK_CANDLE_TTL_MS } from "./stocksLive.ts";
 import { closes15mOf, STOCK_MAX_OPEN, type StockPrior } from "./stocks.ts";
 import { recordPremiumObservations } from "./premiumObservations.ts";
@@ -25,8 +26,16 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
   if (providerMode() !== "upstox" || marketStatus(now) !== "OPEN") return { created: [], errors: [], blocked: [] };
   const credential = await resolveCredential().catch(() => null);
   const provider = credential ? upstoxProvider(credential.token, () => now) : null;
+  // Daily context for the candle and runner gates: one request per index per IST day (dailyContext.ts), then a sync read.
+  if (provider) {
+    await Promise.all(LAB_LIVE_INDEXES.map((index) => {
+      const key = getUnderlyingInstrument(index)?.underlyingKey;
+      return key ? refreshDailyContext(provider, index, key, now) : null;
+    }));
+  }
   const collected = await collectLabOpportunities({
     now: () => now,
+    dailyContext: (index) => cachedDailyContext(index, now),
     candles: async (index, barMinutes) => {
       if (!provider) throw new Error("UPSTOX_NOT_CONNECTED");
       return laneBars(provider, index, barMinutes, now.getTime());

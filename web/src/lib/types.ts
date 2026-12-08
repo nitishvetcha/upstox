@@ -363,6 +363,8 @@ export interface MarketDataProvider {
   getMinuteCandles?(instrumentKey: string, minutes: number, index: UnderlyingId | string, ttlMs?: number): Promise<Candle[]>; // index: logging only, may be a stock symbol
   // One historical request for completed bars between two IST dates (YYYY-MM-DD), oldest first.
   getHistoricalMinuteCandles?(instrumentKey: string, minutes: number, from: string, to: string, index: UnderlyingId): Promise<Candle[]>;
+  // Daily bars for an IST date range (YYYY-MM-DD), oldest first: the lab's daily context.
+  getDailyCandles?(instrumentKey: string, from: string, to: string, index: UnderlyingId): Promise<Candle[]>;
   getFuturesKey?(index: UnderlyingId): Promise<string | null>;
   getBreadth(index: UnderlyingId): Promise<MarketBreadth>;
 }

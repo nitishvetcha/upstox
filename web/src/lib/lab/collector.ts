@@ -38,7 +38,7 @@ export function pickLabStrike(snapshot: Snapshot, profile: LabProfile, direction
   const atmIndex = strikes.indexOf(atm.strike);
   const outward = direction === "LONG" ? 1 : -1;
   const candidates: OptionRow[] = [atm];
-  // The runner trades ATM or one strike out of the money (delta about 0.45-0.55): deeper OTM strikes decay too fast overnight.
+  // The runner is ATM first; one strike out of the money is its fallback (see below). Deeper OTM strikes decay too fast overnight.
   const maxSteps = profile === "lab-options-runner" ? 1 : 3;
   for (let step = 1; step <= maxSteps; step++) {
     const strike = strikes[atmIndex + outward * step];
@@ -53,6 +53,8 @@ export function pickLabStrike(snapshot: Snapshot, profile: LabProfile, direction
     return (sized.fixedCostsInr ?? 0) + (sized.netRiskPerLot ?? 0);
   };
   const costs = candidates.map((row) => ({ row, cost: oneLotCost(row) }));
+  // The runner is locked to ATM: it takes one strike out of the money only when the ATM quote cannot be analysed.
+  if (profile === "lab-options-runner" && costs[0]?.cost !== null) return atm;
   const nearestWithin = (limit: number) => costs.find((c) => c.cost !== null && c.cost <= limit)?.row ?? null;
   return nearestWithin(LAB_PER_TRADE_RISK) ?? nearestWithin(LAB_SINGLE_LOT_RISK) ?? atm;
 }

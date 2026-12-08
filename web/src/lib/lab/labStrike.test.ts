@@ -30,6 +30,12 @@ describe("pickLabStrike (BANKNIFTY, one-lot budget)", () => {
     assert.equal(pickLabStrike(snapshot, "lab-candle-5m", "LONG", NOW)?.strike, strikes[0]);
   });
 
+  it("locks the options runner to ATM even when ATM is over budget and one strike out of the money fits", () => {
+    // Same chain as the budget case above: OTM2 would fit, OTM1 fits too. The runner still takes ATM (refused at open if too big).
+    const { snapshot, strikes } = priced([1000, 800, 500]);
+    assert.equal(pickLabStrike(snapshot, "lab-options-runner", "LONG", NOW)?.strike, strikes[0]);
+  });
+
   it("steps out of the money to the nearest strike whose one lot fits ₹5,000", () => {
     // ATM 1000 risks about ₹7,950 a lot, OTM1 800 about ₹6,360 (above the budget), OTM2 500 about ₹3,975 (within it).
     const { snapshot, strikes } = priced([1000, 800, 500]);
