@@ -4,7 +4,10 @@
 // .test-data/lab-backtest/<run>/. Places no orders and touches no paper ledger.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { LAB_PROFILES } from "../src/lib/lab/profiles.ts";
+import { LAB_PROFILES, type LabProfile } from "../src/lib/lab/profiles.ts";
+import { replayStockIntraday, type StockReplayTrade } from "../src/lib/lab/stocks.ts";
+import { LAB_STOCK_UNIVERSE } from "../src/lib/lab/stockUniverse.ts";
+import { resampleSessions } from "../src/lib/lab/bars.ts";
 import { replayLabProfile, summarizeByGrade, summarizeReplay, type LabBacktestSummary } from "../src/lib/lab/backtest.ts";
 import type { LabTradeResult } from "../src/lib/lab/simulate.ts";
 import type { Candle } from "../src/lib/types.ts";
@@ -43,15 +46,22 @@ const MODES = [
 ] as const;
 
 const instruments = [...instrumentFiles().entries()].slice(0, limit);
+// The equity profile replays on its own (see replayStockIntraday); the index lanes replay on the two-mode path below.
+const INDEX_PROFILES = LAB_PROFILES.filter((p): p is Exclude<LabProfile, "lab-stocks-intraday"> => p !== "lab-stocks-intraday");
 // key: `${profile}|${mode}` -> every trade across instruments
 const trades = new Map<string, LabTradeResult[]>();
-for (const profile of LAB_PROFILES) for (const { mode } of MODES) trades.set(`${profile}|${mode}`, []);
-for (const [, files] of instruments) {
+for (const profile of INDEX_PROFILES) for (const { mode } of MODES) trades.set(`${profile}|${mode}`, []);
+const stockBars = new Map<string, Candle[]>();
+const symbolByKey = new Map(LAB_STOCK_UNIVERSE.map((u) => [u.instrumentKey, u.symbol]));
+for (const [key, files] of instruments) {
   const bars = loadMinuteBars(files);
-  for (const profile of LAB_PROFILES) {
+  for (const profile of INDEX_PROFILES) {
     for (const { mode, timed } of MODES) trades.get(`${profile}|${mode}`)!.push(...replayLabProfile(profile, bars, timed));
   }
+  const symbol = symbolByKey.get(`NSE_EQ|${key.replace("NSE_EQ_", "")}`);
+  if (symbol) stockBars.set(symbol, resampleSessions(bars, 5).flat());
 }
+const stockTrades: StockReplayTrade[] = replayStockIntraday(stockBars);
 
 const SLICES = [
   { slice: "FULL", keep: (_t: LabTradeResult) => true },
@@ -60,7 +70,7 @@ const SLICES = [
 
 type Row = { profile: string; mode: string; slice: string; summary: LabBacktestSummary };
 const rows: Row[] = [];
-for (const profile of LAB_PROFILES) {
+for (const profile of INDEX_PROFILES) {
   for (const { mode } of MODES) {
     const all = trades.get(`${profile}|${mode}`)!;
     for (const { slice, keep } of SLICES) rows.push({ profile, mode, slice, summary: summarizeReplay(profile, all.filter(keep)) });
@@ -71,7 +81,7 @@ const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const outDir = path.join(OUT_ROOT, stamp);
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, "summary.json"), JSON.stringify({ generatedAt: new Date().toISOString(), instruments: instruments.length, rows }, null, 2));
-for (const profile of LAB_PROFILES) {
+for (const profile of INDEX_PROFILES) {
   for (const { mode } of MODES) {
     const header = "profile,date,direction,kind,signalTime,entry,stop,exitTime,exitPrice,exitReason,grossR,minutesHeld,score,grade";
     const body = trades.get(`${profile}|${mode}`)!.map((t) => [t.profile, t.date, t.direction, t.kind, t.signalTime, t.entry, t.stop, t.exitTime, t.exitPrice, t.exitReason, t.grossR, t.minutesHeld, t.score ?? "", t.grade ?? ""].join(","));
@@ -90,10 +100,41 @@ for (const r of rows) {
 }
 console.log("\nBy conviction grade (TIMED, FULL)");
 console.log("Profile          Grade  Trades  WinRate  GrossR   PF");
-for (const profile of LAB_PROFILES) {
+for (const profile of INDEX_PROFILES) {
   for (const { grade, summary: s } of summarizeByGrade(profile, trades.get(`${profile}|TIMED`)!)) {
     const winRate = s.winRate === null ? "n/a" : `${(s.winRate * 100).toFixed(1)}%`;
     console.log(`${profile.padEnd(16)} ${grade.padEnd(5)} ${String(s.trades).padStart(6)}  ${winRate.padStart(7)}  ${fmt(s.grossR).padStart(7)}  ${fmt(s.profitFactor).padStart(5)}`);
   }
+}
+
+// Equity lane: same instruments, its own rules. Gross R is on price; Net R deducts modeled intraday charges in R.
+const stockCsv = ["symbol,date,direction,signalTime,exitTime,entry,exitPrice,exitReason,grade,quantity,grossR,netR", ...stockTrades.map((t) => [t.symbol, t.date, t.direction, t.signalTime, t.exitTime, t.entry, t.exitPrice, t.exitReason, t.grade, t.quantity, t.grossR, t.netR].join(","))];
+fs.writeFileSync(path.join(outDir, "trades-lab-stocks-intraday.csv"), stockCsv.join("\n") + "\n");
+function stockSummary(list: StockReplayTrade[]) {
+  const wins = list.filter((t) => t.netR > 0).length;
+  const gw = list.filter((t) => t.grossR > 0).reduce((a, t) => a + t.grossR, 0);
+  const gl = -list.filter((t) => t.grossR < 0).reduce((a, t) => a + t.grossR, 0);
+  const nw = list.filter((t) => t.netR > 0).reduce((a, t) => a + t.netR, 0);
+  const nl = -list.filter((t) => t.netR < 0).reduce((a, t) => a + t.netR, 0);
+  return {
+    trades: list.length,
+    winRate: list.length ? wins / list.length : null,
+    grossR: list.reduce((a, t) => a + t.grossR, 0),
+    netR: list.reduce((a, t) => a + t.netR, 0),
+    pfGross: gl > 0 ? gw / gl : null,
+    pfNet: nl > 0 ? nw / nl : null,
+  };
+}
+console.log("\nlab-stocks-intraday (equity, 5m, 15:15 square-off; NIFTY gate not applied: no NIFTY intraday history)");
+console.log("Slice  Trades  WinRate  GrossR    NetR   PF(gross)  PF(net)");
+for (const { slice } of SLICES) {
+  const s = stockSummary(stockTrades.filter((t) => slice === "FULL" || t.date.startsWith("2026-")));
+  const fm = (n: number | null) => (n === null ? "n/a" : n.toFixed(2));
+  console.log(`${slice.padEnd(6)} ${String(s.trades).padStart(6)}  ${(s.winRate === null ? "n/a" : `${(s.winRate * 100).toFixed(1)}%`).padStart(7)}  ${fm(s.grossR).padStart(7)}  ${fm(s.netR).padStart(7)}  ${fm(s.pfGross).padStart(9)}  ${fm(s.pfNet).padStart(7)}`);
+}
+console.log("\nlab-stocks-intraday by grade (FULL)");
+for (const grade of ["A+", "A"] as const) {
+  const s = stockSummary(stockTrades.filter((t) => t.grade === grade));
+  console.log(`${grade.padEnd(5)} ${String(s.trades).padStart(6)}  ${(s.winRate === null ? "n/a" : `${(s.winRate * 100).toFixed(1)}%`).padStart(7)}  ${String(s.grossR.toFixed(2)).padStart(7)}  netR ${s.netR.toFixed(2)}  PF(net) ${s.pfNet === null ? "n/a" : s.pfNet.toFixed(2)}`);
 }
 console.log(`Written: ${outDir}`);

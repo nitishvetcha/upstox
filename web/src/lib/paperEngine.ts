@@ -13,6 +13,7 @@ import { isLabProfile, LAB_RULES, labRiskOverride, labTimeExit, profileOf, type 
 import { labTrailStop } from "./lab/premium.ts";
 import { runnerStop, runnerTimeExit } from "./lab/runner.ts";
 import { SESSION_OPEN_MIN, SQUARE_OFF_MIN } from "./lab/bars.ts";
+import { stepStockPosition, stockChargeBreakdown, STOCK_MAX_OPEN, type StockBar, type StockPosition } from "./lab/stocks.ts";
 import { evaluateTradeRisk } from "./services/risk/riskService.ts";
 import { getRiskConfig, type RiskConfig } from "./services/risk/riskConfig.ts";
 import { configForAsset, costsFor, DEFAULT_TRANSACTION_COSTS, type TransactionCostConfig } from "./services/transactionCosts.ts";
@@ -966,6 +967,261 @@ export class PaperTradingEngine {
         });
       }
 
+      updated.push(trade);
+    }
+
+    if (changed) {
+      const err = this.persist();
+      if (err) {
+        this.rollbackToSnapshot(snapshotTrades, snapshotEvents);
+        return [];
+      }
+    }
+    return updated;
+  }
+
+  /**
+   * Opens a Lab Stocks Intraday paper position. Sizing and levels come from lab/stocks.ts; this method enforces the ledger
+   * rules: at most STOCK_MAX_OPEN open lab stock positions, one per symbol, and no repeat of the same signal bar.
+   */
+  public openLabStockTrade(
+    input: {
+      symbol: string;
+      instrumentKey?: string | null;
+      direction: "LONG" | "SHORT";
+      signalTime: string;
+      entry: number;
+      stop: number;
+      target: number;
+      atr: number;
+      riskPerShare: number;
+      quantity: number;
+      score: number;
+      opportunityId?: string | null;
+    },
+    now: Date = new Date(),
+  ): { created: boolean; trade: PaperTrade | null; reason: string } {
+    if (this.blocked) {
+      return { created: false, trade: null, reason: `LEDGER_UNAVAILABLE: ${this.blocked}` };
+    }
+    const sym = input.symbol.trim().toUpperCase();
+    const s = input.direction === "LONG" ? 1 : -1;
+    if (!sym || !(input.entry > 0) || !(input.quantity >= 1) || !(input.riskPerShare > 0)) {
+      return { created: false, trade: null, reason: "INVALID_LAB_STOCK_INPUT: symbol, entry, quantity or risk invalid" };
+    }
+    if (!(s * (input.entry - input.stop) > 0) || !(s * (input.target - input.entry) > 0)) {
+      return { created: false, trade: null, reason: "INVALID_LAB_STOCK_LEVELS: stop must sit on the loss side and target on the gain side" };
+    }
+    const open = this.trades.filter((t) => t.strategy === "Lab Stocks Intraday" && (t.status === "OPEN" || t.status === "PENDING"));
+    if (open.length >= STOCK_MAX_OPEN) {
+      return { created: false, trade: null, reason: `MAX_LAB_STOCK_POSITIONS: ${open.length} of ${STOCK_MAX_OPEN} already OPEN` };
+    }
+    if (open.some((t) => t.symbol === sym)) {
+      return { created: false, trade: null, reason: `DUPLICATE_TRADE_PREVENTED: ${sym} already has an open lab stock position` };
+    }
+    const repeat = this.trades.find((t) => t.strategy === "Lab Stocks Intraday" && t.symbol === sym && t.labStock?.signalTime === input.signalTime);
+    if (repeat) {
+      return { created: false, trade: null, reason: `DUPLICATE_TRADE_PREVENTED: ${sym} signal ${input.signalTime} already traded (${repeat.id})` };
+    }
+
+    const entryFill = r2(input.entry * (1 + s * 0.0005));
+    if (!(s * (entryFill - input.stop) > 0)) {
+      return { created: false, trade: null, reason: "INVALID_LAB_STOCK_LEVELS: entry fill does not preserve positive risk" };
+    }
+    const qty = Math.round(input.quantity);
+    const riskAmount = r2(Math.abs(entryFill - input.stop) * qty);
+    const rr = r2(Math.abs(input.target - entryFill) / Math.abs(entryFill - input.stop));
+    const day = istDay(now);
+    const riskConfig = getRiskConfig(this.overrideConfig);
+    const legs: PaperTradeLeg[] = [
+      {
+        side: input.direction === "LONG" ? "BUY" : "SELL",
+        type: "CE",
+        instrumentKind: "EQUITY",
+        strike: 0,
+        entryLtp: input.entry,
+        entryFillPrice: entryFill,
+        entryFillSource: "LTP_FALLBACK",
+        currentPrice: entryFill,
+        exitPrice: null,
+        instrumentKey: input.instrumentKey ?? null,
+      },
+    ];
+    const tradeId = generateId();
+    const trade: PaperTrade = {
+      id: tradeId,
+      status: "OPEN",
+      index: sym,
+      instrumentType: "STOCK",
+      symbol: sym,
+      strategy: "Lab Stocks Intraday",
+      signalDate: day,
+      maxExitDate: day,
+      breakevenTrigger: null,
+      breakevenTriggered: false,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+      signalTimestamp: input.signalTime,
+      entryTimestamp: now.toISOString(),
+      exitTimestamp: null,
+      expiry: day,
+      legs,
+      entryPrice: entryFill,
+      currentPrice: entryFill,
+      exitPrice: null,
+      quantity: qty,
+      lots: 1,
+      lotSize: qty,
+      stopLoss: input.stop,
+      peakPrice: entryFill,
+      // R is measured from the actual fill, so the 1R, 1.5R and trail levels match what was paid.
+      labStock: { direction: input.direction, atr: input.atr, riskPerShare: r2(Math.abs(entryFill - input.stop)), signalTime: input.signalTime, stopKind: "INITIAL", lastBar: null },
+      target1: input.target,
+      target2: input.target,
+      realizedPnL: null,
+      grossPnL: null,
+      transactionCosts: null,
+      unrealizedPnL: 0,
+      maxProfit: r2(Math.abs(input.target - entryFill) * qty),
+      maxLoss: riskAmount,
+      exitReason: null,
+      targetReached: null,
+      recommendationScore: input.score,
+      confidence: 70,
+      riskAmount,
+      riskReward: rr,
+      marketDataTimestamp: now.toISOString(),
+      marketDataSource: "UPSTOX_LIVE",
+      opportunityId: input.opportunityId ?? null,
+      executionMode: "PAPER",
+      monitoring: { status: "OK", lastValidQuoteAt: now.toISOString(), reason: null },
+      riskConfigSnapshot: riskConfig,
+      riskAssessmentSnapshot: {
+        status: "APPROVED" as const,
+        allowed: true,
+        strategyAllowed: true,
+        portfolioAllowed: true,
+        index: "nifty" as UnderlyingId,
+        lotSize: qty,
+        entryPrice: entryFill,
+        stopPrice: input.stop,
+        targetPrice: input.target,
+        riskPerUnit: r2(Math.abs(entryFill - input.stop)),
+        riskPerLot: riskAmount,
+        entryFill,
+        quantity: qty,
+        lots: 1,
+        maxLotsAllowed: 1,
+        totalRisk: riskAmount,
+        maxTheoreticalLoss: riskAmount,
+        maxProfit: r2(Math.abs(input.target - entryFill) * qty),
+        riskRewardRatio: rr,
+        capitalRequired: r2(entryFill * qty),
+        riskPercent: riskConfig.accountCapital > 0 ? r2((riskAmount / riskConfig.accountCapital) * 100) : 0,
+        breakevens: [entryFill],
+        reasons: [],
+        warnings: ["Lab Stocks Intraday paper position"],
+        humanReasons: [],
+      },
+    };
+    trade.unrealizedPnL = this.markToMarket(trade);
+
+    validateTransition("PENDING", "OPEN");
+    const snapshotTrades = structuredClone(this.trades);
+    const snapshotEvents = structuredClone(this.events);
+    this.trades.push(trade);
+    this.events.push({
+      timestamp: now.toISOString(),
+      tradeId,
+      event: "PAPER_TRADE_OPENED",
+      marketDataTimestamp: trade.marketDataTimestamp,
+      price: entryFill,
+      reason: `Lab Stocks Intraday ${input.direction} opened on the ${input.signalTime} bar`,
+      details: { quantity: qty, totalRisk: riskAmount, score: input.score },
+    });
+    const err = this.persist();
+    if (err) {
+      this.rollbackToSnapshot(snapshotTrades, snapshotEvents);
+      return { created: false, trade: null, reason: `LEDGER_WRITE_FAILED: ${err}` };
+    }
+    return { created: true, trade, reason: "PAPER_TRADE_OPENED" };
+  }
+
+  /**
+   * Steps open Lab Stocks Intraday positions by their latest completed 5m bar: breakeven and trailing stop, stop, target,
+   * and the 15:15 IST square-off. A bar already applied (lastBar) is skipped, so repeated cycles are harmless.
+   */
+  public evaluateOpenLabStockTrades(barsBySymbol: Record<string, StockBar>, now: Date = new Date()): PaperTrade[] {
+    const updated: PaperTrade[] = [];
+    let changed = false;
+    const snapshotTrades = structuredClone(this.trades);
+    const snapshotEvents = structuredClone(this.events);
+
+    for (const trade of this.trades) {
+      if (trade.status !== "OPEN" || trade.strategy !== "Lab Stocks Intraday" || !trade.labStock) continue;
+      const sym = (trade.symbol ?? trade.index).toUpperCase();
+      const bar = barsBySymbol[sym];
+      const leg = trade.legs[0];
+      if (!bar || !leg || (trade.labStock.lastBar !== null && bar.timestamp <= trade.labStock.lastBar)) continue;
+
+      const position: StockPosition = {
+        direction: trade.labStock.direction,
+        entry: trade.entryPrice,
+        stop: trade.stopLoss,
+        target: trade.target1,
+        riskPerShare: trade.labStock.riskPerShare,
+        atr: trade.labStock.atr,
+        peak: trade.peakPrice ?? trade.entryPrice,
+        stopKind: trade.labStock.stopKind,
+      };
+      const step = stepStockPosition(position, bar);
+      trade.stopLoss = step.position.stop;
+      trade.peakPrice = step.position.peak;
+      trade.labStock = { ...trade.labStock, stopKind: step.position.stopKind, lastBar: bar.timestamp };
+      leg.currentPrice = bar.close;
+      trade.currentPrice = bar.close;
+      trade.unrealizedPnL = this.markToMarket(trade);
+      trade.updatedAt = now.toISOString();
+      trade.marketDataTimestamp = now.toISOString();
+      trade.monitoring = { status: "OK", lastValidQuoteAt: now.toISOString(), reason: null };
+      changed = true;
+
+      const exit = step.exit;
+      if (exit) {
+        const nextStatus: PaperTradeStatus = exit.reason === "TARGET" ? "TARGET_HIT" : exit.reason === "EOD_SQUARE_OFF" ? "CLOSED" : "STOPPED_OUT";
+        validateTransition(trade.status, nextStatus);
+        trade.status = nextStatus;
+        trade.exitReason = exit.reason;
+        trade.exitTimestamp = now.toISOString();
+        if (exit.reason === "TARGET") trade.targetReached = 1;
+        leg.exitPrice = exit.price;
+        leg.exitFillSource = "MARKET_QUOTE";
+        trade.exitPrice = exit.price;
+        const gross = calculateTradePnL(trade.legs, trade.quantity, true).pnl;
+        const c = stockChargeBreakdown(trade.labStock.direction, trade.entryPrice, exit.price, trade.quantity);
+        trade.grossPnL = gross;
+        trade.transactionCosts = {
+          brokerage: c.brokerage,
+          stt: c.stt,
+          exchangeCharges: c.exchange,
+          gst: c.gst,
+          sebiCharges: c.sebi,
+          stampDuty: c.stamp,
+          dpCharge: 0,
+          totalCosts: c.total,
+        };
+        trade.realizedPnL = r2(gross - c.total);
+        trade.unrealizedPnL = 0;
+        this.events.push({
+          timestamp: now.toISOString(),
+          tradeId: trade.id,
+          event: "PAPER_TRADE_EXITED",
+          marketDataTimestamp: trade.marketDataTimestamp,
+          price: exit.price,
+          reason: `Lab Stocks Intraday exited via ${exit.reason}`,
+          details: { realizedPnL: trade.realizedPnL, grossPnL: gross, costs: c.total, exitPrice: exit.price },
+        });
+      }
       updated.push(trade);
     }
 

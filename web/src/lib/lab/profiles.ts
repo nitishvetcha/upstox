@@ -13,7 +13,7 @@ export const LAB_PER_TRADE_RISK = LAB_ACCOUNT_CAPITAL * 0.01;
 export const LAB_SINGLE_LOT_RISK_PERCENT = 1.5;
 export const LAB_SINGLE_LOT_RISK = LAB_ACCOUNT_CAPITAL * (LAB_SINGLE_LOT_RISK_PERCENT / 100);
 
-export const LAB_PROFILES = ["lab-candle-5m", "lab-scalp-2m", "lab-options-runner"] as const;
+export const LAB_PROFILES = ["lab-candle-5m", "lab-scalp-2m", "lab-options-runner", "lab-stocks-intraday"] as const;
 export type LabProfile = (typeof LAB_PROFILES)[number];
 export type StrategyProfile = "exec-v1" | LabProfile;
 
@@ -89,6 +89,20 @@ export const LAB_RULES: Record<LabProfile, LabRules> = {
     strategyName: "Lab Scalp 2m Momentum",
     runner: null,
   },
+  "lab-stocks-intraday": {
+    label: "Stocks Intraday Lab",
+    timeframe: "5m",
+    barMinutes: 5,
+    stopPct: 0.012,         // stock stop cap (1.2%); the live stop is 1.0 x ATR(14) inside it (stocks.ts)
+    targetPct: 0.0264,      // T1 = 2.2R on the 1.2% cap
+    breakevenR: 1,          // stop to entry at +1R
+    trailPct: 0,            // trails 0.8 x ATR behind the peak from +1.5R (stocks.ts), not a percentage
+    timeExitMinutes: 0,     // unused: the lane is UNTIMED and squares off at 15:15 IST
+    timeExitReason: "TIME_EXIT_25M",
+    maxSpreadOfLtp: null,
+    strategyName: "Lab Stocks Intraday",
+    runner: null,
+  },
   "lab-options-runner": {
     label: "Option Runner Lab",
     timeframe: "5m",
@@ -127,6 +141,7 @@ export const LAB_EXIT_MODE: Record<LabProfile, LabExitMode> = {
   "lab-scalp-2m": "TIMED",
   // The runner has no intraday hold limit: its overnight exit is in intradayTimeExit.
   "lab-options-runner": "UNTIMED",
+  "lab-stocks-intraday": "UNTIMED",
 };
 
 // The hold limit for a lab lane, or null when the lane is untimed. Minutes run from the trade's entry timestamp.
@@ -158,6 +173,16 @@ export function labRuleSummary(profile: LabProfile): string {
       `stop to entry at +${pct(u.breakevenR * r.stopPct)}, +${pct(u.stage2LockPct)} lock at +${pct(u.stage2ArmR * r.stopPct)} (trail ${pct(u.stage2TrailPct)}), trail ${pct(u.stage3TrailPct)} from +${pct(u.stage3ArmR * r.stopPct)}`,
       `overnight to expiry (15:00) or ${u.maxTradingDays} trading days`,
       `spread <= ${pct(r.maxSpreadOfLtp ?? 0)} of LTP`,
+    ].join(" · ");
+  }
+  if (profile === "lab-stocks-intraday") {
+    return [
+      "5m bars 09:30–11:15 and 13:30–14:30 IST",
+      "RVOL ≥ 1.8x, 15m and 5m EMA9 > EMA21 > VWAP (short: inverse), RSI 58–74 (short 26–42), body ≥ 65%",
+      "NIFTY 50 aligned to VWAP",
+      "stop 1.0x ATR(14), capped 1.2%; qty × stop ≤ ₹5,000",
+      "T1 +2.2R, stop to entry at +1R, trail 0.8x ATR from +1.5R",
+      "square-off 15:15 IST",
     ].join(" · ");
   }
   const parts = [
@@ -237,8 +262,8 @@ export function labRiskOverride(
     blockExtremeEventRisk: false,
     // Up to 6 open lab positions, each at most 1% (₹5,000) of the lab capital: open risk can reach 6%. The overnight runner
     // is capped at 4 (4%), since its trades stay open for days.
-    maxConcurrentPositions: profile === "lab-options-runner" ? 4 : 6,
-    maxOpenRiskPercent: profile === "lab-options-runner" ? 4 : 6,
+    maxConcurrentPositions: profile === "lab-options-runner" ? 4 : profile === "lab-stocks-intraday" ? 5 : 6,
+    maxOpenRiskPercent: profile === "lab-options-runner" ? 4 : profile === "lab-stocks-intraday" ? 5 : 6,
   };
 }
 

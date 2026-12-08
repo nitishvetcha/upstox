@@ -57,7 +57,9 @@ export const PATTERN_LABEL: Record<LabPatternName, string> = {
   AFTERNOON_TREND_5M: "Afternoon Trend",
 };
 
-const SHORT_PROFILE: Record<LabProfile, string> = { "lab-candle-5m": "5m Candle", "lab-scalp-2m": "2m Scalp", "lab-options-runner": "Option Runner" };
+const SHORT_PROFILE: Record<LabProfile, string> = {
+  "lab-candle-5m": "5m Candle", "lab-scalp-2m": "2m Scalp", "lab-options-runner": "Option Runner", "lab-stocks-intraday": "Stocks Intraday",
+};
 
 export type ProfileFilter = "all" | StrategyProfile;
 
@@ -67,6 +69,7 @@ export const PROFILE_FILTERS: ReadonlyArray<{ value: ProfileFilter; label: strin
   { value: "lab-candle-5m", label: LAB_RULES["lab-candle-5m"].label },
   { value: "lab-scalp-2m", label: LAB_RULES["lab-scalp-2m"].label },
   { value: "lab-options-runner", label: LAB_RULES["lab-options-runner"].label },
+  { value: "lab-stocks-intraday", label: LAB_RULES["lab-stocks-intraday"].label },
 ];
 
 // exec-v1 is the default view: lab records appear only when asked for. Any unknown value falls back to it.

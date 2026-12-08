@@ -132,6 +132,8 @@ export interface PaperTrade {
   lotSize: number;
 
   stopLoss: number;
+  // Lab Stocks Intraday only: the ATR and risk the stop trails on, the direction, and the bar the monitor last applied.
+  labStock?: { direction: "LONG" | "SHORT"; atr: number; riskPerShare: number; signalTime: string; stopKind: "INITIAL" | "BREAKEVEN" | "TRAIL"; lastBar: string | null } | null;
   peakPrice?: number | null; // lab trades: highest observed mark since entry, drives the trailing stop
   target1: number;
   target2: number;

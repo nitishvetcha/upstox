@@ -412,6 +412,7 @@ export interface Leg {
 
 export type StrategyName =
   | "Lab Options Runner"
+  | "Lab Stocks Intraday"
   | "Long Call"
   | "Long Put"
   | "Bull Call Spread"

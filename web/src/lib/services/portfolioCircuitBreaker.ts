@@ -256,6 +256,7 @@ export const labCircuitBreakers: Record<LabProfile, PortfolioCircuitBreaker> = {
   "lab-candle-5m": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 4 }),
   "lab-scalp-2m": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 4 }),
   "lab-options-runner": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 4 }),
+  "lab-stocks-intraday": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 5 }),
 };
 
 const HEAT_STOP_LOSSES = 2;

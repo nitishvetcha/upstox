@@ -6,10 +6,15 @@ import { upstoxProvider } from "../services/upstoxMarket.ts";
 import { getUnderlyingInstrument } from "../services/instrumentRegistry.ts";
 import { resolveCredential } from "../services/upstoxAuth.ts";
 import { listPaperOpportunities, savePaperOpportunity } from "../services/paperOpportunityStore.ts";
+import { createPaperOpportunity } from "../services/paperOpportunityMonitor.ts";
+import { getPaperTradingEngine } from "../services/paperStore.ts";
+import { syncLinkedOpportunities } from "../services/paperOpportunitySync.ts";
 import { serverProvenance } from "../services/paperOpportunityProvenance.ts";
 import { marketStatus } from "../time.ts";
 import { completedBars, resampleSessions, spotWithFuturesVolume } from "./bars.ts";
 import { collectLabOpportunities, type LabCollectResult } from "./collector.ts";
+import { LAB_STOCKS_STRATEGY, runLabStocksCycle } from "./stocksLive.ts";
+import { STOCK_MAX_OPEN } from "./stocks.ts";
 import { recordPremiumObservations } from "./premiumObservations.ts";
 import { logEvent } from "../ops/structuredLog.ts";
 
@@ -19,7 +24,7 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
   if (providerMode() !== "upstox" || marketStatus(now) !== "OPEN") return { created: [], errors: [], blocked: [] };
   const credential = await resolveCredential().catch(() => null);
   const provider = credential ? upstoxProvider(credential.token, () => now) : null;
-  return collectLabOpportunities({
+  const collected = await collectLabOpportunities({
     now: () => now,
     candles: async (index, barMinutes) => {
       if (!provider) throw new Error("UPSTOX_NOT_CONNECTED");
@@ -45,6 +50,60 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
       }
     },
   });
+  // Equities run on the same cycle: intraday stock positions on the paper ledger, not index options.
+  if (!provider) return collected;
+  try {
+    const stocks = await runLabStocksCycle({
+      now,
+      bars: (key) => minuteBars(provider, key, 5, "nifty"),
+      niftyBars: () => laneBars(provider, "nifty", 5, now.getTime()),
+      ledger: {
+        trades: () => getPaperTradingEngine().getTrades(),
+        openLabStockTrade: (input, at) => getPaperTradingEngine().openLabStockTrade(input, at),
+        evaluateOpenLabStockTrades: (bars, at) => getPaperTradingEngine().evaluateOpenLabStockTrades(bars, at),
+      },
+      makeOpportunity: (setup, symbol, instrumentKey) => createPaperOpportunity({
+        instrumentType: "STOCK",
+        underlying: symbol,
+        symbol,
+        instrumentKey,
+        optionType: null,
+        strike: null,
+        expiry: null,
+        strategyType: LAB_STOCKS_STRATEGY,
+        direction: setup.direction === "LONG" ? "BULLISH" : "BEARISH",
+        entry: setup.entry,
+        stop: setup.stop,
+        target1: setup.target,
+        target2: setup.target,
+        spotAtEntry: setup.entry,
+        iv: null,
+        delta: null,
+        oi: null,
+        volume: null,
+        spread: null,
+        score: setup.score,
+        confidence: 70,
+        grade: setup.grade,
+        signalAgreement: 0,
+        regime: "UNCLASSIFIED",
+        eventRisk: null,
+        reasons: setup.reasons,
+        reasonCodes: [],
+        strategyVersion: "LAB_STOCKS_INTRADAY_V1",
+        source: "LIVE",
+        provenance: "LIVE_COLLECTOR",
+        strategyProfile: "lab-stocks-intraday",
+      }),
+      saveOpportunity: (opp) => savePaperOpportunity(opp),
+    });
+    if (stocks.opened.length > 0 || stocks.closed.length > 0) syncLinkedOpportunities();
+    for (const e of stocks.errors) collected.errors.push(`stocks ${e}`);
+    if (stocks.opened.length > 0) logEvent("info", "lab_stocks_opened", { opened: stocks.opened.length, open_cap: STOCK_MAX_OPEN });
+  } catch (err) {
+    collected.errors.push(`stocks: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return collected;
 }
 
 // Completed bars for one index at barMinutes: spot OHLC with the front-month futures volume copied in. Index spot carries

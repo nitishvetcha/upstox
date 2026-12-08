@@ -61,13 +61,17 @@ export const LAB_STRATEGY_VERSION = "lab/v2 (2026-12-05)";
 const CHART_BARS = 80;
 
 // Same windows as the scanners: candle5m.ts averages 20 bars of volume, scalp2m.ts 10. Used only for the latest-check line.
-const VOLUME_LOOKBACK: Record<LabProfile, number> = { "lab-candle-5m": 20, "lab-scalp-2m": 10, "lab-options-runner": 20 };
-const NO_SIGNAL: Record<LabProfile, string> = { "lab-candle-5m": "no breakout", "lab-scalp-2m": "no swing break", "lab-options-runner": "no afternoon break" };
+const VOLUME_LOOKBACK: Record<LabProfile, number> = { "lab-candle-5m": 20, "lab-scalp-2m": 10, "lab-options-runner": 20, "lab-stocks-intraday": 20 };
+const NO_SIGNAL: Record<LabProfile, string> = {
+  "lab-candle-5m": "no breakout", "lab-scalp-2m": "no swing break", "lab-options-runner": "no afternoon break", "lab-stocks-intraday": "no equity break",
+};
 
 const SCANNERS: Record<LabProfile, (session: Candle[]) => LabSignal[]> = {
   "lab-candle-5m": scanCandle5m,
   "lab-scalp-2m": scanScalp2m,
   "lab-options-runner": (session) => scanAfternoonRunner(session, LAB_RULES["lab-options-runner"]),
+  // Equities are scanned and paper-traded by stocksLive.ts, never as index options.
+  "lab-stocks-intraday": () => [],
 };
 
 export interface LabCollectDeps {
@@ -105,6 +109,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
     // Next-expiry chain for the runner's expiry-day roll: undefined = not fetched yet this cycle, null = unavailable.
     let rolled: Snapshot | null | undefined;
     for (const profile of LAB_PROFILES) {
+      if (profile === "lab-stocks-intraday") continue; // equities: stocksLive.ts
       const timeframe = LAB_RULES[profile].timeframe;
       // Last write wins per index and timeframe: the bar state the scan ended with.
       const key = `${underlying}|${timeframe}`;
