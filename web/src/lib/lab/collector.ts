@@ -6,11 +6,12 @@ import { createPaperOpportunity } from "../services/paperOpportunityMonitor.ts";
 import { midSpreadPct } from "../services/executionFilters.ts";
 import { r2 } from "../paperMath.ts";
 import { averageVolume, completedBars, istDate, SESSION_OPEN_MIN, sessionIndicators } from "./bars.ts";
-import { istMinutes } from "../time.ts";
+import { istMinutes, istToday } from "../time.ts";
 import { scoreAtCreation } from "./scoring.ts";
 import { scanCandle5m } from "./candle5m.ts";
 import { scanScalp2m } from "./scalp2m.ts";
 import { atmRow, buildLabAnalysis } from "./premium.ts";
+import { scanAfternoonRunner } from "./runner.ts";
 import { contractObservation, type PremiumObservation } from "./premiumObservations.ts";
 import { evaluateTradeRisk } from "../services/risk/riskService.ts";
 import {
@@ -58,12 +59,13 @@ export const LAB_STRATEGY_VERSION = "lab/v2 (2026-12-05)";
 const CHART_BARS = 80;
 
 // Same windows as the scanners: candle5m.ts averages 20 bars of volume, scalp2m.ts 10. Used only for the latest-check line.
-const VOLUME_LOOKBACK: Record<LabProfile, number> = { "lab-candle-5m": 20, "lab-scalp-2m": 10 };
-const NO_SIGNAL: Record<LabProfile, string> = { "lab-candle-5m": "no breakout", "lab-scalp-2m": "no swing break" };
+const VOLUME_LOOKBACK: Record<LabProfile, number> = { "lab-candle-5m": 20, "lab-scalp-2m": 10, "lab-options-runner": 20 };
+const NO_SIGNAL: Record<LabProfile, string> = { "lab-candle-5m": "no breakout", "lab-scalp-2m": "no swing break", "lab-options-runner": "no afternoon break" };
 
 const SCANNERS: Record<LabProfile, (session: Candle[]) => LabSignal[]> = {
   "lab-candle-5m": scanCandle5m,
   "lab-scalp-2m": scanScalp2m,
+  "lab-options-runner": (session) => scanAfternoonRunner(session, LAB_RULES["lab-options-runner"]),
 };
 
 export interface LabCollectDeps {
@@ -155,6 +157,12 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
               o.labMeta?.signalTime === signal.signalTime,
           );
           if (duplicate) continue;
+          // The runner does not open on expiry day after its cutoff: there is no time value left to carry overnight.
+          const runnerRules = rules.runner;
+          if (runnerRules && snapshot.expiry === istToday(now) && istMinutes(now).minutes >= runnerRules.zeroDteAfterMinute) {
+            blocked.push(`${index} ${profile}: expiry is today after the 14:30 cutoff, no overnight carry`);
+            continue;
+          }
 
           const row = pickLabStrike(snapshot, profile, signal.direction, now);
           if (!row) {

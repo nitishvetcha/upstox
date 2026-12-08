@@ -12,13 +12,17 @@ import type { LabGrade } from "./scoring.ts";
 export const BACKTEST_BASIS = "UNDERLYING_PRICE_PROXY";
 export const NET_R_NOTE = "not computed: no option premium history is stored, so costs cannot be applied";
 
-const PLAN: Record<LabProfile, { barMinutes: number; scan: (session: Candle[]) => LabSignal[] }> = {
+// The intraday simulator covers the two intraday lanes. The options runner is held overnight, which it does not model,
+// so it has no plan here and replays to no trades.
+const PLAN: Partial<Record<LabProfile, { barMinutes: number; scan: (session: Candle[]) => LabSignal[] }>> = {
   "lab-candle-5m": { barMinutes: 5, scan: scanCandle5m },
   "lab-scalp-2m": { barMinutes: 2, scan: scanScalp2m },
 };
 
 export function replayLabProfile(profile: LabProfile, minuteBars: Candle[], timed: boolean): LabTradeResult[] {
-  const { barMinutes, scan } = PLAN[profile];
+  const plan = PLAN[profile];
+  if (!plan) return [];
+  const { barMinutes, scan } = plan;
   const results: LabTradeResult[] = [];
   for (const session of resampleSessions(minuteBars, barMinutes)) {
     for (const signal of scan(session)) {

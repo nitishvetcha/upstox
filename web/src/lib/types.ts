@@ -411,6 +411,7 @@ export interface Leg {
 }
 
 export type StrategyName =
+  | "Lab Options Runner"
   | "Long Call"
   | "Long Put"
   | "Bull Call Spread"

@@ -22,7 +22,7 @@ function closedLab(id: string, realizedPnL: number) {
 describe("labComparison", () => {
   it("returns one row per lab profile, in profile order, empty when there are no lab records", () => {
     const rows = labComparison([], []);
-    assert.deepEqual(rows.map((r) => r.profile), ["lab-candle-5m", "lab-scalp-2m"]);
+    assert.deepEqual(rows.map((r) => r.profile), ["lab-candle-5m", "lab-scalp-2m", "lab-options-runner"]);
     for (const r of rows) {
       assert.deepEqual(
         { signals: r.signals, openTrades: r.openTrades, closedTrades: r.closedTrades, costedTrades: r.costedTrades, netR: r.netR, winRate: r.winRate, profitFactor: r.profitFactor, excluded: r.excluded },

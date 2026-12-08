@@ -11,6 +11,7 @@ import type {
 import { validateTransition } from "./paperStateMachine.ts";
 import { isLabProfile, LAB_RULES, labRiskOverride, labTimeExit, profileOf, type StrategyProfile } from "./lab/profiles.ts";
 import { labTrailStop } from "./lab/premium.ts";
+import { runnerStop, runnerTimeExit } from "./lab/runner.ts";
 import { SESSION_OPEN_MIN, SQUARE_OFF_MIN } from "./lab/bars.ts";
 import { evaluateTradeRisk } from "./services/risk/riskService.ts";
 import { getRiskConfig, type RiskConfig } from "./services/risk/riskConfig.ts";
@@ -111,11 +112,15 @@ export const THETA_TIME_EXIT_MS = 45 * 60_000;
  * NSE/BSE index options square off at 15:15 IST; MCX options at 23:15 IST. Any later IST date also squares off.
  */
 export function intradayTimeExit(
-  trade: { index: string; entryTimestamp: string | null; strategyProfile?: StrategyProfile | null },
+  trade: { index: string; entryTimestamp: string | null; strategyProfile?: StrategyProfile | null; expiry?: string | null },
   now: Date,
 ): ExitReason | null {
   if (!trade.entryTimestamp) return null;
   const entry = new Date(trade.entryTimestamp);
+  // The options runner is held overnight into expiry: it has no 15:15 square-off and no intraday hold limit.
+  if (isLabProfile(trade.strategyProfile) && LAB_RULES[trade.strategyProfile].runner) {
+    return runnerTimeExit(entry, trade.expiry ?? null, now, LAB_RULES[trade.strategyProfile].runner!);
+  }
   const squareOffMinute = isCommodityId(String(trade.index).toLowerCase()) ? 23 * 60 + 15 : 15 * 60 + 15;
   if (istToday(entry) !== istToday(now) || istMinutes(now).minutes >= squareOffMinute) return "EOD_SQUARE_OFF";
   // A lab lane keeps its own hold limit, or none when it is untimed. A trade with no profile is exec-v1: 45-minute theta exit.
@@ -1139,7 +1144,8 @@ export class PaperTradingEngine {
       // moves down. exec-v1 never trails.
       if (isLabProfile(trade.strategyProfile)) {
         trade.peakPrice = Math.max(trade.peakPrice ?? trade.entryPrice, trade.currentPrice ?? trade.entryPrice);
-        const trailed = labTrailStop(trade.entryPrice, trade.peakPrice, LAB_RULES[trade.strategyProfile]);
+        const rules = LAB_RULES[trade.strategyProfile];
+        const trailed = rules.runner ? runnerStop(trade.entryPrice, trade.peakPrice, rules) : labTrailStop(trade.entryPrice, trade.peakPrice, rules);
         if (trailed !== null && trailed > trade.stopLoss) trade.stopLoss = trailed;
       }
 
@@ -1165,8 +1171,9 @@ export class PaperTradingEngine {
         continue;
       }
 
-      // Check Targets (not on a stale mark)
-      const hitTarget1 = !staleStopMark && (isCredit ? trade.currentPrice <= trade.target1 : trade.currentPrice >= trade.target1);
+      // Check Targets (not on a stale mark). The options runner has no fixed Target 1: its trail is the only upside exit.
+      const hasFixedTarget = !(isLabProfile(trade.strategyProfile) && LAB_RULES[trade.strategyProfile].runner);
+      const hitTarget1 = hasFixedTarget && !staleStopMark && (isCredit ? trade.currentPrice <= trade.target1 : trade.currentPrice >= trade.target1);
       if (hitTarget1) {
         trade.targetReached = 1;
         this.closeTrade(trade, "TARGET_HIT", snapshot, now, riskConfig, false);

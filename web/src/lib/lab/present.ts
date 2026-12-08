@@ -15,8 +15,10 @@ import type { LabBarReadiness } from "./scanStatus.ts";
 import { istToday } from "../time.ts";
 
 // A working lab setup for /opportunities: raised today (IST) and still holding a linked open paper trade.
+// The options runner is held overnight, so an open runner stays a working setup on later days until its exit.
 export function isWorkingLabSetup(opp: PaperOpportunity, today: string): boolean {
-  return opp.status === "OPEN" && Boolean(opp.openedPaperTradeId) && istToday(new Date(opp.createdAt)) === today;
+  if (opp.status !== "OPEN" || !opp.openedPaperTradeId) return false;
+  return profileOf(opp) === "lab-options-runner" || istToday(new Date(opp.createdAt)) === today;
 }
 
 // Today's lab setups that are no longer working: closed by an exit, or never opened (watch or refused).
@@ -52,9 +54,10 @@ export const PATTERN_LABEL: Record<LabPatternName, string> = {
   INSIDE_BAR_5M_BREAKOUT: "Inside-Bar Breakout",
   MOMENTUM_SWING_2M: "Momentum Breakout",
   VWAP_RECLAIM_2M: "VWAP Reclaim",
+  AFTERNOON_TREND_5M: "Afternoon Trend",
 };
 
-const SHORT_PROFILE: Record<LabProfile, string> = { "lab-candle-5m": "5m Candle", "lab-scalp-2m": "2m Scalp" };
+const SHORT_PROFILE: Record<LabProfile, string> = { "lab-candle-5m": "5m Candle", "lab-scalp-2m": "2m Scalp", "lab-options-runner": "Option Runner" };
 
 export type ProfileFilter = "all" | StrategyProfile;
 
@@ -63,6 +66,7 @@ export const PROFILE_FILTERS: ReadonlyArray<{ value: ProfileFilter; label: strin
   { value: "exec-v1", label: "Exec-V1" },
   { value: "lab-candle-5m", label: LAB_RULES["lab-candle-5m"].label },
   { value: "lab-scalp-2m", label: LAB_RULES["lab-scalp-2m"].label },
+  { value: "lab-options-runner", label: LAB_RULES["lab-options-runner"].label },
 ];
 
 // exec-v1 is the default view: lab records appear only when asked for. Any unknown value falls back to it.

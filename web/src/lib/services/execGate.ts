@@ -20,7 +20,8 @@ export function execGateStatus(now: Date, news: readonly NewsSentiment[] | null)
     const reason = extreme.eventRisk.reason ?? "reason not recorded";
     return { entries: "PAUSED", eventRisk, line: `Exec-V1 entries: PAUSED (EXTREME event risk: ${reason}) · Event risk: EXTREME` };
   }
-  const session = commodityMarketStatus(now) === "OPEN" ? "MCX session" : marketStatus(now) === "OPEN" ? "NSE session" : null;
-  if (!session) return { entries: "IDLE", eventRisk, line: `Exec-V1 entries: IDLE (no exchange session open) · Event risk: ${eventRisk}` };
-  return { entries: "ACTIVE", eventRisk, line: `Exec-V1 entries: ACTIVE (${session}) · Event risk: ${eventRisk}` };
+  // Name every exchange that is open now: equity runs 09:15–15:30 and MCX runs into the evening, so both can be open at once.
+  const sessions = [marketStatus(now) === "OPEN" ? "EQUITY" : null, commodityMarketStatus(now) === "OPEN" ? "MCX" : null].filter((s): s is string => s !== null);
+  if (sessions.length === 0) return { entries: "IDLE", eventRisk, line: `Exec-V1 entries: IDLE (no exchange session open) · Event risk: ${eventRisk}` };
+  return { entries: "ACTIVE", eventRisk, line: `Exec-V1 entries: ACTIVE (${sessions.join(" + ")}) · Event risk: ${eventRisk}` };
 }

@@ -13,7 +13,7 @@ export const LAB_PER_TRADE_RISK = LAB_ACCOUNT_CAPITAL * 0.01;
 export const LAB_SINGLE_LOT_RISK_PERCENT = 1.5;
 export const LAB_SINGLE_LOT_RISK = LAB_ACCOUNT_CAPITAL * (LAB_SINGLE_LOT_RISK_PERCENT / 100);
 
-export const LAB_PROFILES = ["lab-candle-5m", "lab-scalp-2m"] as const;
+export const LAB_PROFILES = ["lab-candle-5m", "lab-scalp-2m", "lab-options-runner"] as const;
 export type LabProfile = (typeof LAB_PROFILES)[number];
 export type StrategyProfile = "exec-v1" | LabProfile;
 
@@ -22,7 +22,22 @@ export type LabPatternName =
   | "VWAP_ENGULFING_5M"
   | "INSIDE_BAR_5M_BREAKOUT"
   | "MOMENTUM_SWING_2M"
-  | "VWAP_RECLAIM_2M";
+  | "VWAP_RECLAIM_2M"
+  | "AFTERNOON_TREND_5M";
+
+// The options runner: an afternoon continuation held overnight. It has no fixed Target 1 and no 15:15 square-off. Its exit
+// is the runner stop, plus an expiry-day cutoff and a trading-day cap (see paperEngine intradayTimeExit).
+export interface RunnerRules {
+  breakevenR: number;          // the stop moves to entry at this many R of profit (1R = +30% with a 30% stop)
+  trailArmR: number;           // the trail starts at this many R of profit (2R = +60%)
+  trailFloorPct: number;       // the trail never sits below entry x (1 + this), e.g. 0.25 = +25%
+  trailPct: number;            // once armed, the stop trails this far below the peak mark
+  maxTradingDays: number;      // exit at 15:15 IST on the Nth trading day after entry
+  expiryCutoffMinute: number;  // exit at this IST minute on the contract's expiry day
+  entryFromMinute: number;     // afternoon entry window, IST minutes
+  entryToMinute: number;
+  zeroDteAfterMinute: number;  // no entry on expiry day at or after this minute (no time value to carry overnight)
+}
 
 // Every rule a lab profile runs on, in one place. Premium percentages apply to the option ask at entry.
 // `breakevenR` is the R multiple at which the premium stop moves to entry (null: no trail).
@@ -38,6 +53,7 @@ export interface LabRules {
   timeExitReason: "TIME_EXIT_25M" | "TIME_EXIT_8M";
   maxSpreadOfLtp: number | null; // bid-ask gap as a fraction of LTP; null: only the shared execution filters apply
   strategyName: StrategyName;
+  runner: RunnerRules | null;    // set only for the overnight runner; its exit rules replace the intraday ones
 }
 
 export const LAB_RULES: Record<LabProfile, LabRules> = {
@@ -53,6 +69,7 @@ export const LAB_RULES: Record<LabProfile, LabRules> = {
     timeExitReason: "TIME_EXIT_25M",
     maxSpreadOfLtp: null,
     strategyName: "Lab Candle 5m ORB",
+    runner: null,
   },
   "lab-scalp-2m": {
     label: "2m Scalp Lab",
@@ -66,6 +83,31 @@ export const LAB_RULES: Record<LabProfile, LabRules> = {
     timeExitReason: "TIME_EXIT_8M",
     maxSpreadOfLtp: 0.008,
     strategyName: "Lab Scalp 2m Momentum",
+    runner: null,
+  },
+  "lab-options-runner": {
+    label: "Option Runner Lab",
+    timeframe: "5m",
+    barMinutes: 5,
+    stopPct: 0.30,          // premium stop: entry x 0.70
+    targetPct: 0.60,        // display anchor only (2R): the runner has no fixed Target 1 and the engine never takes one
+    breakevenR: 1,
+    trailPct: 0.20,
+    timeExitMinutes: 0,     // unused: the runner has no intraday hold limit (LAB_EXIT_MODE UNTIMED)
+    timeExitReason: "TIME_EXIT_25M",
+    maxSpreadOfLtp: 0.008,
+    strategyName: "Lab Options Runner",
+    runner: {
+      breakevenR: 1,
+      trailArmR: 2,
+      trailFloorPct: 0.25,
+      trailPct: 0.20,
+      maxTradingDays: 3,
+      expiryCutoffMinute: 15 * 60,
+      entryFromMinute: 13 * 60 + 30,
+      entryToMinute: 15 * 60 + 10,
+      zeroDteAfterMinute: 14 * 60 + 30,
+    },
   },
 };
 
@@ -76,6 +118,8 @@ export const LAB_EXIT_MODE: Record<LabProfile, LabExitMode> = {
   // Backtest 2026-12-08: candle UNTIMED wins PF and gross R on full and 2026; scalp splits PF vs gross R, so TIMED stays.
   "lab-candle-5m": "UNTIMED",
   "lab-scalp-2m": "TIMED",
+  // The runner has no intraday hold limit: its overnight exit is in intradayTimeExit.
+  "lab-options-runner": "UNTIMED",
 };
 
 // The hold limit for a lab lane, or null when the lane is untimed. Minutes run from the trade's entry timestamp.
@@ -98,6 +142,17 @@ export function labSignalMaxAgeMs(profile: LabProfile): number {
 export function labRuleSummary(profile: LabProfile): string {
   const r = LAB_RULES[profile];
   const pct = (v: number) => `${Math.round(v * 1000) / 10}%`;
+  if (r.runner) {
+    const u = r.runner;
+    return [
+      `${r.timeframe} bars 13:30–15:10 IST`,
+      `stop -${pct(r.stopPct)}`,
+      "no fixed T1",
+      `stop to entry at +${pct(u.breakevenR * r.stopPct)}, trails ${pct(u.trailPct)} below peak from +${pct(u.trailArmR * r.stopPct)}`,
+      `overnight to expiry (15:00) or ${u.maxTradingDays} trading days`,
+      `spread <= ${pct(r.maxSpreadOfLtp ?? 0)} of LTP`,
+    ].join(" · ");
+  }
   const parts = [
     `${r.timeframe} bars`,
     `stop -${pct(r.stopPct)}`,
@@ -113,7 +168,7 @@ export interface LabSignal {
   profile: LabProfile;
   date: string;                       // IST session date, YYYY-MM-DD
   direction: "LONG" | "SHORT";
-  kind: "OR_BREAKOUT" | "ENGULF_VWAP" | "INSIDE_BAR_BREAK" | "MICRO_SWING_BREAK" | "VWAP_RECLAIM";
+  kind: "OR_BREAKOUT" | "ENGULF_VWAP" | "INSIDE_BAR_BREAK" | "MICRO_SWING_BREAK" | "VWAP_RECLAIM" | "AFTERNOON_BREAK";
   patternName: LabPatternName;
   signalTime: string;                 // open time of the bar that produced the signal
   entry: number;                      // bar close (underlying scale)
@@ -173,10 +228,10 @@ export function labRiskOverride(
     singleLotRiskPercent: LAB_SINGLE_LOT_RISK_PERCENT,
     // Lab keeps trading on EXTREME event days; the opportunity is tagged instead (collector.ts). exec-v1 still blocks.
     blockExtremeEventRisk: false,
-    // Up to 6 open lab positions, each at most 1% (₹5,000) of the lab capital: open risk can reach 6%. Six slots let
-    // trades on some of the five lab indices run without blocking signals on the others.
-    maxConcurrentPositions: 6,
-    maxOpenRiskPercent: 6,
+    // Up to 6 open lab positions, each at most 1% (₹5,000) of the lab capital: open risk can reach 6%. The overnight runner
+    // is capped at 4 (4%), since its trades stay open for days.
+    maxConcurrentPositions: profile === "lab-options-runner" ? 4 : 6,
+    maxOpenRiskPercent: profile === "lab-options-runner" ? 4 : 6,
   };
 }
 

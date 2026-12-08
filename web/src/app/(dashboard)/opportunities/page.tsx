@@ -1234,7 +1234,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   const { alt, refresh, profile } = await searchParams;
   const filter = parseProfileFilter(profile);
   // A lab-only view skips the exec scanner and its market data load.
-  if (filter === "lab-candle-5m" || filter === "lab-scalp-2m") {
+  if (filter === "lab-candle-5m" || filter === "lab-scalp-2m" || filter === "lab-options-runner") {
     return (
       <div className="mx-auto max-w-360 space-y-8 tabular-nums">
         <ProfileFilterBar basePath="/opportunities" active={filter} />

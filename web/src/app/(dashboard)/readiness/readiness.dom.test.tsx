@@ -100,7 +100,7 @@ test("a strategy with 3 costed trades in quarantine shows that progress, keeps t
   const quarantined = {
     ...report,
     requirements: { minimumCompletedTrades: 250, minimumProfitFactor: 1.15, maximumDrawdownR: 15, setupQuarantineTrades: 30 },
-    gate: { entries: "ACTIVE", eventRisk: "NONE", line: "Exec-V1 entries: ACTIVE (MCX session) · Event risk: NONE" },
+    gate: { entries: "ACTIVE", eventRisk: "NONE", line: "Exec-V1 entries: ACTIVE (EQUITY + MCX) · Event risk: NONE" },
     labComparison: [],
     strategies: [{
       strategy: "EXEC_V1", verdict: "INSUFFICIENT_EVIDENCE", completedTrades: 0, netR: 0.6, profitFactor: 1.5, maxDrawdownR: 0.4,
@@ -119,7 +119,7 @@ test("a strategy with 3 costed trades in quarantine shows that progress, keeps t
     assert.match(card.textContent ?? "", /Costed ledger: 3 \(needs 30\/setup to unlock readiness\)/);
     assert.match(card.textContent ?? "", /0\/250 verified completed live-paper trades/);
     assert.match(card.textContent ?? "", /INSUFFICIENT EVIDENCE/);
-    assert.match(container.textContent ?? "", /Exec-V1 entries: ACTIVE \(MCX session\) · Event risk: NONE/);
+    assert.match(container.textContent ?? "", /Exec-V1 entries: ACTIVE \(EQUITY \+ MCX\) · Event risk: NONE/);
     await act(async () => root.unmount());
   } finally {
     g.fetch = previousFetch;

@@ -14,7 +14,12 @@ test("entries are active in an open session, and the strip names the session and
   const g = execGateStatus(MCX_OPEN, [news("NONE"), news("HIGH")]);
   assert.equal(g.entries, "ACTIVE");
   assert.equal(g.eventRisk, "HIGH");
-  assert.equal(g.line, "Exec-V1 entries: ACTIVE (MCX session) · Event risk: HIGH");
+  assert.equal(g.line, "Exec-V1 entries: ACTIVE (EQUITY + MCX) · Event risk: HIGH");
+});
+
+test("after the equity close only MCX is named", () => {
+  const evening = new Date("2026-10-05T14:30:00Z"); // Mon 20:00 IST: MCX open, NSE closed
+  assert.equal(execGateStatus(evening, null).line, "Exec-V1 entries: ACTIVE (MCX) · Event risk: UNKNOWN");
 });
 
 test("EXTREME event risk pauses entries and the strip quotes the triggering headline", () => {

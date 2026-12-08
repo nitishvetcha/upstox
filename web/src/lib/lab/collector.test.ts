@@ -122,7 +122,7 @@ describe("collectLabOpportunities", () => {
       },
     });
     const result = await collectLabOpportunities(deps);
-    assert.equal(result.errors.length, 2, "one error per profile on the failing index");
+    assert.equal(result.errors.length, 3, "one error per profile (three lab profiles) on the failing index");
     assert.ok(result.errors.every((e) => e.startsWith("nifty") && e.endsWith("boom")));
     assert.equal(saved.length, 1, "banknifty still records its breakout");
     assert.equal(saved[0]!.underlying, "BANKNIFTY");

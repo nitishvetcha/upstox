@@ -27,12 +27,13 @@ test("the profile filter links each view and marks the active one", async () => 
     root.render(React.createElement(ProfileFilterBar, { basePath: "/opportunities", active: "lab-scalp-2m" }));
   });
   const links = Array.from(container.querySelectorAll("a")) as HTMLAnchorElement[];
-  assert.deepEqual(links.map((a) => a.textContent), ["All", "Exec-V1", "5m Candle Lab", "2m Scalp Lab"]);
+  assert.deepEqual(links.map((a) => a.textContent), ["All", "Exec-V1", "5m Candle Lab", "2m Scalp Lab", "Option Runner Lab"]);
   assert.deepEqual(links.map((a) => a.getAttribute("href")), [
     "/opportunities?profile=all",
     "/opportunities?profile=exec-v1",
     "/opportunities?profile=lab-candle-5m",
     "/opportunities?profile=lab-scalp-2m",
+    "/opportunities?profile=lab-options-runner",
   ]);
   assert.deepEqual(links.filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent), ["2m Scalp Lab"]);
   await act(async () => root.unmount());
