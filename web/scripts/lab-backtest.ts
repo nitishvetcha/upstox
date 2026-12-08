@@ -63,9 +63,13 @@ for (const [key, files] of instruments) {
 }
 const stockTrades: StockReplayTrade[] = replayStockIntraday(stockBars);
 
+// In-sample 2022–2024 and out-of-sample 2025–2026 are the split the lanes are judged on; FULL is kept for reference.
+const inSample = (date: string) => date >= "2022-01-01" && date <= "2024-12-31";
+const outOfSample = (date: string) => date >= "2025-01-01" && date <= "2026-12-31";
 const SLICES = [
-  { slice: "FULL", keep: (_t: LabTradeResult) => true },
-  { slice: "2026", keep: (t: LabTradeResult) => t.date.startsWith("2026-") },
+  { slice: "FULL", keep: (_date: string) => true },
+  { slice: "IS 22-24", keep: inSample },
+  { slice: "OOS 25-26", keep: outOfSample },
 ] as const;
 
 type Row = { profile: string; mode: string; slice: string; summary: LabBacktestSummary };
@@ -73,7 +77,7 @@ const rows: Row[] = [];
 for (const profile of INDEX_PROFILES) {
   for (const { mode } of MODES) {
     const all = trades.get(`${profile}|${mode}`)!;
-    for (const { slice, keep } of SLICES) rows.push({ profile, mode, slice, summary: summarizeReplay(profile, all.filter(keep)) });
+    for (const { slice, keep } of SLICES) rows.push({ profile, mode, slice, summary: summarizeReplay(profile, all.filter((t) => keep(t.date))) });
   }
 }
 
@@ -126,12 +130,36 @@ function stockSummary(list: StockReplayTrade[]) {
   };
 }
 console.log("\nlab-stocks-intraday (equity, 5m, 15:15 square-off; NIFTY gate not applied: no NIFTY intraday history)");
-console.log("Slice  Trades  WinRate  GrossR    NetR   PF(gross)  PF(net)");
-for (const { slice } of SLICES) {
-  const s = stockSummary(stockTrades.filter((t) => slice === "FULL" || t.date.startsWith("2026-")));
+console.log("Slice     Trades  WinRate  GrossR    NetR   PF(gross)  PF(net)");
+for (const { slice, keep } of SLICES) {
+  const s = stockSummary(stockTrades.filter((t) => keep(t.date)));
   const fm = (n: number | null) => (n === null ? "n/a" : n.toFixed(2));
-  console.log(`${slice.padEnd(6)} ${String(s.trades).padStart(6)}  ${(s.winRate === null ? "n/a" : `${(s.winRate * 100).toFixed(1)}%`).padStart(7)}  ${fm(s.grossR).padStart(7)}  ${fm(s.netR).padStart(7)}  ${fm(s.pfGross).padStart(9)}  ${fm(s.pfNet).padStart(7)}`);
+  console.log(`${slice.padEnd(9)} ${String(s.trades).padStart(6)}  ${(s.winRate === null ? "n/a" : `${(s.winRate * 100).toFixed(1)}%`).padStart(7)}  ${fm(s.grossR).padStart(7)}  ${fm(s.netR).padStart(7)}  ${fm(s.pfGross).padStart(9)}  ${fm(s.pfNet).padStart(7)}`);
 }
+
+// Side-by-side: in-sample vs out-of-sample for each lane. Index lanes have no cost model yet, so Net R and Net PF are n/a.
+const fm2 = (n: number | null) => (n === null ? "n/a" : n.toFixed(2));
+const pct = (n: number | null) => (n === null ? "n/a" : `${(n * 100).toFixed(1)}%`);
+console.log("\nIn-sample 2022–2024 vs out-of-sample 2025–2026 (TIMED exits for index lanes)");
+console.log("Lane                    Period     Trades  WinRate   GrossR    NetR   PF(gross)  PF(net)");
+for (const profile of INDEX_PROFILES) {
+  if (profile === "lab-options-runner") {
+    console.log(`${profile.padEnd(23)} IS 22-24    no replay: the runner's overnight hold is not modelled`);
+    console.log(`${profile.padEnd(23)} OOS 25-26   no replay: the runner's overnight hold is not modelled`);
+    continue;
+  }
+  for (const period of ["IS 22-24", "OOS 25-26"] as const) {
+    const keep = period === "IS 22-24" ? inSample : outOfSample;
+    const s = summarizeReplay(profile, trades.get(`${profile}|TIMED`)!.filter((t) => keep(t.date)));
+    console.log(`${profile.padEnd(23)} ${period.padEnd(10)} ${String(s.trades).padStart(6)}  ${pct(s.winRate).padStart(7)}  ${fm2(s.grossR).padStart(7)}  ${"n/a".padStart(6)}  ${fm2(s.profitFactor).padStart(9)}  ${"n/a".padStart(7)}`);
+  }
+}
+for (const period of ["IS 22-24", "OOS 25-26"] as const) {
+  const keep = period === "IS 22-24" ? inSample : outOfSample;
+  const s = stockSummary(stockTrades.filter((t) => keep(t.date)));
+  console.log(`${"lab-stocks-intraday".padEnd(23)} ${period.padEnd(10)} ${String(s.trades).padStart(6)}  ${pct(s.winRate).padStart(7)}  ${fm2(s.grossR).padStart(7)}  ${fm2(s.netR).padStart(6)}  ${fm2(s.pfGross).padStart(9)}  ${fm2(s.pfNet).padStart(7)}`);
+}
+console.log("Relative Strength vs NIFTY (lane 4 as specified): not run, no NIFTY intraday history stored yet (see scripts/fetch-index-history.ts).");
 console.log("\nlab-stocks-intraday by grade (FULL)");
 for (const grade of ["A+", "A"] as const) {
   const s = stockSummary(stockTrades.filter((t) => t.grade === grade));

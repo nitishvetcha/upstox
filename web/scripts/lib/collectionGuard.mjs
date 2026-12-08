@@ -34,6 +34,7 @@ export const GUARDED = {
   "phase8-option-keys.ts": "upstox",
   "historical-expired-probe.ts": "upstox",
   "historical-coverage-probe.ts": "upstox",
+  "fetch-index-history.ts": "upstox",
   "historical-pilot-acquire.ts": "upstox",
   "rate-limit-test.ts": "upstox",
   "recover-intraday-bars.mjs": "upstox",
