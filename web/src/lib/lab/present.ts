@@ -11,11 +11,25 @@ import {
 } from "./profiles.ts";
 import type { ScoreBreakdown } from "./scoring.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
+import type { LabBarReadiness } from "./scanStatus.ts";
 import { istToday } from "../time.ts";
 
 // A working lab setup for /opportunities: raised today (IST) and still holding a linked open paper trade.
 export function isWorkingLabSetup(opp: PaperOpportunity, today: string): boolean {
   return opp.status === "OPEN" && Boolean(opp.openedPaperTradeId) && istToday(new Date(opp.createdAt)) === today;
+}
+
+// Today's lab setups that are no longer working: closed by an exit, or never opened (watch or refused).
+export function isLabSessionActivity(opp: PaperOpportunity, today: string): boolean {
+  return istToday(new Date(opp.createdAt)) === today && !isWorkingLabSetup(opp, today);
+}
+
+// Header line for the lanes: "Bars ready: NIFTY 5m ✓ 2m ✓ · BANKNIFTY 5m ✓ 2m ✓", or the blocker that held one lane back.
+export function barReadinessLine(rows: LabBarReadiness[]): string {
+  if (rows.length === 0) return "Bars: no live lab scan yet in this process";
+  const byIndex = new Map<string, string[]>();
+  for (const r of rows) byIndex.set(r.index, [...(byIndex.get(r.index) ?? []), r.blocker ? `${r.timeframe} ✗ ${r.blocker}` : `${r.timeframe} ✓`]);
+  return `Bars ready: ${[...byIndex].map(([index, parts]) => `${index} ${parts.join(" ")}`).join(" · ")}`;
 }
 
 export const PATTERN_LABEL: Record<LabPatternName, string> = {

@@ -1,7 +1,10 @@
 import { listPaperOpportunities, isFixture, type PaperOpportunity } from "@/lib/services/paperOpportunityStore";
 import { isLabProfile, labRuleSummary, profileOf } from "@/lib/lab/profiles";
-import { breakdownText, candleCutoffNote, chartModel, gradeText, isWorkingLabSetup, recordBadge, scanStatusText, sizingText, type ProfileFilter } from "@/lib/lab/present";
-import { lastLabScan } from "@/lib/lab/scanStatus";
+import {
+  barReadinessLine, breakdownText, candleCutoffNote, chartModel, gradeText, isLabSessionActivity, isWorkingLabSetup, recordBadge,
+  scanStatusText, sizingText, type ProfileFilter,
+} from "@/lib/lab/present";
+import { lastLabBarReadiness, lastLabScan } from "@/lib/lab/scanStatus";
 import { istToday } from "@/lib/time";
 import { numText } from "@/lib/displayNumbers";
 import { LabIntradayChart } from "./LabIntradayChart";
@@ -12,10 +15,12 @@ const MAX_CARDS = 20;
 // prior-day and exec-v1 records stay out of this list.
 export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
   const today = istToday(new Date());
-  const records = listPaperOpportunities().filter(
-    (o) => !isFixture(o) && isLabProfile(profileOf(o)) && isWorkingLabSetup(o, today) && (filter === "all" || profileOf(o) === filter),
-  );
-  const newest = [...records].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, MAX_CARDS);
+  const inView = (o: PaperOpportunity) => !isFixture(o) && isLabProfile(profileOf(o)) && (filter === "all" || profileOf(o) === filter);
+  const newestFirst = (list: PaperOpportunity[]) => [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const all = listPaperOpportunities();
+  const records = all.filter((o) => inView(o) && isWorkingLabSetup(o, today));
+  const newest = newestFirst(records).slice(0, MAX_CARDS);
+  const activity = newestFirst(all.filter((o) => inView(o) && isLabSessionActivity(o, today))).slice(0, MAX_CARDS);
   const count = records.length > MAX_CARDS ? `newest ${MAX_CARDS} of ${records.length}` : String(records.length);
   // The 5m section says why it is quiet after its 13:30 IST entry cutoff; active trades are still managed.
   const cutoffNote = filter === "all" || filter === "lab-candle-5m" ? candleCutoffNote(new Date()) : null;
@@ -25,13 +30,41 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
         Strategy Lab recommendations <span className="text-sm font-normal text-zinc-500">({count})</span>
       </h2>
       <p className="text-xs text-zinc-500">{scanStatusText(lastLabScan())}</p>
+      <p className="text-xs text-zinc-400">{barReadinessLine(lastLabBarReadiness())}</p>
       {cutoffNote && <p role="status" className="rounded-lg border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-sm text-amber-200">{cutoffNote}</p>}
       {newest.length === 0 ? (
         <p className="text-sm text-zinc-500">No active working lab trades right now · Scanning live until 13:30 IST (5m) / 15:00 IST (2m)</p>
       ) : (
         newest.map((o) => <LabCard key={o.id} opp={o} />)
       )}
+      {activity.length > 0 && (
+        <section aria-label="Today's lab session activity" className="space-y-2">
+          <h3 className="text-sm font-semibold text-zinc-200">Today&apos;s Lab Session Activity <span className="text-xs font-normal text-zinc-500">({activity.length})</span></h3>
+          <ul className="divide-y divide-zinc-800 rounded-lg border border-zinc-800 text-sm">
+            {activity.map((o) => <LabActivityRow key={o.id} opp={o} />)}
+          </ul>
+        </section>
+      )}
     </section>
+  );
+}
+
+// One closed or skipped setup: its outcome (exit reason, or the status when never opened), realized ₹ and R, and grade.
+function LabActivityRow({ opp }: { opp: PaperOpportunity }) {
+  const label = opp.optionType ? `${opp.underlying} ${opp.strike} ${opp.optionType}` : (opp.symbol ?? opp.underlying);
+  const outcome = opp.exitReason ?? opp.status.replace(/_/g, " ");
+  const pnl = opp.realizedPnl;
+  const r = opp.realizedR;
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+      <span className="text-zinc-200">{label} <span className="text-xs text-zinc-500">{istClock(opp.createdAt)}</span></span>
+      <span className="flex flex-wrap items-center gap-3 text-xs text-zinc-300">
+        <span>{outcome}</span>
+        <span className="tabular-nums">{pnl === null ? "—" : `${pnl >= 0 ? "+" : "−"}₹${numText(Math.abs(pnl))}`}</span>
+        <span className="tabular-nums">{r === null ? "—" : `${r >= 0 ? "+" : "−"}${Math.abs(r).toFixed(2)}R`}</span>
+        <span className="rounded bg-zinc-800 px-2 py-0.5 text-zinc-200">{opp.grade ?? "UNGRADED"}</span>
+      </span>
+    </li>
   );
 }
 

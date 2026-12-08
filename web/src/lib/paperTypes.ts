@@ -56,6 +56,8 @@ export interface PaperTradeEvent {
     | "PAPER_TRADE_REJECTED"
     // Open position could not be revalued: untrusted source or a missing/zero quote on a leg.
     | "PAPER_QUOTE_UNAVAILABLE"
+    // A lab stop hit on the last traded mark while the quote was stale (inside the session).
+    | "PAPER_STOP_ON_STALE_MARK"
     // Phase 2.3.14 settlement lifecycle events
     | "PAPER_TRADE_SETTLEMENT_PENDING"
     | "PAPER_TRADE_SETTLED_VERIFIED"

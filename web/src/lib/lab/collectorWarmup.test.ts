@@ -1,0 +1,59 @@
+// Mid-morning connect: the collector reads today's intraday bars from 09:15 IST on the first scan, so both lanes have
+// their opening range at once. A feed that starts late, or is empty, is reported as the blocker, not a silent gap.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { collectLabOpportunities, type LabCollectDeps } from "./collector.ts";
+import { lastLabBarReadiness } from "./scanStatus.ts";
+import { barReadinessLine } from "./present.ts";
+import type { Candle } from "../types.ts";
+
+const NOW = new Date("2026-12-08T04:40:00.000Z"); // 10:10 IST, 8 Dec
+
+// Flat completed bars from `startIst` (HH:MM IST) on a fixed grid. Flat bars never trigger a breakout.
+function bars(startIst: string, minutes: number, count: number): Candle[] {
+  const start = Date.parse(`2026-12-08T${startIst}:00+05:30`);
+  return Array.from({ length: count }, (_, i) => ({
+    timestamp: new Date(start + i * minutes * 60_000).toISOString(),
+    open: 100, high: 100.5, low: 99.5, close: 100, volume: 10,
+  }) as Candle);
+}
+
+function deps(candles: LabCollectDeps["candles"]): LabCollectDeps {
+  return {
+    now: () => NOW,
+    candles,
+    snapshot: async () => {
+      throw new Error("no snapshot: these tests produce no signal");
+    },
+    provenanceOk: () => true,
+    existing: () => [],
+    save: () => {},
+  };
+}
+
+describe("collector warmup and bar readiness", () => {
+  it("a mid-morning connect with bars from 09:15 is ready on both timeframes at once", async () => {
+    await collectLabOpportunities(deps(async (_index, minutes) => bars("09:15", minutes, Math.floor(55 / minutes))));
+    const rows = lastLabBarReadiness();
+    const nifty5 = rows.find((r) => r.index === "NIFTY" && r.timeframe === "5m");
+    const nifty2 = rows.find((r) => r.index === "NIFTY" && r.timeframe === "2m");
+    assert.equal(nifty5?.firstBar, "09:15");
+    assert.equal(nifty5?.blocker, null);
+    assert.equal(nifty2?.blocker, null);
+    assert.equal(rows.length, 4, "NIFTY and BANKNIFTY each report 5m and 2m");
+    assert.equal(barReadinessLine(rows), "Bars ready: NIFTY 5m ✓ 2m ✓ · BANKNIFTY 5m ✓ 2m ✓");
+  });
+
+  it("a feed that starts after the open names the blocker instead of failing silently", async () => {
+    await collectLabOpportunities(deps(async (_index, minutes) => bars("09:40", minutes, Math.floor(30 / minutes))));
+    const row = lastLabBarReadiness().find((r) => r.index === "NIFTY" && r.timeframe === "5m");
+    assert.match(row?.blocker ?? "", /bars start 09:40, not 09:15/);
+    assert.match(barReadinessLine(lastLabBarReadiness()), /NIFTY 5m ✗ bars start 09:40/);
+  });
+
+  it("an empty feed is reported as no bars yet", async () => {
+    await collectLabOpportunities(deps(async () => []));
+    const row = lastLabBarReadiness().find((r) => r.index === "BANKNIFTY" && r.timeframe === "2m");
+    assert.equal(row?.blocker, "no bars yet from Upstox");
+  });
+});

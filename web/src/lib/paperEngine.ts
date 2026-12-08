@@ -11,6 +11,7 @@ import type {
 import { validateTransition } from "./paperStateMachine.ts";
 import { isLabProfile, LAB_RULES, labRiskOverride, labTimeExit, profileOf, type StrategyProfile } from "./lab/profiles.ts";
 import { labTrailStop } from "./lab/premium.ts";
+import { SESSION_OPEN_MIN, SQUARE_OFF_MIN } from "./lab/bars.ts";
 import { evaluateTradeRisk } from "./services/risk/riskService.ts";
 import { getRiskConfig, type RiskConfig } from "./services/risk/riskConfig.ts";
 import { configForAsset, costsFor, DEFAULT_TRANSACTION_COSTS, type TransactionCostConfig } from "./services/transactionCosts.ts";
@@ -29,6 +30,12 @@ import {
   type SupportedSettlementSymbol,
 } from "./services/settlementIngestion.ts";
 import type { PaperTradeSettlementMetadata } from "./paperTypes.ts";
+
+// The live session (09:15 to 15:15 IST): lab stops are checked on a stale quote's last mark only inside it.
+const inLabSession = (now: Date) => {
+  const m = istMinutes(now).minutes;
+  return m >= SESSION_OPEN_MIN && m < SQUARE_OFF_MIN;
+};
 
 // Re-exported: these were defined here before the math moved to paperMath.ts.
 export { calculateNetValue, calculateTradePnL };
@@ -1078,7 +1085,11 @@ export class PaperTradingEngine {
         return true;
       });
 
-      if (!sourcesTrusted || !quotesValid) {
+      // A lab stop is still checked on the last traded mark when only the quote is stale, inside the session. A stop must not
+      // wait for a LIVE tick. Targets are not taken on that mark, and the trade is flagged STALE_QUOTES.
+      const staleStopMark = !quotesValid && sourcesTrusted && isLabProfile(trade.strategyProfile) && inLabSession(now) &&
+        legQuotes.every((q) => !!q && Number.isFinite(q.ltp) && q.ltp > 0);
+      if (!sourcesTrusted || (!quotesValid && !staleStopMark)) {
         if (deadline) {
           // Untrusted source or invalid leg quotes never set the exit fill: the leg's last known mark does.
           this.closeAtDeadline(trade, undefined, now, riskConfig, deadline);
@@ -1119,7 +1130,9 @@ export class PaperTradingEngine {
       trade.unrealizedPnL = this.markToMarket(trade);
       trade.updatedAt = now.toISOString();
       trade.marketDataTimestamp = snapshot.sources.market.lastTradeTime ?? snapshot.sources.market.fetchedAt ?? now.toISOString();
-      trade.monitoring = { status: "OK", lastValidQuoteAt: now.toISOString(), reason: null };
+      trade.monitoring = staleStopMark
+        ? { status: "STALE_QUOTES", lastValidQuoteAt: trade.monitoring?.lastValidQuoteAt ?? trade.entryTimestamp, reason: `stop checked on last traded mark: ${quoteInvalidReason}` }
+        : { status: "OK", lastValidQuoteAt: now.toISOString(), reason: null };
       changed = true;
 
       // Lab trades only: track the peak mark; once armed, the stop moves to entry and trails below the peak. The stop never
@@ -1137,6 +1150,13 @@ export class PaperTradingEngine {
       const hitStop = isCredit ? trade.currentPrice >= trade.stopLoss : trade.currentPrice <= trade.stopLoss;
 
       if (hitStop) {
+        if (staleStopMark) {
+          this.events.push({
+            timestamp: now.toISOString(), tradeId: trade.id, event: "PAPER_STOP_ON_STALE_MARK", marketDataTimestamp: trade.marketDataTimestamp,
+            price: trade.currentPrice, reason: `Stop hit on the last traded mark, quote stale: ${quoteInvalidReason}`,
+            details: { lastValidQuoteAt: trade.monitoring?.lastValidQuoteAt ?? null },
+          });
+        }
         // A lab stop that moved above its initial level exits as a trailing or breakeven stop.
         const movedStop = isLabProfile(trade.strategyProfile) && trade.stopLoss >= trade.entryPrice;
         const label = !movedStop ? undefined : trade.stopLoss > trade.entryPrice ? "TRAILING_SL" : "BREAKEVEN_STOP";
@@ -1145,8 +1165,8 @@ export class PaperTradingEngine {
         continue;
       }
 
-      // Check Targets
-      const hitTarget1 = isCredit ? trade.currentPrice <= trade.target1 : trade.currentPrice >= trade.target1;
+      // Check Targets (not on a stale mark)
+      const hitTarget1 = !staleStopMark && (isCredit ? trade.currentPrice <= trade.target1 : trade.currentPrice >= trade.target1);
       if (hitTarget1) {
         trade.targetReached = 1;
         this.closeTrade(trade, "TARGET_HIT", snapshot, now, riskConfig, false);

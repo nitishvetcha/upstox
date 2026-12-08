@@ -5,7 +5,8 @@ import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { createPaperOpportunity } from "../services/paperOpportunityMonitor.ts";
 import { midSpreadPct } from "../services/executionFilters.ts";
 import { r2 } from "../paperMath.ts";
-import { istDate } from "./bars.ts";
+import { istDate, SESSION_OPEN_MIN } from "./bars.ts";
+import { istMinutes } from "../time.ts";
 import { scoreAtCreation } from "./scoring.ts";
 import { scanCandle5m } from "./candle5m.ts";
 import { scanScalp2m } from "./scalp2m.ts";
@@ -16,7 +17,7 @@ import {
   LAB_PER_TRADE_RISK, LAB_PROFILES, LAB_RULES, LAB_SINGLE_LOT_RISK, labRiskOverride, labSignalMaxAgeMs, targetRFor,
   type LabOpportunityMeta, type LabProfile, type LabSignal,
 } from "./profiles.ts";
-import { recordLabScan } from "./scanStatus.ts";
+import { recordLabBarReadiness, recordLabScan, type LabBarReadiness } from "./scanStatus.ts";
 
 export const LAB_LIVE_INDEXES: UnderlyingId[] = ["nifty", "banknifty"];
 
@@ -80,18 +81,30 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
   const blocked: string[] = [];
   const known = deps.existing();
   const premium: PremiumObservation[] = [];
+  const readiness = new Map<string, LabBarReadiness>();
 
   for (const index of LAB_LIVE_INDEXES) {
     const underlying = index.toUpperCase();
     let snapshot: Snapshot | null = null;
     for (const profile of LAB_PROFILES) {
+      const timeframe = LAB_RULES[profile].timeframe;
+      // Last write wins per index and timeframe: the bar state the scan ended with.
+      const note = (bars: number, firstBar: string | null, blocker: string | null) =>
+        readiness.set(`${underlying}|${timeframe}`, { index: underlying, timeframe, bars, firstBar, blocker });
       try {
         const rules = LAB_RULES[profile];
         const bars = await deps.candles(index, rules.barMinutes);
-        if (!bars.length) continue;
+        if (!bars.length) {
+          note(0, null, "no bars yet from Upstox");
+          continue;
+        }
         // The session is the IST date of the newest completed bar.
         const day = istDate(bars[bars.length - 1]!.timestamp);
         const session = bars.filter((c) => istDate(c.timestamp) === day);
+        const firstBar = session[0] ? istHHMM(session[0].timestamp) : null;
+        // Bars that start after the open leave the opening range (and its volume history) incomplete for the day.
+        const lateStart = session[0] !== undefined && istMinutes(new Date(session[0].timestamp)).minutes > SESSION_OPEN_MIN;
+        note(session.length, firstBar, lateStart ? `bars start ${firstBar}, not 09:15: opening range incomplete` : null);
         const maxAge = labSignalMaxAgeMs(profile);
         const fresh = SCANNERS[profile](session).filter((s) => {
           const age = now.getTime() - (Date.parse(s.signalTime) + rules.barMinutes * 60_000);
@@ -101,6 +114,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
 
         snapshot ??= await deps.snapshot(index);
         if (!deps.provenanceOk(snapshot)) {
+          note(session.length, firstBar, "provenance not LIVE");
           errors.push(`${index} ${profile}: provenance not LIVE, lab signals skipped`);
           continue;
         }
@@ -203,10 +217,19 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
         }
       } catch (err) {
         // One index or profile failing never stops the others or the cycle.
-        errors.push(`${index} ${profile}: ${err instanceof Error ? err.message : String(err)}`);
+        const message = err instanceof Error ? err.message : String(err);
+        note(0, null, message);
+        errors.push(`${index} ${profile}: ${message}`);
       }
     }
   }
   if (premium.length > 0) deps.recordPremium?.(premium);
+  recordLabBarReadiness([...readiness.values()]);
   return { created, errors, blocked };
+}
+
+// IST clock time (HH:MM) of an ISO timestamp.
+function istHHMM(iso: string): string {
+  const m = istMinutes(new Date(iso)).minutes;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 }
