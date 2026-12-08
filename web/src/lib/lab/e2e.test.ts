@@ -50,8 +50,9 @@ function bucket(start: number, minutes: number, o: number, h: number, l: number,
 }
 
 // Five-minute buckets. The opening range (09:15-09:30) tops out at 100.5. Six warm-up buckets drift up to 100.4 by 09:55, which
-// gives the 15m trend three closed buckets (htf.ts). The 10:00 bucket closes at 100.7 on 2x volume: a 0.2-point break with RSI
-// about 71, EMA9 above EMA21, close above VWAP, and a body of 80%. The 10:05 bucket is still forming at 10:07.
+// gives the 15m trend three closed buckets (htf.ts). The 10:00 bucket closes at 101.0 on 2x volume: a 0.5-point break with RSI
+// about 71, EMA9 above EMA21, close above VWAP, and a body of 75%. The 10:05 bucket pulls back to the range edge (low 100.5) and
+// closes bullish above it: that first pullback is the entry, so the signal is recorded at 10:05 and is complete by 10:12.
 function candleSession(): Bars {
   let prev = 99.9;
   const warm = [100.2, 100.25, 100.3, 100.3, 100.35, 100.4].flatMap((close, k) => {
@@ -64,22 +65,22 @@ function candleSession(): Bars {
     ...bucket(560, 5, 100, 100.5, 99.8, 100.4, 5000),
     ...bucket(565, 5, 100.4, 100.5, 99.8, 99.9, 5000),
     ...warm,
-    ...bucket(600, 5, 100.4, 100.8, 100.3, 100.7, 10000),
-    ...bucket(605, 5, 100.7, 101, 100.6, 100.9, 5000),
+    ...bucket(600, 5, 100.4, 101.1, 100.3, 101.0, 10000),
+    ...bucket(605, 5, 100.6, 101, 100.5, 100.9, 10000),
   ]);
 }
 
-// Two-minute bases alternate 100 and 100.3 from 09:15 to 09:59 (the 15m trend is ready by then), then two strong up candles at
-// 10:01 and 10:03. The second closes at 100.75, 0.4 above the 100.35 micro-swing (inside 1.2 ATR, about 0.44), on 1.5x volume.
-// The 10:05 bucket is still forming at 10:06.
-function scalpSession(): Bars {
-  const bases = Array.from({ length: 23 }, (_, k) =>
-    bucket(555 + 2 * k, 2, k % 2 === 0 ? 100 : 100.3, 100.35, 99.95, k % 2 === 0 ? 100.3 : 100, 2000)).flat();
+// Five-minute trend pullback (the lab-scalp-2m lane since 2026-12-08). Warm-up as above, then a 10:00 bucket that dips to VWAP
+// (low 100.1) and closes back above it, then a 10:05 bucket that closes above that pullback high on 2x volume.
+function pullbackSession(): Bars {
+  const warm = [100.2, 100.25, 100.3, 100.3, 100.35, 100.4].flatMap((close, k) => bucket(570 + 5 * k, 5, close - 0.05, close + 0.1, close - 0.1, close, 5000));
   return bars([
-    ...bases,
-    ...bucket(601, 2, 100.3, 100.62, 100.28, 100.6, 2000),
-    ...bucket(603, 2, 100.6, 100.77, 100.58, 100.75, 3000),
-    ...bucket(605, 2, 100.8, 101, 100.7, 100.9, 2000),
+    ...bucket(555, 5, 100, 100.5, 99.5, 100, 5000),
+    ...bucket(560, 5, 100, 100.5, 99.8, 100.4, 5000),
+    ...bucket(565, 5, 100.4, 100.5, 99.8, 99.9, 5000),
+    ...warm,
+    ...bucket(600, 5, 100.45, 100.55, 100.1, 100.5, 10000),
+    ...bucket(605, 5, 100.45, 100.9, 100.4, 100.85, 10000),
   ]);
 }
 
@@ -141,7 +142,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
   }
 
   it("lab-candle-5m: an opening-range breakout becomes an opportunity, an isolated paper trade, held untimed to the 15:15 square-off", async () => {
-    const now = at("10:07");
+    const now = at("10:12");
     const snapshot = liveSnapshot(now);
 
     const collected = await m.collector.collectLabOpportunities({
@@ -154,8 +155,9 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     });
     assert.deepEqual(collected.errors, []);
     assert.deepEqual(collected.blocked, []);
-    assert.equal(collected.created.length, 1);
-    const opp = m.store.getPaperOpportunity(collected.created[0]!)!;
+    const created = collected.created.map((id) => m.store.getPaperOpportunity(id)!);
+    const opp = created.find((o) => o.strategyProfile === "lab-candle-5m")!;
+    assert.ok(opp, "the candle lane records its first-pullback breakout");
     assert.equal(opp.strategyProfile, "lab-candle-5m");
     assert.equal(opp.labMeta?.patternName, "ORB_5M_BREAKOUT");
     assert.equal(opp.labMeta?.volumeSource, "FUTURES");
@@ -185,18 +187,17 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     assert.equal(candleRow.signals, 1);
     assert.equal(candleRow.openTrades, 0);
     assert.equal(candleRow.closedTrades, 1);
-    assert.equal(rows.find((r) => r.profile === "lab-scalp-2m")!.signals, 0);
     assert.equal(engine.getTrades().filter((t) => profileOf(t) === "exec-v1").length, 0, "no exec-v1 trade in a lab-only session");
     assert.equal(m.risk.paperPortfolioRiskContext(engine.getTrades()).openPositionsCount, 0, "the closed lab trade holds no risk");
   });
 
-  it("lab-scalp-2m: a momentum break becomes a 2-minute opportunity, an isolated paper trade, and a TIME_EXIT_8M close", async () => {
-    const now = at("10:06");
+  it("lab-scalp-2m: a 5-minute trend pullback becomes an opportunity, an isolated paper trade, and a TIME_EXIT_45M close", async () => {
+    const now = at("10:12");
     const snapshot = liveSnapshot(now);
 
     const collected = await m.collector.collectLabOpportunities({
       now: () => now,
-      candles: feed(scalpSession(), now, 2),
+      candles: feed(pullbackSession(), now, 5),
       snapshot: async () => snapshot,
       provenanceOk: () => true,
       existing: () => m.store.listPaperOpportunities(),
@@ -204,11 +205,10 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     });
     assert.deepEqual(collected.errors, []);
     assert.deepEqual(collected.blocked, [], "the scalp spread gate must pass on this quote");
-    assert.equal(collected.created.length, 1);
-    const opp = m.store.getPaperOpportunity(collected.created[0]!)!;
-    assert.equal(opp.strategyProfile, "lab-scalp-2m");
-    assert.equal(opp.labMeta?.timeframe, "2m");
-    assert.equal(opp.labMeta?.patternName, "MOMENTUM_SWING_2M");
+    const opp = collected.created.map((id) => m.store.getPaperOpportunity(id)!).find((o) => o.strategyProfile === "lab-scalp-2m")!;
+    assert.ok(opp, "the pullback lane records its signal");
+    assert.equal(opp.labMeta?.timeframe, "5m");
+    assert.equal(opp.labMeta?.patternName, "PULLBACK_5M_TREND");
 
     m.openDeps.setOpenSnapshotProviderForTests(async () => snapshot, () => now);
     const response = await m.flow.runOpenFlow(opp.id);
@@ -220,14 +220,14 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     assert.equal(tradeOf().status, "OPEN");
     assert.equal(tradeOf().stopLoss, opp.stop);
 
-    cycle(snapshot, plus(now, 7));
-    assert.equal(tradeOf().status, "OPEN", "still held at 7 minutes");
-    cycle(snapshot, plus(now, 8));
+    cycle(snapshot, plus(now, 44));
+    assert.equal(tradeOf().status, "OPEN", "still held at 44 minutes");
+    cycle(snapshot, plus(now, 45));
     assert.equal(tradeOf().status, "CLOSED");
-    assert.equal(tradeOf().exitReason, "TIME_EXIT_8M");
+    assert.equal(tradeOf().exitReason, "TIME_EXIT_45M");
 
     m.sync.syncLinkedOpportunities();
-    assert.equal(m.store.getPaperOpportunity(opp.id)?.status, "TIME_EXIT_8M");
+    assert.equal(m.store.getPaperOpportunity(opp.id)?.status, "TIME_EXIT_45M");
 
     const rows = m.comparison.labComparison(m.store.listPaperOpportunities(), engine.getTrades());
     const scalpRow = rows.find((r) => r.profile === "lab-scalp-2m")!;

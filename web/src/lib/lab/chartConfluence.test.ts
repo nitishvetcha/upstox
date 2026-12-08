@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Candle } from "../types.ts";
 import { atrSeries, emaSeries, rsiSeries } from "./bars.ts";
 import { scanCandle5m } from "./candle5m.ts";
-import { scanScalp2m } from "./scalp2m.ts";
+import { scanPullback5m } from "./pullback5m.ts";
 
 const DAY = "2026-12-07";
 
@@ -54,8 +54,8 @@ describe("lab signal gates", () => {
     assert.deepEqual(scanCandle5m(session), []);
   });
 
-  it("2m: no volume means no VWAP, so no signal fires at all", () => {
-    const session = Array.from({ length: 30 }, (_, i) => bar(555 + i * 2, 100 + i, 101 + i, 99 + i, 100.8 + i, null));
-    assert.deepEqual(scanScalp2m(session), []);
+  it("pullback: no volume means no VWAP, so no signal fires at all", () => {
+    const session = Array.from({ length: 30 }, (_, i) => bar(555 + i * 5, 100 + i, 101 + i, 99 + i, 100.8 + i, null));
+    assert.deepEqual(scanPullback5m(session), []);
   });
 });

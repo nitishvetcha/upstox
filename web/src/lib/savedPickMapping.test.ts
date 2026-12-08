@@ -152,6 +152,17 @@ test("C-9 data-source status does not change validation: every mapped pick stays
 
 // ── Integration: mapped cards through the real API ───────────────────────────
 
+test("I-5 an option card's contract key is stored on the pick, so its chart can load", async () => {
+  const key = "NSE_FO|35123";
+  assert.equal(pickFromContract(contractBase).instrumentKey, null, "no key on the card, no key on the pick");
+  const res = await POST(post(pickFromContract({ ...contractBase, instrumentKey: key })));
+  assert.equal(res.status, 201);
+  const { pick } = (await res.json()) as { pick: { instrumentKey: string | null } };
+  assert.equal(pick.instrumentKey, key);
+  const stored = JSON.parse(fs.readFileSync(picksFile, "utf8")) as { instrumentKey?: string | null }[];
+  assert.equal(stored[0]?.instrumentKey, key);
+});
+
 test("I-1 a live bullish stock card saves through the API as NOT VALIDATED", async () => {
   const res = await POST(post(pickFromStock(stockBase)));
   assert.equal(res.status, 201);

@@ -11,7 +11,7 @@ import { LAB_RULES, targetRFor, type LabSignal } from "./profiles.ts";
 export interface LabTradeResult extends LabSignal {
   exitTime: string;
   exitPrice: number;
-  exitReason: "TARGET" | "STOP_LOSS" | "BREAKEVEN_STOP" | "TIME_EXIT_25M" | "TIME_EXIT_8M" | "EOD_SQUARE_OFF";
+  exitReason: "TARGET" | "STOP_LOSS" | "BREAKEVEN_STOP" | "TIME_EXIT_25M" | "TIME_EXIT_45M" | "EOD_SQUARE_OFF";
   grossR: number;
   minutesHeld: number;
 }

@@ -22,6 +22,7 @@ const STATUS_TONE: Record<PaperStatus, string> = {
   TIME_EXIT_8M: "border-violet-500/40 bg-violet-500/10 text-violet-300",
   TIME_EXIT_EXPIRY: "border-violet-500/40 bg-violet-500/10 text-violet-300",
   TIME_EXIT_3D: "border-violet-500/40 bg-violet-500/10 text-violet-300",
+  OVERNIGHT_GAP_EXIT: "border-rose-500/40 bg-rose-500/10 text-rose-300",
   MANUAL_CLOSE: "border-zinc-600 bg-zinc-800 text-zinc-200",
   EOD_UNPRICED: "border-amber-500/40 bg-amber-500/10 text-amber-300",
 };
@@ -39,6 +40,7 @@ const STATUS_LABEL: Record<PaperStatus, string> = {
   TIME_EXIT_8M: "8M TIME EXIT",
   TIME_EXIT_EXPIRY: "EXPIRY CUTOFF",
   TIME_EXIT_3D: "3-DAY EXIT",
+  OVERNIGHT_GAP_EXIT: "GAP EXIT AT OPEN",
   MANUAL_CLOSE: "MANUAL CLOSE",
   EOD_UNPRICED: "EOD UNPRICED",
 };

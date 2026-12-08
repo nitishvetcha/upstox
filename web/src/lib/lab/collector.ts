@@ -9,7 +9,7 @@ import { averageVolume, completedBars, istDate, SESSION_OPEN_MIN, sessionIndicat
 import { istMinutes, istToday } from "../time.ts";
 import { scoreAtCreation } from "./scoring.ts";
 import { scanCandle5m } from "./candle5m.ts";
-import { scanScalp2m } from "./scalp2m.ts";
+import { scanPullback5m } from "./pullback5m.ts";
 import { atmRow, buildLabAnalysis } from "./premium.ts";
 import { scanAfternoonRunner } from "./runner.ts";
 import { contractObservation, type PremiumObservation } from "./premiumObservations.ts";
@@ -60,15 +60,15 @@ export const LAB_STRATEGY_VERSION = "lab/v2 (2026-12-05)";
 // Bars kept on each opportunity for the journal chart: one full session of 5-minute bars is 75.
 const CHART_BARS = 80;
 
-// Same windows as the scanners: candle5m.ts averages 20 bars of volume, scalp2m.ts 10. Used only for the latest-check line.
-const VOLUME_LOOKBACK: Record<LabProfile, number> = { "lab-candle-5m": 20, "lab-scalp-2m": 10, "lab-options-runner": 20, "lab-stocks-intraday": 20 };
+// Same windows as the scanners: candle5m.ts and pullback5m.ts average 20 bars of volume. Used only for the latest-check line.
+const VOLUME_LOOKBACK: Record<LabProfile, number> = { "lab-candle-5m": 20, "lab-scalp-2m": 20, "lab-options-runner": 20, "lab-stocks-intraday": 20 };
 const NO_SIGNAL: Record<LabProfile, string> = {
-  "lab-candle-5m": "no breakout", "lab-scalp-2m": "no swing break", "lab-options-runner": "no afternoon break", "lab-stocks-intraday": "no equity break",
+  "lab-candle-5m": "no breakout", "lab-scalp-2m": "no trend pullback", "lab-options-runner": "no afternoon break", "lab-stocks-intraday": "no equity break",
 };
 
 const SCANNERS: Record<LabProfile, (session: Candle[]) => LabSignal[]> = {
   "lab-candle-5m": scanCandle5m,
-  "lab-scalp-2m": scanScalp2m,
+  "lab-scalp-2m": scanPullback5m,
   "lab-options-runner": (session) => scanAfternoonRunner(session, LAB_RULES["lab-options-runner"]),
   // Equities are scanned and paper-traded by stocksLive.ts, never as index options.
   "lab-stocks-intraday": () => [],

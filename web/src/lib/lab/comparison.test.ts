@@ -35,8 +35,8 @@ describe("labComparison", () => {
     const [candle, scalp] = labComparison([], []);
     assert.equal(candle!.label, "5m Candle Lab");
     assert.match(candle!.rules, /^5m bars · stop -25% · T1 \+37\.5% \(1\.5R\) · stop to entry at \+1R, then trails 15% below peak · no time exit$/);
-    assert.equal(scalp!.label, "2m Scalp Lab");
-    assert.match(scalp!.rules, /^2m bars · stop -16% · T1 \+28% \(1\.75R\) · stop to entry at \+1R, then trails 10% below peak · time exit 8m · spread <= 0\.8% of LTP$/);
+    assert.equal(scalp!.label, "5m Trend Pullback Lab");
+    assert.match(scalp!.rules, /^5m bars · stop -20% · T1 \+40% \(2R\) · stop to entry at \+1R, then trails 12% below peak · time exit 45m · spread <= 0\.8% of LTP$/);
   });
 
   it("nets costed R per profile: win rate and profit factor come from the costed trades only", () => {

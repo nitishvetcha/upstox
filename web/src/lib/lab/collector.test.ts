@@ -25,8 +25,10 @@ const BREAKOUT_BARS: Candle[] = [
   bar("09:50", 100.35, 100.4, 100.25, 100.3, 1000),
   bar("09:55", 100.3, 100.45, 100.25, 100.4, 1000),
   bar("10:00", 100.3, 101.6, 100.2, 101.4, 2000),
+  // The first pullback to the range edge, closing back above it: the long fires here, one bar after the breakout.
+  bar("10:05", 100.5, 101.4, 100.5, 101.3, 2000),
 ];
-const SIGNAL_CLOSED_AT = Date.parse(ts("10:05"));
+const SIGNAL_CLOSED_AT = Date.parse(ts("10:10"));
 // Only the 5-minute lane carries a breakout here; the 2-minute lane stays empty.
 const fiveMinute = (index: UnderlyingId, barMinutes: number) => (index === "nifty" && barMinutes === 5 ? BREAKOUT_BARS : []);
 
@@ -83,10 +85,10 @@ describe("collectLabOpportunities", () => {
     assert.equal(meta.patternName, "ORB_5M_BREAKOUT");
     assert.equal(meta.orbHigh, 100.5);
     assert.equal(meta.orbLow, 98.8);
-    assert.equal(meta.underlyingEntry, 101.4);
-    assert.equal(meta.underlyingStop, 100.2); // the breakout bar's low
-    assert.equal(meta.underlyingTarget, 103.2); // 1.5R above the 1.2-point underlying risk
-    assert.equal(meta.bars.length, 10); // every completed bar up to and including the 10:00 signal bar
+    assert.equal(meta.underlyingEntry, 101.3); // the pullback's confirmation bar close
+    assert.equal(meta.underlyingStop, 100.5); // the first pullback's low
+    assert.equal(meta.underlyingTarget, 102.5); // 1.5R above the 0.8-point underlying risk
+    assert.equal(meta.bars.length, 11); // every completed bar up to and including the 10:05 signal bar
     assert.equal(meta.volumeSource, "FUTURES"); // the fixture bars carry volume
   });
 

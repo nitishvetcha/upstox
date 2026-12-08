@@ -17,12 +17,15 @@ export const LAB_PROFILES = ["lab-candle-5m", "lab-scalp-2m", "lab-options-runne
 export type LabProfile = (typeof LAB_PROFILES)[number];
 export type StrategyProfile = "exec-v1" | LabProfile;
 
+// Names of stored records stay in the union after a pattern is retired (VWAP_ENGULFING_5M, MOMENTUM_SWING_2M, VWAP_RECLAIM_2M),
+// so old journal rows still type-check and label.
 export type LabPatternName =
   | "ORB_5M_BREAKOUT"
   | "VWAP_ENGULFING_5M"
   | "INSIDE_BAR_5M_BREAKOUT"
   | "MOMENTUM_SWING_2M"
   | "VWAP_RECLAIM_2M"
+  | "PULLBACK_5M_TREND"
   | "AFTERNOON_TREND_5M";
 
 // The options runner: an afternoon continuation held overnight. It has no fixed Target 1 and no 15:15 square-off. Its exit
@@ -36,8 +39,9 @@ export interface RunnerRules {
   stage3ArmR: number;          // stage 3: at +5R (+150%) the trail tightens to stage3TrailPct with a floor of entry x (1 + stage3FloorPct)
   stage3FloorPct: number;      // e.g. 1.0 = entry x 2.0
   stage3TrailPct: number;      // e.g. 0.15 = 15% below the peak mark, no upper target
-  maxTradingDays: number;      // exit at 15:15 IST on the Nth trading day after entry
-  expiryCutoffMinute: number;  // exit at this IST minute on the contract's expiry day
+  maxTradingDays: number;      // exit at 15:15 IST on the Nth trading day after entry, unless the stop has trailed above entry
+  expiryCutoffMinute: number;  // exit at this IST minute on the contract's expiry day (14:30: no final-hour gamma)
+  gapAdverseAtr: number;       // Day 2+ open this far against the position (in ATR) exits at the open
   entryFromMinute: number;     // afternoon entry window, IST minutes
   entryToMinute: number;
   zeroDteAfterMinute: number;  // no entry on expiry day at or after this minute (no time value to carry overnight)
@@ -54,7 +58,7 @@ export interface LabRules {
   breakevenR: number | null;
   trailPct: number;
   timeExitMinutes: number; // the hold limit used when the lane's exit mode is TIMED
-  timeExitReason: "TIME_EXIT_25M" | "TIME_EXIT_8M";
+  timeExitReason: "TIME_EXIT_25M" | "TIME_EXIT_45M";
   maxSpreadOfLtp: number | null; // bid-ask gap as a fraction of LTP; null: only the shared execution filters apply
   strategyName: StrategyName;
   runner: RunnerRules | null;    // set only for the overnight runner; its exit rules replace the intraday ones
@@ -75,18 +79,20 @@ export const LAB_RULES: Record<LabProfile, LabRules> = {
     strategyName: "Lab Candle 5m ORB",
     runner: null,
   },
+  // The profile id stays lab-scalp-2m so stored records and the ledger keep their lane. Since 2026-12-08 it is a 5-minute
+  // trend pullback (pullback5m.ts): the 2-minute breakout rule had a 21.7% resolved hit rate against a 36% breakeven.
   "lab-scalp-2m": {
-    label: "2m Scalp Lab",
-    timeframe: "2m",
-    barMinutes: 2,
-    stopPct: 0.16,          // -16% premium stop
-    targetPct: 0.28,        // +28% = 1.75R: upgraded from -18% / +22% (1.22R)
-    breakevenR: 1,          // stop to entry at +16%
-    trailPct: 0.10,         // then trails 10% below the peak
-    timeExitMinutes: 8,
-    timeExitReason: "TIME_EXIT_8M",
+    label: "5m Trend Pullback Lab",
+    timeframe: "5m",
+    barMinutes: 5,
+    stopPct: 0.20,          // -20% premium stop (1.5 ATR underlying cap)
+    targetPct: 0.40,        // +40% = 2.0R
+    breakevenR: 1,          // stop to entry at +1R (+20%)
+    trailPct: 0.12,         // then trails 12% below the peak
+    timeExitMinutes: 45,
+    timeExitReason: "TIME_EXIT_45M",
     maxSpreadOfLtp: 0.008,
-    strategyName: "Lab Scalp 2m Momentum",
+    strategyName: "Lab 5m Trend Pullback",
     runner: null,
   },
   "lab-stocks-intraday": {
@@ -94,7 +100,7 @@ export const LAB_RULES: Record<LabProfile, LabRules> = {
     timeframe: "5m",
     barMinutes: 5,
     stopPct: 0.012,         // stock stop cap (1.2%); the live stop is 1.0 x ATR(14) inside it (stocks.ts)
-    targetPct: 0.0264,      // T1 = 2.2R on the 1.2% cap
+    targetPct: 0.030,       // T1 = 2.5R on the 1.2% cap (stocks.ts STOCK_T1_R)
     breakevenR: 1,          // stop to entry at +1R
     trailPct: 0,            // trails 0.8 x ATR behind the peak from +1.5R (stocks.ts), not a percentage
     timeExitMinutes: 0,     // unused: the lane is UNTIMED and squares off at 15:15 IST
@@ -123,8 +129,9 @@ export const LAB_RULES: Record<LabProfile, LabRules> = {
       stage3ArmR: 5,
       stage3FloorPct: 1.0,
       stage3TrailPct: 0.15,
-      maxTradingDays: 3,
-      expiryCutoffMinute: 15 * 60,
+      maxTradingDays: 2,           // overnight cap; lifted only while the stop has trailed above entry (runner.ts)
+      expiryCutoffMinute: 14 * 60 + 30,
+      gapAdverseAtr: 1.0,
       entryFromMinute: 13 * 60 + 30,
       entryToMinute: 15 * 60 + 10,
       zeroDteAfterMinute: 14 * 60 + 30,
@@ -145,7 +152,7 @@ export const LAB_EXIT_MODE: Record<LabProfile, LabExitMode> = {
 };
 
 // The hold limit for a lab lane, or null when the lane is untimed. Minutes run from the trade's entry timestamp.
-export function labTimeExit(profile: LabProfile): { minutes: number; reason: "TIME_EXIT_25M" | "TIME_EXIT_8M" } | null {
+export function labTimeExit(profile: LabProfile): { minutes: number; reason: "TIME_EXIT_25M" | "TIME_EXIT_45M" } | null {
   if (LAB_EXIT_MODE[profile] === "UNTIMED") return null;
   return { minutes: LAB_RULES[profile].timeExitMinutes, reason: LAB_RULES[profile].timeExitReason };
 }
@@ -171,17 +178,18 @@ export function labRuleSummary(profile: LabProfile): string {
       `stop -${pct(r.stopPct)}`,
       "no fixed T1",
       `stop to entry at +${pct(u.breakevenR * r.stopPct)}, +${pct(u.stage2LockPct)} lock at +${pct(u.stage2ArmR * r.stopPct)} (trail ${pct(u.stage2TrailPct)}), trail ${pct(u.stage3TrailPct)} from +${pct(u.stage3ArmR * r.stopPct)} (floor ${u.stage3FloorPct + 1}x entry)`,
-      `overnight to expiry (15:00) or ${u.maxTradingDays} trading days`,
+      `overnight to expiry (14:30) or ${u.maxTradingDays} trading days (longer while the stop trails above entry)`,
+      `gap exit: day 2+ open ${u.gapAdverseAtr}x ATR against`,
       `spread <= ${pct(r.maxSpreadOfLtp ?? 0)} of LTP`,
     ].join(" · ");
   }
   if (profile === "lab-stocks-intraday") {
     return [
-      "5m bars 09:30–11:15 and 13:30–14:30 IST",
-      "RVOL ≥ 1.8x, 15m and 5m EMA9 > EMA21 > VWAP (short: inverse), RSI 58–74 (short 26–42), body ≥ 65%",
+      "5m bars 09:30–10:45 IST (morning opening-range window)",
+      "RVOL ≥ 2.2x, 15m and 5m EMA9 > EMA21 > VWAP (short: inverse), RSI 58–74 (short 26–42), body ≥ 70%, A+ only",
       "NIFTY 50 aligned to VWAP",
       "stop 1.0x ATR(14), capped 1.2%; qty × stop ≤ ₹5,000",
-      "T1 +2.2R, stop to entry at +1R, trail 0.8x ATR from +1.5R",
+      "T1 +2.5R, stop to entry at +1R, trail 0.8x ATR from +1.5R",
       "square-off 15:15 IST",
     ].join(" · ");
   }
@@ -200,7 +208,7 @@ export interface LabSignal {
   profile: LabProfile;
   date: string;                       // IST session date, YYYY-MM-DD
   direction: "LONG" | "SHORT";
-  kind: "OR_BREAKOUT" | "ENGULF_VWAP" | "INSIDE_BAR_BREAK" | "MICRO_SWING_BREAK" | "VWAP_RECLAIM" | "AFTERNOON_BREAK";
+  kind: "OR_BREAKOUT" | "ENGULF_VWAP" | "INSIDE_BAR_BREAK" | "MICRO_SWING_BREAK" | "VWAP_RECLAIM" | "TREND_PULLBACK" | "AFTERNOON_BREAK";
   patternName: LabPatternName;
   signalTime: string;                 // open time of the bar that produced the signal
   entry: number;                      // bar close (underlying scale)
@@ -237,7 +245,7 @@ export interface LabOpportunityMeta {
   orbLow: number | null;
   underlyingEntry: number;
   underlyingStop: number;
-  underlyingTarget: number;           // entry + targetR x risk on the underlying (1.5R candle, 1.22R scalp)
+  underlyingTarget: number;           // entry + targetR x risk on the underlying (1.5R candle, 2R pullback)
   volumeSource: "FUTURES" | "NONE";   // index spot carries no volume: the futures contract supplies it
   sizing?: LabSizing | null;          // absent on records written before sizing was stored
   scoreBreakdown?: ScoreBreakdown;    // the five conviction parts; the opportunity's score and grade sum them

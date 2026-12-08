@@ -11,7 +11,7 @@ import type {
 import { validateTransition } from "./paperStateMachine.ts";
 import { isLabProfile, LAB_RULES, labRiskOverride, labTimeExit, profileOf, type StrategyProfile } from "./lab/profiles.ts";
 import { labTrailStop } from "./lab/premium.ts";
-import { runnerStop, runnerTimeExit } from "./lab/runner.ts";
+import { runnerGapExit, runnerStop, runnerTimeExit, runnerTrailingActive } from "./lab/runner.ts";
 import { SESSION_OPEN_MIN, SQUARE_OFF_MIN } from "./lab/bars.ts";
 import { stepStockPosition, stockChargeBreakdown, STOCK_MAX_OPEN, type StockBar, type StockPosition } from "./lab/stocks.ts";
 import { evaluateTradeRisk } from "./services/risk/riskService.ts";
@@ -113,14 +113,20 @@ export const THETA_TIME_EXIT_MS = 45 * 60_000;
  * NSE/BSE index options square off at 15:15 IST; MCX options at 23:15 IST. Any later IST date also squares off.
  */
 export function intradayTimeExit(
-  trade: { index: string; entryTimestamp: string | null; strategyProfile?: StrategyProfile | null; expiry?: string | null },
+  trade: {
+    index: string; entryTimestamp: string | null; strategyProfile?: StrategyProfile | null; expiry?: string | null;
+    entryPrice?: number; peakPrice?: number | null; stopLoss?: number;
+  },
   now: Date,
 ): ExitReason | null {
   if (!trade.entryTimestamp) return null;
   const entry = new Date(trade.entryTimestamp);
   // The options runner is held overnight into expiry: it has no 15:15 square-off and no intraday hold limit.
   if (isLabProfile(trade.strategyProfile) && LAB_RULES[trade.strategyProfile].runner) {
-    return runnerTimeExit(entry, trade.expiry ?? null, now, LAB_RULES[trade.strategyProfile].runner!);
+    const rules = LAB_RULES[trade.strategyProfile];
+    const trailing = trade.entryPrice !== undefined && trade.stopLoss !== undefined &&
+      runnerTrailingActive(trade.entryPrice, trade.peakPrice, trade.stopLoss, rules);
+    return runnerTimeExit(entry, trade.expiry ?? null, now, rules.runner!, trailing);
   }
   const squareOffMinute = isCommodityId(String(trade.index).toLowerCase()) ? 23 * 60 + 15 : 15 * 60 + 15;
   if (istToday(entry) !== istToday(now) || istMinutes(now).minutes >= squareOffMinute) return "EOD_SQUARE_OFF";
@@ -315,7 +321,7 @@ export class PaperTradingEngine {
     analysis: Analysis,
     now: Date = new Date(),
     overrideInputs?: { existingOpenRisk?: number; realizedDailyLoss?: number },
-    link: { opportunityId?: string | null; strategyProfile?: StrategyProfile } = {},
+    link: { opportunityId?: string | null; strategyProfile?: StrategyProfile; labRunner?: { direction: "LONG" | "SHORT"; atr: number } | null } = {},
   ): { created: boolean; trade: PaperTrade | null; reason: string } {
     const snapshot = analysis.snapshot;
     const plan = analysis.plan;
@@ -600,6 +606,7 @@ export class PaperTradingEngine {
       opportunityId: link.opportunityId ?? null,
       // Absent for exec-v1 so existing trade records keep their exact shape.
       ...(lane === "exec-v1" ? {} : { strategyProfile: lane }),
+      ...(link.labRunner && lane === "lab-options-runner" ? { labRunner: link.labRunner } : {}),
       executionMode: "PAPER",
       monitoring: { status: "OK", lastValidQuoteAt: now.toISOString(), reason: null },
       riskConfigSnapshot: riskConfig,
@@ -1403,6 +1410,15 @@ export class PaperTradingEngine {
         const rules = LAB_RULES[trade.strategyProfile];
         const trailed = rules.runner ? runnerStop(trade.entryPrice, trade.peakPrice, rules) : labTrailStop(trade.entryPrice, trade.peakPrice, rules);
         if (trailed !== null && trailed > trade.stopLoss) trade.stopLoss = trailed;
+      }
+
+      // Options runner, Day 2+: an adverse gap at the open exits there, not after the stop has to catch a collapse (runner.ts).
+      const runnerRules = isLabProfile(trade.strategyProfile) ? LAB_RULES[trade.strategyProfile].runner : null;
+      if (runnerRules && trade.labRunner && trade.entryTimestamp &&
+          runnerGapExit({ direction: trade.labRunner.direction, entryDay: istToday(new Date(trade.entryTimestamp)), atr: trade.labRunner.atr, prevClose: snapshot.prevClose, spot: snapshot.spot }, now, runnerRules)) {
+        this.closeTrade(trade, "CLOSED", snapshot, now, riskConfig, false, "OVERNIGHT_GAP_EXIT");
+        updated.push(trade);
+        continue;
       }
 
       // Check Stop Loss

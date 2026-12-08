@@ -65,14 +65,14 @@ describe("strike selection and one-lot sizing on the new indices", () => {
 });
 
 describe("five-index telemetry", () => {
-  it("names every index with its 5m and 2m readiness", () => {
+  it("names every index with its 5m readiness", () => {
     const row = (index: string, timeframe: string): LabBarReadiness => ({ index, timeframe, bars: 1, firstBar: "09:15", blocker: null, latest: null });
-    const rows = LAB_LIVE_INDEXES.flatMap((i) => [row(i.toUpperCase(), "5m"), row(i.toUpperCase(), "2m")]);
+    const rows = LAB_LIVE_INDEXES.map((i) => row(i.toUpperCase(), "5m"));
     const line = barReadinessLine(rows);
-    for (const name of ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX"]) assert.match(line, new RegExp(`${name} 5m ✓ 2m ✓`));
+    for (const name of ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX"]) assert.match(line, new RegExp(`${name} 5m ✓`));
   });
 
-  it("a collection cycle records readiness for all five indices on both timeframes", async () => {
+  it("a collection cycle records one 5m readiness row for each of the five indices", async () => {
     await collectLabOpportunities({
       now: () => M,
       candles: async () => [],
@@ -84,8 +84,8 @@ describe("five-index telemetry", () => {
       save: () => {},
     });
     const rows = lastLabBarReadiness();
-    assert.equal(rows.length, 10);
-    assert.ok(rows.some((r) => r.index === "SENSEX" && r.timeframe === "2m"));
+    assert.equal(rows.length, 5);
+    assert.ok(rows.some((r) => r.index === "SENSEX" && r.timeframe === "5m"));
     assert.ok(rows.some((r) => r.index === "FINNIFTY" && r.timeframe === "5m"));
   });
 });

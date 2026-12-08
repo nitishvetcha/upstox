@@ -1,14 +1,16 @@
 // lab-candle-5m: 5-minute signals for one IST session (pure). Signals repeat through the session, at least 4 bars apart per direction.
 // Every pattern needs the same trend confluence. LONG: EMA9 >= EMA21 and EMA9 rising, and close > VWAP when a session VWAP exists. SHORT: the mirror.
-//   ORB_5M_BREAKOUT         fresh 5m close beyond the 09:15-09:30 range, body >= 55%, volume >= 1.3x when present,
-//                           RSI 52-76 (24-48 short), close within 1.5 ATR of the range edge (anti-chase)
-//   VWAP_ENGULFING_5M       engulfing bar, body >= 60%, reaches VWAP (EMA21 when there is no VWAP) and closes back in trend, volume >= 1.4x when present
+//   ORB_5M_BREAKOUT         fresh 5m close beyond the 09:15-09:30 range, then a first-pullback confirmation: a later bar within
+//                           6 bars whose low stays within 0.25 ATR of the range edge (no lower than edge - 0.25 ATR) and closes
+//                           bullish back above it. Body >= 55%, volume >= 1.3x when present, RSI 52-76 (24-48 short),
+//                           breakout close within 1.5 ATR of the range edge (anti-chase). Stop: pullback low, capped at 1.5 ATR.
 //   INSIDE_BAR_5M_BREAKOUT  inside bar narrower than 0.8 ATR after a directional mother bar, broken out in trend, volume >= 1.3x when present
-// Engulfing and inside-bar signals also need a fresh level: their stop sits at least 0.25 ATR from the last stop in that direction.
-// RSI above 78 blocks new longs on those two patterns, RSI below 22 blocks new shorts. Stops are structural, capped at 2.5 ATR.
+// The inside-bar signal needs a fresh level: its stop sits at least 0.25 ATR from the last stop in that direction.
+// RSI above 78 blocks new longs on that pattern, RSI below 22 blocks new shorts. Stops are structural, capped at 2.5 ATR.
 // VWAP and volume are optional: with no futures volume yet (partial live data) the price, EMA and RSI rules still evaluate.
-// Upgrade (backtest-led): entries only 09:30–11:30 IST (the opening range completes at 09:30), the 15m close must sit on the
-// trend side of its EMA 20 with the EMA turning the same way (htf.ts), and only A+ / A setups (score >= 75) open.
+// Windows (2026-12-08 decision): entries 09:30–10:00 and 11:00–13:30 IST. 10:00–11:00 takes only A+ (score >= 85): that hour
+// is the stored history's loss cluster. The 15m close must sit on the trend side of its EMA 20 (htf.ts).
+// VWAP_ENGULFING_5M was removed: on the stored history it was the worst pattern (PF 0.84, -72.5R over 1,140 trades).
 import type { Candle } from "../types.ts";
 import {
   averageVolume, bodyShare, boundStop, confluenceReasons, istDate, istMinute, runningVwap, sessionIndicators,
@@ -19,20 +21,24 @@ import type { LabSignal } from "./profiles.ts";
 import { executionPoints, finishScore, opposingWickShare, scoreSetup, type SetupInput } from "./scoring.ts";
 
 const OR_END = SESSION_OPEN_MIN + 15; // 09:30
-// Last entry minute: 11:30 IST. Midday breakouts after this had no follow-through on the stored history.
-export const ENTRY_CUTOFF_MIN = 11 * 60 + 30;
+// Last entry minute: 13:30 IST.
+export const ENTRY_CUTOFF_MIN = 13 * 60 + 30;
+const DRAIN_FROM_MIN = 10 * 60;      // 10:00 IST: the hour the stored history lost in
+const DRAIN_TO_MIN = 11 * 60;        // 11:00 IST
+const A_PLUS_SCORE = 85;
 // Signals below this score (grades B and C) are dropped before they reach the ledger.
 const MIN_SCORE = 75;
 const MIN_SCORE_NO_VOLUME = 72;
 const COOLDOWN_BARS = 4;
 const FRESH_LEVEL_ATR = 0.25;
 const ANTI_CHASE_ATR = 1.5;
+const PULLBACK_WAIT_BARS = 6;        // the first pullback must come within 30 minutes of the breakout
+const PULLBACK_ATR = 0.25;
 const STOP_CAP_ATR = 2.5;
+const ORB_STOP_CAP_ATR = 1.5;
 const EXHAUSTED_LONG_RSI = 78;
 const EXHAUSTED_SHORT_RSI = 22;
 const PATTERN_VOLUME = 1.3;
-// Engulfing keeps the stricter 1.4x: at 1.15x it doubled the losing trades (backtest 2026-12-07, 7fc75a31 vs the 1.4x A/B).
-const ENGULF_VOLUME = 1.4;
 
 type Direction = "LONG" | "SHORT";
 
@@ -47,6 +53,8 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
   const htf = htfSeries(session, 5);
   const lastBar: Record<Direction, number> = { LONG: -Infinity, SHORT: -Infinity };
   const lastStop: Record<Direction, number | null> = { LONG: null, SHORT: null };
+  // The breakout bar index awaiting its first pullback, per direction (null: none).
+  const armed: Record<Direction, number | null> = { LONG: null, SHORT: null };
   const out: LabSignal[] = [];
 
   const fire = (direction: Direction, kind: LabSignal["kind"], patternName: LabSignal["patternName"], bar: Candle, i: number, stop: number, reasons: string[], setup: SetupInput) => {
@@ -56,6 +64,8 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
     const scored = finishScore(scoreSetup(setup), executionPoints({ timeframe: "5m", minute: istMinute(bar.timestamp), spreadPct: undefined, eventRisk: null }));
     // Without futures volume the volume points are missing, so the same setup tops out in the 70s: the bar is judged at 72.
     if (scored.score < (bar.volume === null ? MIN_SCORE_NO_VOLUME : MIN_SCORE)) return;
+    const m = istMinute(bar.timestamp);
+    if (m >= DRAIN_FROM_MIN && m < DRAIN_TO_MIN && scored.score < A_PLUS_SCORE) return;
     lastBar[direction] = i;
     lastStop[direction] = stop;
     out.push({
@@ -98,28 +108,31 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
       opposingWick: opposingWickShare(bar, direction), distanceAtr, rsi,
     });
 
-    // ORB: a fresh cross of the opening range, not already extended beyond the anti-chase distance.
-    if (prev.close <= orbHigh && bar.close > orbHigh && longTrend && bar.close > bar.open && body >= 0.55 &&
-        rsi >= 52 && rsi <= 76 && bar.close - orbHigh <= ANTI_CHASE_ATR * atr && volumeOk(PATTERN_VOLUME)) {
-      fire("LONG", "OR_BREAKOUT", "ORB_5M_BREAKOUT", bar, i, boundStop("LONG", bar.low, bar.close, atr, STOP_CAP_ATR), longReasons, setupFor("LONG", PATTERN_VOLUME, (bar.close - orbHigh) / atr));
+    // ORB, first pullback: a qualifying cross of the opening range arms the direction. It fires on the first later bar that
+    // pulls back to within 0.25 ATR of the range edge and closes back beyond it, within PULLBACK_WAIT_BARS. The breakout bar
+    // itself never fires, and the setup lapses if price closes back through the edge first.
+    const crossUp = prev.close <= orbHigh && bar.close > orbHigh && bar.close > bar.open && body >= 0.55 &&
+      rsi >= 52 && rsi <= 76 && bar.close - orbHigh <= ANTI_CHASE_ATR * atr && volumeOk(PATTERN_VOLUME);
+    const crossDown = prev.close >= orbLow && bar.close < orbLow && bar.close < bar.open && body >= 0.55 &&
+      rsi >= 24 && rsi <= 48 && orbLow - bar.close <= ANTI_CHASE_ATR * atr && volumeOk(PATTERN_VOLUME);
+    const lapsed = (d: Direction, level: number) => (d === "LONG" ? bar.close < level : bar.close > level);
+    if (armed.LONG !== null && (i - armed.LONG > PULLBACK_WAIT_BARS || lapsed("LONG", orbHigh))) armed.LONG = null;
+    if (armed.SHORT !== null && (i - armed.SHORT > PULLBACK_WAIT_BARS || lapsed("SHORT", orbLow))) armed.SHORT = null;
+    const longPullback = armed.LONG !== null && i > armed.LONG && bar.low <= orbHigh + PULLBACK_ATR * atr &&
+      bar.low >= orbHigh - PULLBACK_ATR * atr && bar.close > bar.open && bar.close > orbHigh && body >= 0.55 && longTrend && volumeOk(PATTERN_VOLUME);
+    const shortPullback = armed.SHORT !== null && i > armed.SHORT && bar.high >= orbLow - PULLBACK_ATR * atr &&
+      bar.high <= orbLow + PULLBACK_ATR * atr && bar.close < bar.open && bar.close < orbLow && body >= 0.55 && shortTrend && volumeOk(PATTERN_VOLUME);
+    if (longPullback) {
+      fire("LONG", "OR_BREAKOUT", "ORB_5M_BREAKOUT", bar, i, boundStop("LONG", bar.low, bar.close, atr, ORB_STOP_CAP_ATR), longReasons, setupFor("LONG", PATTERN_VOLUME, (bar.close - orbHigh) / atr));
+      armed.LONG = null;
+    } else if (crossUp) {
+      armed.LONG = i;
     }
-    if (prev.close >= orbLow && bar.close < orbLow && shortTrend && bar.close < bar.open && body >= 0.55 &&
-        rsi >= 24 && rsi <= 48 && orbLow - bar.close <= ANTI_CHASE_ATR * atr && volumeOk(PATTERN_VOLUME)) {
-      fire("SHORT", "OR_BREAKOUT", "ORB_5M_BREAKOUT", bar, i, boundStop("SHORT", bar.high, bar.close, atr, STOP_CAP_ATR), shortReasons, setupFor("SHORT", PATTERN_VOLUME, (orbLow - bar.close) / atr));
-    }
-
-    // Engulfing: the pullback reached VWAP (or EMA21 without one), then a decisive bar closes back in trend.
-    const bullishEngulf = prev.close < prev.open && bar.close > bar.open && bar.open <= prev.close && bar.close >= prev.open;
-    const bearishEngulf = prev.close > prev.open && bar.close < bar.open && bar.open >= prev.close && bar.close <= prev.open;
-    const longReach = vwap === null ? e21 : Math.max(vwap, e21);
-    const shortReach = vwap === null ? e21 : Math.min(vwap, e21);
-    if (bullishEngulf && body >= 0.6 && bar.low <= longReach && longTrend && rsi <= EXHAUSTED_LONG_RSI && volumeOk(ENGULF_VOLUME)) {
-      const stop = boundStop("LONG", bar.low, bar.close, atr, STOP_CAP_ATR);
-      if (freshLevel("LONG", stop, atr)) fire("LONG", "ENGULF_VWAP", "VWAP_ENGULFING_5M", bar, i, stop, longReasons, setupFor("LONG", ENGULF_VOLUME, (bar.close - longReach) / atr));
-    }
-    if (bearishEngulf && body >= 0.6 && bar.high >= shortReach && shortTrend && rsi >= EXHAUSTED_SHORT_RSI && volumeOk(ENGULF_VOLUME)) {
-      const stop = boundStop("SHORT", bar.high, bar.close, atr, STOP_CAP_ATR);
-      if (freshLevel("SHORT", stop, atr)) fire("SHORT", "ENGULF_VWAP", "VWAP_ENGULFING_5M", bar, i, stop, shortReasons, setupFor("SHORT", ENGULF_VOLUME, (shortReach - bar.close) / atr));
+    if (shortPullback) {
+      fire("SHORT", "OR_BREAKOUT", "ORB_5M_BREAKOUT", bar, i, boundStop("SHORT", bar.high, bar.close, atr, ORB_STOP_CAP_ATR), shortReasons, setupFor("SHORT", PATTERN_VOLUME, (orbLow - bar.close) / atr));
+      armed.SHORT = null;
+    } else if (crossDown) {
+      armed.SHORT = i;
     }
 
     // Inside bar: prev is narrow and sits inside a directional mother bar; this bar closes beyond prev's range.

@@ -224,8 +224,8 @@ export function closeExpiredUnpriced(opp: PaperOpportunity, now = new Date()): E
 }
 
 // A lab opportunity that never linked a paper trade (refused at open, or never opened) has no monitor of its own. Its lab
-// time limit still applies: the 25-minute (5m) or 8-minute (2m) exit, measured from when the signal was recorded.
-export function labDeadlineDue(opp: PaperOpportunity, now = new Date()): "TIME_EXIT_25M" | "TIME_EXIT_8M" | null {
+// time limit still applies: the 25-minute (candle) or 45-minute (pullback) exit, measured from when the signal was recorded.
+export function labDeadlineDue(opp: PaperOpportunity, now = new Date()): "TIME_EXIT_25M" | "TIME_EXIT_45M" | null {
   if (opp.status !== "OPEN" || opp.openedPaperTradeId || !isLabProfile(opp.strategyProfile)) return null;
   const lane = labTimeExit(opp.strategyProfile); // null on an untimed lane: no deadline
   return lane && now.getTime() - Date.parse(opp.openedAt) >= lane.minutes * 60_000 ? lane.reason : null;
@@ -243,7 +243,7 @@ export function closeStaleLabUnlinked(opp: PaperOpportunity, now = new Date()): 
 
 // Closes an unlinked lab opportunity at its time limit. `price` is the live option mark: used only when it is positive and
 // was quoted in the same IST session the signal was recorded in. Otherwise the record closes EOD_UNPRICED with no price.
-export function closeLabUnlinkedAtDeadline(opp: PaperOpportunity, reason: "TIME_EXIT_25M" | "TIME_EXIT_8M", now: Date, price: number | null): EvalResult {
+export function closeLabUnlinkedAtDeadline(opp: PaperOpportunity, reason: "TIME_EXIT_25M" | "TIME_EXIT_45M", now: Date, price: number | null): EvalResult {
   const stored = getPaperOpportunity(opp.id) ?? opp;
   const sameSession = new Date(Date.parse(stored.openedAt) + IST_MS).toISOString().slice(0, 10) === new Date(now.getTime() + IST_MS).toISOString().slice(0, 10);
   const priced = sameSession && price !== null && Number.isFinite(price) && price > 0;

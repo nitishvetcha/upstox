@@ -34,6 +34,7 @@ export interface ContractCardInput {
   stop: number;
   target1: number;
   target2: number;
+  instrumentKey?: string | null;
   contractPriceQuality?: string | null;
   ltpConsistent?: boolean | null;
   lastTradeTime?: string | null;
@@ -131,6 +132,7 @@ export function pickFromContract(c: ContractCardInput): PickInput {
   return {
     instrument: [c.underlying, c.expiry, c.strike, c.optionType].filter((x) => x != null && x !== "").join(" "),
     instrumentType: "INDEX_OPTION",
+    instrumentKey: c.instrumentKey ?? null,
     direction: "LONG", // bought premium (long call or long put); stop and targets are on the option price
     entry: finite(c.entry) ? c.entry : null,
     stopLoss: finite(c.stop) ? c.stop : null,

@@ -32,18 +32,52 @@ export function runnerStop(entry: number, peak: number, rules: LabRules): number
   return null;
 }
 
-// The runner's overnight exit, or null while it may still be held. Expiry day closes at the cutoff (15:00 IST); otherwise
-// the trade closes at 15:15 IST on the Nth trading day after its entry day.
-export function runnerTimeExit(entry: Date, expiry: string | null, now: Date, rules: RunnerRules): "TIME_EXIT_EXPIRY" | "TIME_EXIT_3D" | null {
+// The runner has trailed: the premium is at least stage 2 (+2.5R) and the stop sits above entry, so the hold may run past the
+// day cap. Only a trade that has already locked profit qualifies; a flat or losing one never does.
+export function runnerTrailingActive(entryPrice: number, peakPrice: number | null | undefined, stopLoss: number, rules: LabRules): boolean {
+  const u = rules.runner;
+  if (!u || peakPrice == null) return false;
+  return peakPrice >= entryPrice * (1 + u.stage2ArmR * rules.stopPct) && stopLoss > entryPrice;
+}
+
+// The runner's overnight exit, or null while it may still be held. Expiry day closes at the cutoff (14:30 IST); otherwise
+// the trade closes at 15:15 IST on the Nth trading day after its entry day, unless `trailing` lifts the cap.
+export function runnerTimeExit(entry: Date, expiry: string | null, now: Date, rules: RunnerRules, trailing = false): "TIME_EXIT_EXPIRY" | "TIME_EXIT_3D" | null {
   const today = istToday(now);
   const minute = istMinutes(now).minutes;
   if (expiry && today === expiry && minute >= rules.expiryCutoffMinute) return "TIME_EXIT_EXPIRY";
   if (expiry && today > expiry) return null; // past expiry: settlement owns the trade
-  if (tradingDaysAfter(istToday(entry), today) >= rules.maxTradingDays && minute >= RUNNER_DAY_CLOSE_MIN) return "TIME_EXIT_3D";
+  if (!trailing && tradingDaysAfter(istToday(entry), today) >= rules.maxTradingDays && minute >= RUNNER_DAY_CLOSE_MIN) return "TIME_EXIT_3D";
   return null;
 }
 
 const RUNNER_DAY_CLOSE_MIN = 15 * 60 + 15;
+const RUNNER_GAP_WINDOW: readonly [number, number] = [9 * 60 + 15, 9 * 60 + 20];
+
+// The direction and ATR the gap exit needs, from the signal's own completed bars. Null when there is no direction or too few bars
+// for an ATR: the trade then runs without the gap exit (the stop still applies).
+export function runnerEntryRisk(direction: "BULLISH" | "BEARISH" | "NEUTRAL", bars: Candle[]): { direction: "LONG" | "SHORT"; atr: number } | null {
+  if (direction === "NEUTRAL" || bars.length === 0) return null;
+  const atr = sessionIndicators(bars).atr[bars.length - 1] ?? null;
+  if (atr === null || !(atr > 0)) return null;
+  return { direction: direction === "BULLISH" ? "LONG" : "SHORT", atr };
+}
+
+// Day 2+ open: the underlying opened `gapAdverseAtr` ATR against the position, measured from the prior close. Only the first
+// five minutes after the open count (09:15–09:20 IST); the caller exits the trade at that open.
+export function runnerGapExit(
+  p: { direction: "LONG" | "SHORT"; entryDay: string; atr: number; prevClose: number | null; spot: number },
+  now: Date,
+  rules: RunnerRules,
+): boolean {
+  if (!(p.atr > 0) || p.prevClose === null || !Number.isFinite(p.spot)) return false;
+  if (istToday(now) <= p.entryDay) return false;
+  const minute = istMinutes(now).minutes;
+  if (minute < RUNNER_GAP_WINDOW[0] || minute >= RUNNER_GAP_WINDOW[1]) return false;
+  const gap = p.spot - p.prevClose;
+  const adverse = p.direction === "LONG" ? -gap : gap;
+  return adverse >= rules.gapAdverseAtr * p.atr;
+}
 
 // Trading days strictly after `fromDay`, up to and including `toDay` (both IST YYYY-MM-DD).
 function tradingDaysAfter(fromDay: string, toDay: string): number {

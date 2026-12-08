@@ -27,7 +27,7 @@ export const PAPER_TRADE_STATUSES = Object.keys(PAPER_TRADE_STATUS_KEYS) as Pape
 export type FillPriceSource = "ASK" | "BID" | "LTP_FALLBACK" | "EXCHANGE_SETTLEMENT" | "MARKET_QUOTE";
 
 // BREAKEVEN_STOP: a lab trade whose stop trailed to entry and was hit there. Its status is still STOPPED_OUT.
-export type ExitReason = "TARGET" | "STOP_LOSS" | "BREAKEVEN_STOP" | "TRAILING_SL" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT" | "TIME_EXIT_45M" | "TIME_EXIT_25M" | "TIME_EXIT_8M" | "EOD_SQUARE_OFF" | "TIME_EXIT_EXPIRY" | "TIME_EXIT_3D";
+export type ExitReason = "TARGET" | "STOP_LOSS" | "BREAKEVEN_STOP" | "TRAILING_SL" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT" | "TIME_EXIT_45M" | "TIME_EXIT_25M" | "TIME_EXIT_8M" | "EOD_SQUARE_OFF" | "TIME_EXIT_EXPIRY" | "TIME_EXIT_3D" | "OVERNIGHT_GAP_EXIT";
 
 export interface PaperTradeLeg {
   side: "BUY" | "SELL";
@@ -134,6 +134,8 @@ export interface PaperTrade {
   stopLoss: number;
   // Lab Stocks Intraday only: the ATR and risk the stop trails on, the direction, and the bar the monitor last applied.
   labStock?: { direction: "LONG" | "SHORT"; atr: number; riskPerShare: number; signalTime: string; stopKind: "INITIAL" | "BREAKEVEN" | "TRAIL"; lastBar: string | null } | null;
+  // Lab options runner only: the underlying direction and ATR at entry, for the Day 2+ adverse-gap exit (runner.ts).
+  labRunner?: { direction: "LONG" | "SHORT"; atr: number } | null;
   peakPrice?: number | null; // lab trades: highest observed mark since entry, drives the trailing stop
   target1: number;
   target2: number;

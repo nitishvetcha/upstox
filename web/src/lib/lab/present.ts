@@ -4,7 +4,7 @@ import type { Candle } from "../types.ts";
 import { numText } from "../displayNumbers.ts";
 import { istMinute, runningVwap } from "./bars.ts";
 import { ENTRY_CUTOFF_MIN } from "./candle5m.ts";
-import { ENTRY_CUTOFF_MIN as SCALP_ENTRY_CUTOFF_MIN } from "./scalp2m.ts";
+import { PULLBACK_TO_MIN as PULLBACK_ENTRY_CUTOFF_MIN } from "./pullback5m.ts";
 import {
   isLabProfile, LAB_PER_TRADE_RISK, LAB_RULES, LAB_SINGLE_LOT_RISK, profileOf,
   type LabPatternName, type LabProfile, type LabSizing, type StrategyProfile,
@@ -52,13 +52,14 @@ export const PATTERN_LABEL: Record<LabPatternName, string> = {
   ORB_5M_BREAKOUT: "ORB Breakout",
   VWAP_ENGULFING_5M: "VWAP Engulfing",
   INSIDE_BAR_5M_BREAKOUT: "Inside-Bar Breakout",
-  MOMENTUM_SWING_2M: "Momentum Breakout",
-  VWAP_RECLAIM_2M: "VWAP Reclaim",
+  MOMENTUM_SWING_2M: "Momentum Breakout (retired)",
+  VWAP_RECLAIM_2M: "VWAP Reclaim (retired)",
+  PULLBACK_5M_TREND: "Trend Pullback",
   AFTERNOON_TREND_5M: "Afternoon Trend",
 };
 
 const SHORT_PROFILE: Record<LabProfile, string> = {
-  "lab-candle-5m": "5m Candle", "lab-scalp-2m": "2m Scalp", "lab-options-runner": "Option Runner", "lab-stocks-intraday": "Stocks Intraday",
+  "lab-candle-5m": "5m Candle", "lab-scalp-2m": "5m Pullback", "lab-options-runner": "Option Runner", "lab-stocks-intraday": "Stocks Intraday",
 };
 
 export type ProfileFilter = "all" | StrategyProfile;
@@ -143,7 +144,7 @@ export function candleCutoffNote(now: Date): string | null {
 // One line at the top of the lab section: when the scanner last ran and until when each profile takes new entries.
 export function scanStatusText(lastScanAt: string | null): string {
   const last = lastScanAt ? `${hhmm(istMinute(lastScanAt))} IST` : "not yet on this server";
-  return `Last scan ${last} · Active until ${CANDLE_ENTRY_CUTOFF_TEXT} (5m) / ${hhmm(SCALP_ENTRY_CUTOFF_MIN)} IST (2m)`;
+  return `Last scan ${last} · Active until ${CANDLE_ENTRY_CUTOFF_TEXT} (5m candle) / ${hhmm(PULLBACK_ENTRY_CUTOFF_MIN)} IST (5m pullback)`;
 }
 
 export interface ChartModel {

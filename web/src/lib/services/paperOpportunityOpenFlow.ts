@@ -11,6 +11,7 @@ import { serverProvenance } from "./paperOpportunityProvenance.ts";
 import { decideOpen, publicEngineReason, type OpenDecision, type OpenFacts } from "./paperOpportunityOpen.ts";
 import { circuitBreaker, labCircuitBreakers, profileHeatStop } from "./portfolioCircuitBreaker.ts";
 import { buildLabAnalysis } from "../lab/premium.ts";
+import { runnerEntryRisk } from "../lab/runner.ts";
 import { isLabProfile, labSignalMaxAgeMs, type LabProfile } from "../lab/profiles.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
 import { checkpointPaperValidationStateSerialized, paperPersistenceBlockedReason } from "./paperValidationPersistence.ts";
@@ -154,7 +155,8 @@ async function attemptLabOpen(id: string, opp: PaperOpportunity, earlyFacts: Ope
   if (!analysis.plan) return finish(id, decideOpen({ ...earlyFacts, provenance, hasPlan: false, detail: analysis.blockers }));
 
   if (getPaperOpportunity(id)?.openedPaperTradeId) return finish(id, ALREADY_OPEN);
-  const result = ledger.processRecommendation(analysis, now, undefined, { opportunityId: id, strategyProfile: profile });
+  const labRunner = profile === "lab-options-runner" && opp.labMeta ? runnerEntryRisk(opp.direction, opp.labMeta.bars) : null;
+  const result = ledger.processRecommendation(analysis, now, undefined, { opportunityId: id, strategyProfile: profile, labRunner });
   const facts: OpenFacts = {
     opp,
     provenance,

@@ -43,11 +43,14 @@ export type PaperStatus =
   | "EOD_EXIT"
   // Options theta exit: closed 45 minutes after entry at the monitored price. Priced, but not an end-of-day exit.
   | "TIME_EXIT_45M"
-  // Lab profiles: closed at 25 minutes (lab-candle-5m) or 8 minutes (lab-scalp-2m) after entry, at the monitored price.
+  // Lab profiles: closed at 25 minutes (lab-candle-5m) or 45 minutes (lab-scalp-2m) after entry, at the monitored price.
+  // TIME_EXIT_8M stays for records written before the 5m pullback change.
   | "TIME_EXIT_25M"
   | "TIME_EXIT_8M"
   | "TIME_EXIT_EXPIRY"
   | "TIME_EXIT_3D"
+  // Options runner, Day 2+: the underlying opened adversely past 1 ATR, exited at that open (runner.ts runnerGapExit).
+  | "OVERNIGHT_GAP_EXIT"
   // Closed by the operator from the paper-trading screen, at the monitored price.
   | "MANUAL_CLOSE"
   // Session ended but no verified LIVE price was captured that session: closed WITHOUT a price.
@@ -59,7 +62,7 @@ export type PaperStatus =
 // (documented in the Phase 30/31 audits). They are preserved untouched but never monitored
 // or counted as live evidence. New records carry an explicit `provenance` field.
 // Priced exits (simulated fill at the last verified LIVE price): counted by realized R as wins or losses.
-export const PRICED_EXIT_STATUSES: readonly PaperStatus[] = ["EOD_EXIT", "TIME_EXIT_45M", "TIME_EXIT_25M", "TIME_EXIT_8M", "TIME_EXIT_EXPIRY", "TIME_EXIT_3D", "MANUAL_CLOSE"];
+export const PRICED_EXIT_STATUSES: readonly PaperStatus[] = ["EOD_EXIT", "TIME_EXIT_45M", "TIME_EXIT_25M", "TIME_EXIT_8M", "TIME_EXIT_EXPIRY", "TIME_EXIT_3D", "OVERNIGHT_GAP_EXIT", "MANUAL_CLOSE"];
 export function isPricedExit(status: PaperStatus): boolean {
   return PRICED_EXIT_STATUSES.includes(status);
 }

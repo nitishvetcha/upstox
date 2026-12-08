@@ -4,7 +4,7 @@
 import type { Candle } from "../types.ts";
 import { resampleSessions } from "./bars.ts";
 import { scanCandle5m } from "./candle5m.ts";
-import { scanScalp2m } from "./scalp2m.ts";
+import { scanPullback5m } from "./pullback5m.ts";
 import { simulateLabSignal, type LabTradeResult } from "./simulate.ts";
 import type { LabProfile, LabSignal } from "./profiles.ts";
 import type { LabGrade } from "./scoring.ts";
@@ -16,7 +16,7 @@ export const NET_R_NOTE = "not computed: no option premium history is stored, so
 // so it has no plan here and replays to no trades.
 const PLAN: Partial<Record<LabProfile, { barMinutes: number; scan: (session: Candle[]) => LabSignal[] }>> = {
   "lab-candle-5m": { barMinutes: 5, scan: scanCandle5m },
-  "lab-scalp-2m": { barMinutes: 2, scan: scanScalp2m },
+  "lab-scalp-2m": { barMinutes: 5, scan: scanPullback5m },
 };
 
 export function replayLabProfile(profile: LabProfile, minuteBars: Candle[], timed: boolean): LabTradeResult[] {

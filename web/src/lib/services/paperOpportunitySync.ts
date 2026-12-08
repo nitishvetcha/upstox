@@ -39,7 +39,7 @@ export function opportunityStatusForTrade(trade: { status: PaperTradeStatus; exi
   if (decision === "BY_EXIT_REASON") {
     // Time exits keep their own label: the 45-minute theta exit and the 25- and 8-minute lab exits.
     if (trade.exitReason === "TIME_EXIT_45M" || trade.exitReason === "TIME_EXIT_25M" || trade.exitReason === "TIME_EXIT_8M" ||
-        trade.exitReason === "TIME_EXIT_EXPIRY" || trade.exitReason === "TIME_EXIT_3D") return trade.exitReason;
+        trade.exitReason === "TIME_EXIT_EXPIRY" || trade.exitReason === "TIME_EXIT_3D" || trade.exitReason === "OVERNIGHT_GAP_EXIT") return trade.exitReason;
     if (trade.exitReason === "MANUAL_CLOSE") return "MANUAL_CLOSE";
     return "EOD_EXIT";
   }

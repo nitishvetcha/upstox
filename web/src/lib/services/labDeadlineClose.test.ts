@@ -1,5 +1,5 @@
-// A lab opportunity that never linked a paper trade (refused at open) still closes at its own time limit: 8 minutes for the
-// 2m profile, 25 for the 5m. Priced at the live mark when quoted this session; otherwise closed unpriced.
+// A lab opportunity that never linked a paper trade (refused at open) still closes at its own time limit: 45 minutes for the
+// scalp profile, 25 for the 5m candle. Priced at the live mark when quoted this session; otherwise closed unpriced.
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -41,8 +41,8 @@ function unlinkedScalp(patch: Partial<PaperOpportunity> = {}): PaperOpportunity 
 describe("labDeadlineDue", () => {
   it("is due at the profile's time limit, measured from the recorded signal", () => {
     const opp = unlinkedScalp();
-    assert.equal(labDeadlineDue(opp, at("10:07")), null);
-    assert.equal(labDeadlineDue(opp, at("10:08")), "TIME_EXIT_8M");
+    assert.equal(labDeadlineDue(opp, at("10:44")), null);
+    assert.equal(labDeadlineDue(opp, at("10:45")), "TIME_EXIT_45M");
   });
 
   it("never applies to a linked trade, whose exit the paper engine owns", () => {
@@ -53,7 +53,7 @@ describe("labDeadlineDue", () => {
 describe("closeLabUnlinkedAtDeadline", () => {
   it("closes unpriced when no live quote arrives, so the card stops reading OPEN", () => {
     const opp = unlinkedScalp();
-    const result = closeLabUnlinkedAtDeadline(opp, "TIME_EXIT_8M", at("10:08"), null);
+    const result = closeLabUnlinkedAtDeadline(opp, "TIME_EXIT_45M", at("10:45"), null);
     assert.equal(result.toStatus, "EOD_UNPRICED");
     const stored = getPaperOpportunity(opp.id)!;
     assert.equal(stored.status, "EOD_UNPRICED");
@@ -63,32 +63,32 @@ describe("closeLabUnlinkedAtDeadline", () => {
 
   it("closes at the live mark when one is quoted in the same session, and books the result", () => {
     const opp = unlinkedScalp();
-    closeLabUnlinkedAtDeadline(opp, "TIME_EXIT_8M", at("10:08"), 120);
+    closeLabUnlinkedAtDeadline(opp, "TIME_EXIT_45M", at("10:45"), 120);
     const stored = getPaperOpportunity(opp.id)!;
-    assert.equal(stored.status, "TIME_EXIT_8M");
+    assert.equal(stored.status, "TIME_EXIT_45M");
     assert.equal(stored.exitPrice, 120);
     assert.equal(stored.realizedPnl, 20);
   });
 
   it("ignores a quote from an earlier session, so yesterday's price never prices today's exit", () => {
     const opp = unlinkedScalp();
-    closeLabUnlinkedAtDeadline(opp, "TIME_EXIT_8M", at("10:08", "2026-12-04"), 120);
+    closeLabUnlinkedAtDeadline(opp, "TIME_EXIT_45M", at("10:45", "2026-12-04"), 120);
     assert.equal(getPaperOpportunity(opp.id)!.status, "EOD_UNPRICED");
   });
 });
 
 describe("runOnce closes unlinked lab opportunities at their deadline", () => {
-  it("closes a lab card at 8 minutes even though the exec-v1 monitor skips lab profiles", async () => {
+  it("closes a lab card at 45 minutes even though the exec-v1 monitor skips lab profiles", async () => {
     const unpriced = unlinkedScalp();
     const priced = unlinkedScalp({ strike: 64300 });
-    await runOnce(async (opp) => (opp.id === priced.id ? { currentPrice: 120, source: "LIVE" } : null), at("10:09"));
+    await runOnce(async (opp) => (opp.id === priced.id ? { currentPrice: 120, source: "LIVE" } : null), at("10:46"));
     assert.equal(getPaperOpportunity(unpriced.id)!.status, "EOD_UNPRICED");
-    assert.equal(getPaperOpportunity(priced.id)!.status, "TIME_EXIT_8M");
+    assert.equal(getPaperOpportunity(priced.id)!.status, "TIME_EXIT_45M");
   });
 
   it("leaves a lab card alone before its time limit", async () => {
     const opp = unlinkedScalp();
-    await runOnce(async () => ({ currentPrice: 120, source: "LIVE" }), at("10:07"));
+    await runOnce(async () => ({ currentPrice: 120, source: "LIVE" }), at("10:44"));
     assert.equal(getPaperOpportunity(opp.id)!.status, "OPEN");
   });
 });

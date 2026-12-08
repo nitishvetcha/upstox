@@ -1,9 +1,9 @@
-// Options runner lab: afternoon entry gates, the overnight hold across 15:15 IST, the expiry-day 15:00 cutoff, the uncapped
+// Options runner lab: afternoon entry gates, the overnight hold across 15:15 IST, the expiry-day 14:30 cutoff, the uncapped
 // 20% peak trail, and the lab summary. Dates: Mon 7 Dec 2026, Tue 8 Dec, Wed 9 Dec, Thu 10 Dec are trading days.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { LAB_RULES, LAB_PROFILES, labRuleSummary } from "./profiles.ts";
-import { runnerStop, runnerTimeExit, scanAfternoonRunner } from "./runner.ts";
+import { runnerGapExit, runnerStop, runnerTimeExit, scanAfternoonRunner } from "./runner.ts";
 import { intradayTimeExit } from "../paperEngine.ts";
 import { collectLabOpportunities, type LabCollectDeps } from "./collector.ts";
 import { PROFILE_FILTERS } from "./present.ts";
@@ -67,16 +67,20 @@ describe("overnight exit", () => {
     assert.equal(runnerTimeExit(entry, expiry, ist("2026-12-08", "09:20"), RUNNER.runner!), null);
   });
 
-  it("exits at 15:15 IST on the third trading day after entry, not before", () => {
-    // Trading days after Mon 7 Dec: Tue 8, Wed 9, Thu 10 = three.
-    assert.equal(runnerTimeExit(entry, expiry, ist("2026-12-10", "15:14"), RUNNER.runner!), null);
-    assert.equal(runnerTimeExit(entry, expiry, ist("2026-12-10", "15:15"), RUNNER.runner!), "TIME_EXIT_3D");
+  it("exits at 15:15 IST on the second trading day after entry, not before", () => {
+    // Trading days after Mon 7 Dec: Tue 8, Wed 9 = two (the 2-day cap).
+    assert.equal(runnerTimeExit(entry, expiry, ist("2026-12-09", "15:14"), RUNNER.runner!), null);
+    assert.equal(runnerTimeExit(entry, expiry, ist("2026-12-09", "15:15"), RUNNER.runner!), "TIME_EXIT_3D");
   });
 
-  it("closes on expiry day at the 15:00 IST cutoff", () => {
+  it("does not apply the day cap while the stop trails above entry", () => {
+    assert.equal(runnerTimeExit(entry, expiry, ist("2026-12-10", "15:20"), RUNNER.runner!, true), null);
+  });
+
+  it("closes on expiry day at the 14:30 IST cutoff", () => {
     const expiryDay = "2026-12-08";
-    assert.equal(runnerTimeExit(entry, expiryDay, ist("2026-12-08", "14:59"), RUNNER.runner!), null);
-    assert.equal(runnerTimeExit(entry, expiryDay, ist("2026-12-08", "15:00"), RUNNER.runner!), "TIME_EXIT_EXPIRY");
+    assert.equal(runnerTimeExit(entry, expiryDay, ist("2026-12-08", "14:29"), RUNNER.runner!), null);
+    assert.equal(runnerTimeExit(entry, expiryDay, ist("2026-12-08", "14:30"), RUNNER.runner!), "TIME_EXIT_EXPIRY");
   });
 
   it("leaves a trade past expiry to settlement", () => {
@@ -179,7 +183,30 @@ describe("lab presentation", () => {
     assert.ok(PROFILE_FILTERS.some((f) => f.value === "lab-options-runner" && f.label === "Option Runner Lab"));
     const summary = labRuleSummary("lab-options-runner");
     assert.match(summary, /no fixed T1/);
-    assert.match(summary, /overnight to expiry \(15:00\) or 3 trading days/);
+    assert.match(summary, /overnight to expiry \(14:30\) or 2 trading days/);
+    assert.match(summary, /gap exit: day 2\+ open 1x ATR against/);
     assert.doesNotMatch(summary, /time exit/, "the runner has no intraday time exit");
+  });
+});
+
+describe("overnight gap exit", () => {
+  // Long entered Mon 7 Dec; prevClose 100, ATR 2 (so 1x ATR = a 2-point adverse gap).
+  const pos = { direction: "LONG" as const, entryDay: "2026-12-07", atr: 2, prevClose: 100 };
+  it("exits on Day 2+ when the 09:15 snapshot opens 1x ATR against the position", () => {
+    assert.equal(runnerGapExit({ ...pos, spot: 97.9 }, ist("2026-12-08", "09:16"), RUNNER.runner!), true);
+    assert.equal(runnerGapExit({ ...pos, spot: 98 }, ist("2026-12-08", "09:16"), RUNNER.runner!), true, "exactly 1x ATR counts");
+  });
+  it("holds on a smaller adverse gap, a favourable gap, or the entry day", () => {
+    assert.equal(runnerGapExit({ ...pos, spot: 98.5 }, ist("2026-12-08", "09:16"), RUNNER.runner!), false);
+    assert.equal(runnerGapExit({ ...pos, spot: 103 }, ist("2026-12-08", "09:16"), RUNNER.runner!), false);
+    assert.equal(runnerGapExit({ ...pos, spot: 97 }, ist("2026-12-07", "09:16"), RUNNER.runner!), false);
+  });
+  it("only looks inside the 09:15–09:20 window, and for a SHORT the gap is up", () => {
+    assert.equal(runnerGapExit({ ...pos, spot: 97 }, ist("2026-12-08", "09:25"), RUNNER.runner!), false);
+    assert.equal(runnerGapExit({ ...pos, direction: "SHORT", spot: 103 }, ist("2026-12-08", "09:16"), RUNNER.runner!), true);
+  });
+  it("is skipped without an ATR or a previous close", () => {
+    assert.equal(runnerGapExit({ ...pos, atr: 0, spot: 90 }, ist("2026-12-08", "09:16"), RUNNER.runner!), false);
+    assert.equal(runnerGapExit({ ...pos, prevClose: null, spot: 90 }, ist("2026-12-08", "09:16"), RUNNER.runner!), false);
   });
 });

@@ -33,8 +33,8 @@ describe("matchesProfileFilter", () => {
 describe("recordBadge", () => {
   it("names the profile and pattern for lab records, and has no badge for exec-v1", () => {
     assert.equal(recordBadge({ strategyProfile: "lab-candle-5m", labMeta: { patternName: "VWAP_ENGULFING_5M" } }), "5m Candle · VWAP Engulfing");
-    assert.equal(recordBadge({ strategyProfile: "lab-scalp-2m", labMeta: { patternName: "MOMENTUM_SWING_2M" } }), "2m Scalp · Momentum Breakout");
-    assert.equal(recordBadge({ strategyProfile: "lab-scalp-2m" }), "2m Scalp");
+    assert.equal(recordBadge({ strategyProfile: "lab-scalp-2m", labMeta: { patternName: "PULLBACK_5M_TREND" } }), "5m Pullback · Trend Pullback");
+    assert.equal(recordBadge({ strategyProfile: "lab-scalp-2m" }), "5m Pullback");
     assert.equal(recordBadge({}), null);
   });
   it("gives every pattern its own label", () => {
@@ -88,9 +88,9 @@ describe("sizingText one-lot floor", () => {
 });
 
 describe("candleCutoffNote", () => {
-  it("is silent before 11:30 IST and states the pause from 11:30 on, with active trades still managed", () => {
-    assert.equal(candleCutoffNote(new Date("2026-10-05T05:59:00Z")), null); // 11:29 IST
-    assert.equal(candleCutoffNote(new Date("2026-10-05T06:00:00Z")), "New 5m entries paused after 11:30 IST — active trades still managed until 15:15 IST"); // 11:30 IST
+  it("is silent before 13:30 IST and states the pause from 13:30 on, with active trades still managed", () => {
+    assert.equal(candleCutoffNote(new Date("2026-10-05T07:59:00Z")), null); // 13:29 IST
+    assert.equal(candleCutoffNote(new Date("2026-10-05T08:00:00Z")), "New 5m entries paused after 13:30 IST — active trades still managed until 15:15 IST"); // 13:30 IST
   });
 });
 
@@ -100,14 +100,14 @@ describe("instrumentDetail", () => {
   });
   it("shows the strike and side for an option, and the strategy when no leg is recorded", () => {
     assert.equal(instrumentDetail({ instrumentType: "OPTION", legs: [{ strike: 64200, type: "CE" }], strategy: "x" }), "64200 CE");
-    assert.equal(instrumentDetail({ legs: [], strategy: "Lab Scalp 2m Momentum" }), "Lab Scalp 2m Momentum");
+    assert.equal(instrumentDetail({ legs: [], strategy: "Lab 5m Trend Pullback" }), "Lab 5m Trend Pullback");
   });
 });
 
 describe("scanStatusText", () => {
   it("shows the last scan and each profile's active window", () => {
-    assert.equal(scanStatusText("2026-10-05T08:27:00Z"), "Last scan 13:57 IST · Active until 11:30 IST (5m) / 14:50 IST (2m)"); // 13:57 IST
-    assert.equal(scanStatusText(null), "Last scan not yet on this server · Active until 11:30 IST (5m) / 14:50 IST (2m)");
+    assert.equal(scanStatusText("2026-10-05T08:27:00Z"), "Last scan 13:57 IST · Active until 13:30 IST (5m candle) / 14:30 IST (5m pullback)"); // 13:57 IST
+    assert.equal(scanStatusText(null), "Last scan not yet on this server · Active until 13:30 IST (5m candle) / 14:30 IST (5m pullback)");
   });
 
   it("shows the grade and the breakdown, and nothing for an ungraded record", () => {

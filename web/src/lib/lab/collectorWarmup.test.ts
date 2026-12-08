@@ -32,16 +32,14 @@ function deps(candles: LabCollectDeps["candles"]): LabCollectDeps {
 }
 
 describe("collector warmup and bar readiness", () => {
-  it("a mid-morning connect with bars from 09:15 is ready on both timeframes at once", async () => {
+  it("a mid-morning connect with bars from 09:15 is ready for every index at once", async () => {
     await collectLabOpportunities(deps(async (_index, minutes) => bars("09:15", minutes, Math.floor(55 / minutes))));
     const rows = lastLabBarReadiness();
     const nifty5 = rows.find((r) => r.index === "NIFTY" && r.timeframe === "5m");
-    const nifty2 = rows.find((r) => r.index === "NIFTY" && r.timeframe === "2m");
     assert.equal(nifty5?.firstBar, "09:15");
     assert.equal(nifty5?.blocker, null);
-    assert.equal(nifty2?.blocker, null);
-    assert.equal(rows.length, 10, "each of the five indices reports 5m and 2m");
-    assert.match(barReadinessLine(rows), /^Bars ready: NIFTY 5m ✓ 2m ✓ · BANKNIFTY 5m ✓ 2m ✓ · FINNIFTY/);
+    assert.equal(rows.length, 5, "each of the five indices reports one 5m row: both lanes read 5m bars");
+    assert.match(barReadinessLine(rows), /^Bars ready: NIFTY 5m ✓ · BANKNIFTY 5m ✓ · FINNIFTY/);
   });
 
   it("a feed that starts after the open names the blocker instead of failing silently", async () => {
@@ -53,7 +51,7 @@ describe("collector warmup and bar readiness", () => {
 
   it("an empty feed is reported as no completed bar yet", async () => {
     await collectLabOpportunities(deps(async () => []));
-    const row = lastLabBarReadiness().find((r) => r.index === "BANKNIFTY" && r.timeframe === "2m");
+    const row = lastLabBarReadiness().find((r) => r.index === "BANKNIFTY" && r.timeframe === "5m");
     assert.equal(row?.blocker, "no completed bar yet");
   });
 

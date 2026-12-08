@@ -93,11 +93,11 @@ describe("live lab exits: lab-candle-5m", () => {
 });
 
 describe("live lab exits: lab-scalp-2m", () => {
-  it("closes TIME_EXIT_8M at eight minutes, and stays open at seven", () => {
+  it("closes TIME_EXIT_45M at forty-five minutes, and stays open at forty-four", () => {
     const { engine, trade } = openLab("lab-scalp-2m");
-    assert.equal(tickTrade(engine, trade.id, at(7), trade.entryPrice).status, "OPEN");
-    const closed = tickTrade(engine, trade.id, at(8), trade.entryPrice);
-    assert.equal(closed.exitReason, "TIME_EXIT_8M");
+    assert.equal(tickTrade(engine, trade.id, at(44), trade.entryPrice).status, "OPEN");
+    const closed = tickTrade(engine, trade.id, at(45), trade.entryPrice);
+    assert.equal(closed.exitReason, "TIME_EXIT_45M");
   });
 
   it("never trails its stop, even at +1R (scalp has no breakeven trail)", () => {

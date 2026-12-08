@@ -29,6 +29,7 @@ export interface SavedPick {
   entryDate?: string | null;  // YYYY-MM-DD buy date, may be backdated; drives the day counter
   instrument: string;         // symbol or contract label
   instrumentType: "INDEX" | "STOCK" | "INDEX_OPTION" | "STOCK_OPTION" | "OTHER";
+  instrumentKey?: string | null; // option picks: the Upstox instrument key of the contract (NSE_FO|...), for the premium chart
   direction: "LONG" | "SHORT";
   entry?: number | null;
   quantity?: number | null;
