@@ -308,9 +308,9 @@ test("completed intraday trades from previous sessions are auto-archived and cle
   assert.ok(toggleBtn);
   await click(toggleBtn!);
   await settle();
-  // Now EICHERMOT is visible with SESSION SQUARED OFF badge
+  // Now EICHERMOT is visible with its intraday hold badge, squared off at 15:15 IST
   assert.match(container.textContent ?? "", /EICHERMOT/);
-  assert.match(container.textContent ?? "", /SESSION SQUARED OFF/);
+  assert.match(container.textContent ?? "", /INTRADAY · squared off 15:15 IST/);
 
   // Click "Clean Completed Picks"
   const cleanBtn = clickButton(container, /Clean Completed Picks/);
@@ -372,7 +372,7 @@ test("renders LIVE PRICE & P&L, MILESTONE & TIME, Caution summary separation, an
 
   assert.match(container.textContent ?? "", /Live price & net P&L/);
   assert.match(container.textContent ?? "", /SL → Entry → T1/);
-  assert.match(container.textContent ?? "", /Day \d+ \/ 15/, "day counter shows the day of the position");
+  assert.match(container.textContent ?? "", /SWING · day \d+ of 15/, "hold badge shows the day of the position");
   assert.match(container.textContent ?? "", /BE \(\+1\.5R\): ₹318/);
   assert.match(container.textContent ?? "", /Max Exit: 2026-12-18/);
   // The mobile card and the desktop row render the same four zones, so each zone label appears in both.

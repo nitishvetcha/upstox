@@ -7,6 +7,7 @@ import {
   savePick,
   removePick,
   updatePickFill,
+  setPickArchived,
   statusLabel,
   isPickCompleted,
   isIntradayPick,
@@ -60,7 +61,7 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   const __refused = requireOperator(request);
   if (__refused) return __refused;
-  let body: { id?: unknown; entry?: unknown; quantity?: unknown; stopLoss?: unknown; target?: unknown; entryDate?: unknown };
+  let body: { id?: unknown; entry?: unknown; quantity?: unknown; stopLoss?: unknown; target?: unknown; entryDate?: unknown; archived?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -71,6 +72,15 @@ export async function PATCH(request: Request) {
 
   const file = picksFile();
   await restoreSavedPicksIfMissing(file);
+  if (typeof body.archived === "boolean") {
+    if (!setPickArchived(file, id, body.archived)) return Response.json({ error: "not found" }, { status: 404 });
+    const pick = loadPicks(file).find((p) => p.id === id)!;
+    const checkpointed = await checkpointSavedPicks(loadPicks(file));
+    return Response.json({
+      pick: { ...pick, statusLabel: statusLabel(pick), isIntraday: isIntradayPick(pick), isCompleted: isPickCompleted(pick) },
+      checkpointed,
+    });
+  }
   const res = updatePickFill(file, id, {
     entry: body.entry !== undefined ? (body.entry === null ? null : Number(body.entry)) : undefined,
     quantity: body.quantity !== undefined ? (body.quantity === null ? null : Number(body.quantity)) : undefined,

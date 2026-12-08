@@ -110,7 +110,7 @@ export const LAB_RULES: Record<LabProfile, LabRules> = {
     stopPct: 0.30,          // premium stop: entry x 0.70
     targetPct: 0.60,        // display anchor only (2R): the runner has no fixed Target 1 and the engine never takes one
     breakevenR: 1,
-    trailPct: 0.20,
+    trailPct: 0.22,         // = runner.stage2TrailPct; the live stop is runnerStop (22% then 15%), not this field
     timeExitMinutes: 0,     // unused: the runner has no intraday hold limit (LAB_EXIT_MODE UNTIMED)
     timeExitReason: "TIME_EXIT_25M",
     maxSpreadOfLtp: 0.008,
@@ -170,7 +170,7 @@ export function labRuleSummary(profile: LabProfile): string {
       `${r.timeframe} bars 13:30–15:10 IST`,
       `stop -${pct(r.stopPct)}`,
       "no fixed T1",
-      `stop to entry at +${pct(u.breakevenR * r.stopPct)}, +${pct(u.stage2LockPct)} lock at +${pct(u.stage2ArmR * r.stopPct)} (trail ${pct(u.stage2TrailPct)}), trail ${pct(u.stage3TrailPct)} from +${pct(u.stage3ArmR * r.stopPct)}`,
+      `stop to entry at +${pct(u.breakevenR * r.stopPct)}, +${pct(u.stage2LockPct)} lock at +${pct(u.stage2ArmR * r.stopPct)} (trail ${pct(u.stage2TrailPct)}), trail ${pct(u.stage3TrailPct)} from +${pct(u.stage3ArmR * r.stopPct)} (floor ${u.stage3FloorPct + 1}x entry)`,
       `overnight to expiry (15:00) or ${u.maxTradingDays} trading days`,
       `spread <= ${pct(r.maxSpreadOfLtp ?? 0)} of LTP`,
     ].join(" · ");

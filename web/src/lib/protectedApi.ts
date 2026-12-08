@@ -11,6 +11,7 @@ const PROTECTED: RegExp[] = [
   /^\/api\/market\/stream(\/|$)/,
   // Calls Upstox with the stored credential, so it is operator-only.
   /^\/api\/intraday-chart(\/|$)/,
+  /^\/api\/daily-chart(\/|$)/,
   // Trading evidence, recommendation and performance data (including CSV exports) is operator-only.
   /^\/api\/strategy\/evidence(\/|$)/,
   /^\/api\/recommendations(\/|$)/,

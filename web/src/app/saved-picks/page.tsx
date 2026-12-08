@@ -24,7 +24,9 @@ import { SavedPickCalculator } from "@/components/SavedPickCalculator";
 import { analyzeSavedPick, type PickLiveAnalysis } from "@/lib/savedPickAnalytics";
 import { istToday } from "@/lib/time";
 import { PickControls, ZoneAction, ZoneBar, ZoneLivePnl, ZoneStockTime, type PickZoneProps } from "@/components/SavedPickZones";
-import { computePositionPnl, extractSwingPickMeta, isCautionWatch } from "@/lib/savedPickDisplay";
+import { computePositionPnl, extractSwingPickMeta, holdBadge, isCautionWatch, pickTotals } from "@/lib/savedPickDisplay";
+import { PickTotalsStrip } from "@/components/SavedPickTotals";
+import { SavedPickChart } from "@/components/SavedPickChart";
 import type { SavedPickQuote } from "@/app/api/saved-picks/quotes/route";
 import type { SavedPick } from "@/lib/savedPicks";
 
@@ -232,15 +234,36 @@ export default function SavedPicksPage() {
     return map;
   }, [picks, quotes]);
 
+  // Archived = closed by time (completed session or expired) or archived by hand. Both leave the active list.
+  const isArchivedPick = (p: Pick) => Boolean(p.isCompleted || isPickCompleted(p) || p.archivedAt);
   const completedPicksCount = useMemo(() => {
-    return picks.filter((p) => p.isCompleted || isPickCompleted(p)).length;
+    return picks.filter(isArchivedPick).length;
   }, [picks]);
 
-  // Apply active session filter: if activeSessionOnly, hide completed intraday/expired setups
+  // Apply active session filter: if activeSessionOnly, hide archived picks
   const sessionFilteredPicks = useMemo(() => {
     if (!activeSessionOnly) return picks;
-    return picks.filter((p) => !(p.isCompleted || isPickCompleted(p)));
+    return picks.filter((p) => !isArchivedPick(p));
   }, [picks, activeSessionOnly]);
+
+  // Header totals over the active picks: each pick's gross and net ₹ from the live price, and its R against its stop.
+  const activeTotals = useMemo(() => {
+    const rows = sessionFilteredPicks.map((p) => {
+      const analysis = analyzedPicksMap.get(p.id) ?? analyzeSavedPick(p);
+      const meta = extractSwingPickMeta(p, analysis.livePrice);
+      return { entry: p.entry ?? null, stopLoss: p.stopLoss ?? null, qty: meta.qty, pnl: computePositionPnl(p, analysis, meta.qty) };
+    });
+    return pickTotals(rows);
+  }, [sessionFilteredPicks, analyzedPicksMap]);
+
+  const [chartOpenIds, setChartOpenIds] = useState<Set<string>>(() => new Set());
+  const toggleChart = (id: string) =>
+    setChartOpenIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   // Apply search/type filter
   const baseVisible = useMemo(
@@ -347,6 +370,29 @@ export default function SavedPicksPage() {
       }
       load();
     } catch { setError("could not delete the pick (network or server error); it is still saved"); }
+  };
+
+  // Manual Archive or Re-open. The pick stays saved; only its place in the active list changes.
+  const setArchived = async (id: string, archived: boolean) => {
+    setError(null);
+    try {
+      const r = await fetch("/api/saved-picks", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id, archived }),
+      });
+      if (r.status === 401) {
+        window.location.assign("/login?next=/saved-picks");
+        return;
+      }
+      if (!r.ok) {
+        setError(archived ? "Could not archive the pick. It is still active." : "Could not re-open the pick. It is still archived.");
+        return;
+      }
+      load();
+    } catch {
+      setError("could not update the pick (network or server error); nothing changed");
+    }
   };
 
   const startEditFill = (p: Pick, qty: number) => {
@@ -818,6 +864,8 @@ export default function SavedPicksPage() {
         </div>
       )}
 
+      {!loading && sessionFilteredPicks.length > 0 && <PickTotalsStrip totals={activeTotals} count={sessionFilteredPicks.length} />}
+
       {/* Mobile cards prioritize verdict and the next action without horizontal scrolling. */}
       <div className="space-y-3 lg:hidden">
         {!loading && visible.map((p) => {
@@ -834,6 +882,11 @@ export default function SavedPicksPage() {
             calculatorOpen: selectedPickId === p.id,
             onToggleCalculator: () => setSelectedPickId(selectedPickId === p.id ? null : p.id),
             onDelete: () => remove(p.id),
+            hold: holdBadge(p, new Date(), meta),
+            isArchived: Boolean(p.archivedAt),
+            onArchiveToggle: () => setArchived(p.id, !p.archivedAt),
+            chartOpen: chartOpenIds.has(p.id),
+            onToggleChart: () => toggleChart(p.id),
             edit: {
               entry: editEntryVal, qty: editQtyVal, entryDate: editEntryDateVal,
               setEntry: setEditEntryVal, setQty: setEditQtyVal, setEntryDate: setEditEntryDateVal,
@@ -849,7 +902,8 @@ export default function SavedPicksPage() {
               <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3"><ZoneLivePnl {...zp} /></div>
               <ZoneBar {...zp} />
               <ZoneAction {...zp} />
-              <PickControls p={p} calculatorOpen={zp.calculatorOpen} edit={zp.edit} onToggleCalculator={zp.onToggleCalculator} onDelete={zp.onDelete} stacked />
+              <PickControls p={p} calculatorOpen={zp.calculatorOpen} edit={zp.edit} onToggleCalculator={zp.onToggleCalculator} onDelete={zp.onDelete} isArchived={zp.isArchived} canArchive={!zp.isCompleted} onArchiveToggle={zp.onArchiveToggle} chartOpen={zp.chartOpen} onToggleChart={zp.onToggleChart} stacked />
+              {zp.chartOpen && <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3"><SavedPickChart pick={p} /></div>}
               {zp.calculatorOpen && <SavedPickCalculator pick={{ ...p, livePrice: analysis.livePrice ?? p.entry ?? null }} onClose={() => setSelectedPickId(null)} />}
             </article>
           );
@@ -899,6 +953,11 @@ export default function SavedPicksPage() {
                   calculatorOpen: selectedPickId === p.id,
                   onToggleCalculator: () => setSelectedPickId(selectedPickId === p.id ? null : p.id),
                   onDelete: () => remove(p.id),
+                  hold: holdBadge(p, new Date(), meta),
+                  isArchived: Boolean(p.archivedAt),
+                  onArchiveToggle: () => setArchived(p.id, !p.archivedAt),
+                  chartOpen: chartOpenIds.has(p.id),
+                  onToggleChart: () => toggleChart(p.id),
                   edit: {
                     entry: editEntryVal, qty: editQtyVal, entryDate: editEntryDateVal,
                     setEntry: setEditEntryVal, setQty: setEditQtyVal, setEntryDate: setEditEntryDateVal,
@@ -928,8 +987,14 @@ export default function SavedPicksPage() {
                       <td className="px-4 py-3.5 align-top"><ZoneLivePnl {...zp} /></td>
                       <td className="px-4 py-3.5 align-top"><ZoneBar {...zp} /></td>
                       <td className="px-4 py-3.5 align-top max-w-xs"><ZoneAction {...zp} /></td>
-                      <td className="px-4 py-3.5 align-top text-right"><PickControls p={p} calculatorOpen={zp.calculatorOpen} edit={zp.edit} onToggleCalculator={zp.onToggleCalculator} onDelete={zp.onDelete} /></td>
+                      <td className="px-4 py-3.5 align-top text-right"><PickControls p={p} calculatorOpen={zp.calculatorOpen} edit={zp.edit} onToggleCalculator={zp.onToggleCalculator} onDelete={zp.onDelete} isArchived={zp.isArchived} canArchive={!zp.isCompleted} onArchiveToggle={zp.onArchiveToggle} chartOpen={zp.chartOpen} onToggleChart={zp.onToggleChart} /></td>
                     </tr>
+
+                    {zp.chartOpen && (
+                      <tr key={`${p.id}-chart`} className="border-t border-zinc-800 bg-zinc-950">
+                        <td colSpan={5} className="p-4"><SavedPickChart pick={p} /></td>
+                      </tr>
+                    )}
 
                     {/* Integrated Calculator Drawer (Full Width, Zero Clipping) */}
                     {selectedPickId === p.id && (

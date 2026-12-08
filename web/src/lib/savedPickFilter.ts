@@ -75,12 +75,14 @@ export function isIntradayPick(p: { instrumentType: string; note?: string }): bo
   return false;
 }
 
+// Intraday saved picks square off at 15:15 IST, the same cutoff the lab and the paper engine use for index and stock intraday.
+export const INTRADAY_SQUARE_OFF_IST = "15:15";
+
 /**
- * Checks whether an intraday trading session has completed.
- * In Indian markets (NSE/BSE), intraday trading ends at 15:30 IST.
+ * Checks whether an intraday saved pick's session has completed (square-off at 15:15 IST).
  * - If saved on a previous calendar day (in IST): session is completed (true).
- * - If saved today during trading hours (<= 15:30 IST) and current time is now >= 15:30 IST: session is completed (true).
- * - If saved today after 15:30 IST (after-hours prep): session is active for next day (false).
+ * - If saved today before 15:15 IST and now is at or after 15:15 IST: session is completed (true).
+ * - If saved today at or after 15:15 IST (after-hours prep): session is active for next day (false).
  */
 export function isSessionCompleted(savedAtIso: string, now = new Date()): boolean {
   try {
@@ -97,7 +99,7 @@ export function isSessionCompleted(savedAtIso: string, now = new Date()): boolea
 
     // If saved on the same day in IST:
     if (currentDay === savedDay) {
-      const marketCloseToday = new Date(`${savedDay}T15:30:00+05:30`).getTime();
+      const marketCloseToday = new Date(`${savedDay}T${INTRADAY_SQUARE_OFF_IST}:00+05:30`).getTime();
       // If saved during or before market session, and current time is past 15:30 IST:
       if (savedDate.getTime() <= marketCloseToday && now.getTime() >= marketCloseToday) {
         return true;
@@ -111,7 +113,7 @@ export function isSessionCompleted(savedAtIso: string, now = new Date()): boolea
   }
 }
 
-const MCX_INSTRUMENT = /\b(GOLDM|GOLD|GOLDMINI|SILVERM|SILVER|SILVERMIC|CRUDEOIL|CRUDEOILM|NATURALGAS|NATGASMINI)\b/i;
+export const MCX_INSTRUMENT = /\b(GOLDM|GOLD|GOLDMINI|SILVERM|SILVER|SILVERMIC|CRUDEOIL|CRUDEOILM|NATURALGAS|NATGASMINI)\b/i;
 
 /** An MCX pick is completed on a later IST day, or on its own day from 23:30 IST. */
 export function isMcxSessionCompleted(savedAtIso: string, now = new Date()): boolean {

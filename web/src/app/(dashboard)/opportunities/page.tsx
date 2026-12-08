@@ -416,7 +416,7 @@ function StockCard({ stock, rank, horizon = "INTRADAY" }: { stock: StockOpportun
           )}
         </div>
         <div className="flex flex-wrap gap-1.5 items-center">
-          <span className={tw.pill("zinc")}>{horizon === "INTRADAY" ? "INTRADAY (Exit by 15:15 IST)" : "SWING (2–5 Days)"}</span>
+          <span className={tw.pill("zinc")}>{horizon === "INTRADAY" ? "INTRADAY (Exit by 15:15 IST)" : "SWING (Up to 15 Days)"}</span>
           <span className={long ? tw.pill("green") : tw.pill("red")}>{long ? "LONG" : "SHORT"}</span>
           {stock.rvol != null && Number.isFinite(stock.rvol) && (
             <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium border ${

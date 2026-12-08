@@ -27,6 +27,7 @@ const act = (React as unknown as { act: (f: () => Promise<void>) => Promise<void
 
 const props = {
   index: "BANKNIFTY",
+  isStock: false,
   minutes: 5 as const,
   optionKey: "NSE_FO|64200",
   optionLabel: "BANKNIFTY 64200 PE",

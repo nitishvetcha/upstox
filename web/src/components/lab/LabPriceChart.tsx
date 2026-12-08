@@ -7,35 +7,38 @@ import {
 } from "lightweight-charts";
 import type { Candle } from "@/lib/types";
 import {
-  istLabel, momentumLegend, momentumSeries, type ChartLevel, type ChartMarker,
+  istDayLabel, istLabel, INTRADAY_MOMENTUM, momentumLegend, momentumSeries, type ChartLevel, type ChartMarker, type MomentumConfig,
 } from "@/lib/lab/chartSeries";
 
-const C = { ema9: "#22d3ee", ema21: "#fbbf24", vwap: "#facc15", up: "#34d399", down: "#f87171", grid: "#27272a" };
+const C = { fast: "#22d3ee", slow: "#fbbf24", vwap: "#facc15", up: "#34d399", down: "#f87171", grid: "#27272a" };
 
-// Candles with EMA 9/21, session VWAP, volume and a synchronized RSI(14) pane. Every time label is IST.
-export function LabPriceChart({ bars, levels, markers, height = 360 }: {
-  bars: Candle[]; levels: ChartLevel[]; markers: ChartMarker[]; height?: number;
+// Candles with fast/slow EMAs, optional session VWAP, volume and a synchronized RSI(14) pane. Time labels are IST:
+// "HH:mm IST" for intraday bars, a day ("03 Dec") for daily bars.
+export function LabPriceChart({ bars, levels, markers, height = 360, config = INTRADAY_MOMENTUM, timeLabel = "time" }: {
+  bars: Candle[]; levels: ChartLevel[]; markers: ChartMarker[]; height?: number; config?: MomentumConfig; timeLabel?: "time" | "day";
 }) {
   const el = useRef<HTMLDivElement | null>(null);
   const [legend, setLegend] = useState("");
 
   useEffect(() => {
     if (!el.current || bars.length === 0) return;
-    const s = momentumSeries(bars);
+    const fmt = timeLabel === "day" ? istDayLabel : istLabel;
+    const s = momentumSeries(bars, config);
     const chart: IChartApi = createChart(el.current, {
       autoSize: true,
       height,
       layout: { background: { color: "transparent" }, textColor: "#a1a1aa" },
       grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
-      localization: { timeFormatter: (t: number) => istLabel(t) },
-      timeScale: { timeVisible: true, secondsVisible: false, borderColor: C.grid, tickMarkFormatter: (t: number) => istLabel(t) },
+      localization: { timeFormatter: (t: number) => fmt(t) },
+      timeScale: { timeVisible: timeLabel === "time", secondsVisible: false, borderColor: C.grid, tickMarkFormatter: (t: number) => fmt(t) },
       rightPriceScale: { borderColor: C.grid },
     });
 
     // Pane 0: candles, EMAs, VWAP, volume histogram on its own low scale.
     const candles = chart.addSeries(CandlestickSeries, { upColor: C.up, downColor: C.down, borderVisible: false, wickUpColor: C.up, wickDownColor: C.down });
     candles.setData(s.ohlc.map((b) => ({ ...b, time: b.time as UTCTimestamp })));
-    for (const [data, color, title] of [[s.ema9, C.ema9, "EMA 9"], [s.ema21, C.ema21, "EMA 21"], [s.vwap, C.vwap, "VWAP"]] as const) {
+    for (const [data, color, title] of [[s.emaFast, C.fast, s.fastLabel], [s.emaSlow, C.slow, s.slowLabel], [s.vwap, C.vwap, "VWAP"]] as const) {
+      if (data.length === 0) continue;
       const line = chart.addSeries(LineSeries, { color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, title });
       line.setData(data.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
     }
@@ -71,7 +74,7 @@ export function LabPriceChart({ bars, levels, markers, height = 360 }: {
     });
     chart.timeScale().fitContent();
     return () => chart.remove();
-  }, [bars, levels, markers, height]);
+  }, [bars, levels, markers, height, config, timeLabel]);
 
   if (bars.length === 0) return <p className="text-xs text-zinc-500">No bars to chart yet.</p>;
   return (

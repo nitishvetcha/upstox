@@ -9,7 +9,8 @@ import {
 } from "@/lib/lab/chartSeries";
 
 export interface LabIntradayChartProps {
-  index: string;
+  index: string; // the underlying: an index id, or a stock's NSE symbol when isStock
+  isStock: boolean;
   minutes: 2 | 5;
   optionKey: string | null; // Upstox instrument key of the picked option contract, when the pick is an option
   optionLabel: string; // e.g. "BANKNIFTY 64200 PE"
@@ -33,7 +34,9 @@ export function LabIntradayChart(p: LabIntradayChartProps) {
 
   const load = async () => {
     setData((d) => ({ ...d, status: "loading" }));
-    const qs = new URLSearchParams({ index: p.index, minutes: String(p.minutes) });
+    const qs = new URLSearchParams({ minutes: String(p.minutes) });
+    if (p.isStock) qs.set("symbol", p.index);
+    else qs.set("index", p.index);
     if (p.optionKey) qs.set("option", p.optionKey);
     try {
       const res = await fetch(`/api/intraday-chart?${qs}`, { cache: "no-store" });
@@ -88,10 +91,10 @@ export function LabIntradayChart(p: LabIntradayChartProps) {
           )}
           {data.status === "loading" && <p className="text-xs text-zinc-500">Loading live bars…</p>}
           {data.status === "error" && (
-            <p role="status" className="text-xs text-amber-300/90">
-              {showOption
-                ? `Option candles unavailable (${data.reason}).`
-                : `Live bars unavailable (${data.reason}). Showing stored bars.`}
+            // Unavailable states are the normal case without live credentials: say what is shown, not an error.
+            <p role="status" className="text-xs text-zinc-500">
+              {data.reason === "UPSTREAM_ERROR" ? "Live bars failed to load. " : ""}
+              {showOption ? "Option candles are not available right now." : "Showing stored bars."}
             </p>
           )}
           {showOption && data.status === "ready" && data.option.length === 0 ? (

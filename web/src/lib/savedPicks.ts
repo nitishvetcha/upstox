@@ -37,6 +37,7 @@ export interface SavedPick {
   source: PickSource;         // where the price data came from
   note?: string;
   validation: ValidationStatus;
+  archivedAt?: string | null; // set by a manual Archive; cleared by Re-open. Completed picks are archived by time instead
 }
 
 export interface PickInput extends Omit<SavedPick, "id" | "savedAt" | "validation"> {
@@ -157,6 +158,19 @@ export function removePick(file: string, id: string): boolean {
   if (next.length === all.length) return false;
   const tmp = file + ".tmp";
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
+  fs.renameSync(tmp, file);
+  return true;
+}
+
+// Manual Archive (archived = true) or Re-open (false). Returns false when no pick has the id.
+export function setPickArchived(file: string, id: string, archived: boolean, now = new Date()): boolean {
+  const all = loadPicks(file);
+  const idx = all.findIndex((p) => p.id === id);
+  if (idx === -1) return false;
+  all[idx] = { ...all[idx], archivedAt: archived ? now.toISOString() : null };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(all, null, 2));
   fs.renameSync(tmp, file);
   return true;
 }

@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { Calculator, Check, Clock, Pencil, Shield, Trash2 } from "lucide-react";
 import type { SavedPick } from "@/lib/savedPicks";
 import type { PickLiveAnalysis } from "@/lib/savedPickAnalytics";
-import type { PositionPnlSummary, SwingPickDisplayMeta } from "@/lib/savedPickDisplay";
+import type { HoldBadge, PositionPnlSummary, PickTotals, SwingPickDisplayMeta } from "@/lib/savedPickDisplay";
 import { impliedStopPct, recalcSwingLevels, SWING_DEFAULT_STOP_PCT } from "@/lib/levelRecalc";
 import { plainNextAction } from "@/lib/nextAction";
 import { istToday } from "@/lib/time";
@@ -36,6 +36,11 @@ export interface PickZoneProps {
   calculatorOpen: boolean;
   onToggleCalculator: () => void;
   onDelete: () => void;
+  hold: HoldBadge; // hold type and window, shown on the pick's header
+  isArchived: boolean; // set by a manual Archive; completed picks are archived by time and get no Archive button
+  onArchiveToggle: () => void;
+  chartOpen: boolean;
+  onToggleChart: () => void;
 }
 
 const money = (n: number) => `${n >= 0 ? "+" : ""}₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -71,7 +76,7 @@ export function PickDetails({ pick, extra }: { pick: { note?: string; source: st
 
 // Zone 1: symbol, direction, day counter, quantity @ entry. The edit form replaces the quantity line while editing.
 export function ZoneStockTime(z: PickZoneProps) {
-  const { p, meta, analysis, ist, isLong, isCompleted, isIntraday, isEditing, edit } = z;
+  const { p, meta, analysis, ist, hold, isLong, isEditing, edit } = z;
   return (
     <div>
       <div className="flex flex-wrap items-center gap-1.5">
@@ -83,13 +88,13 @@ export function ZoneStockTime(z: PickZoneProps) {
         >
           {p.direction}
         </span>
-        <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-200">
-          {meta.maxHoldDays != null ? `Day ${meta.daysHeld} / ${meta.maxHoldDays}` : `Held ${meta.daysHeld}d`}
+        <span
+          data-testid="hold-badge"
+          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${hold.closed ? "bg-zinc-800 text-zinc-400" : "bg-amber-950/60 text-amber-200"}`}
+        >
+          {hold.text}
         </span>
       </div>
-      {(isCompleted || isIntraday) && (
-        <div className="mt-1 text-[10px] text-amber-300">{isCompleted ? "SESSION SQUARED OFF" : "⚡ Intraday (3:15 PM)"}</div>
-      )}
       {isEditing ? (
         <div className="mt-2 space-y-1.5 rounded-lg border border-sky-800/60 bg-zinc-900 p-2 text-xs">
           <label className="flex items-center gap-1.5">
@@ -233,9 +238,29 @@ export function ZoneAction({ p, analysis, meta, isCompleted }: PickZoneProps) {
 }
 
 // Controls: Edit (pencil), Calculate, Track, Delete. Same order and labels on desktop and mobile.
-export function PickControls({ p, calculatorOpen, edit, onToggleCalculator, onDelete, stacked }: { p: { id: string; instrument: string }; calculatorOpen: boolean; edit: PickEditState; onToggleCalculator: () => void; onDelete: () => void; stacked?: boolean }) {
+export function PickControls({ p, calculatorOpen, edit, onToggleCalculator, onDelete, stacked, isArchived, canArchive, onArchiveToggle, chartOpen, onToggleChart }: {
+  p: { id: string; instrument: string };
+  calculatorOpen: boolean;
+  edit: PickEditState;
+  onToggleCalculator: () => void;
+  onDelete: () => void;
+  stacked?: boolean;
+  isArchived: boolean;
+  canArchive: boolean; // false for picks already archived by time (completed sessions)
+  onArchiveToggle: () => void;
+  chartOpen: boolean;
+  onToggleChart: () => void;
+}) {
   return (
     <div className={stacked ? "flex flex-wrap gap-2" : "flex flex-col items-end gap-1.5"}>
+      <button type="button" aria-expanded={chartOpen} aria-label={`Chart for ${p.instrument}`} onClick={onToggleChart} className={`inline-flex min-h-[30px] items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${chartOpen ? "border-sky-500 bg-sky-950 text-sky-200" : "border-zinc-700 text-zinc-300 hover:border-sky-600 hover:text-sky-300"}`}>
+        <span>{chartOpen ? "▲ Chart" : "▼ Chart"}</span>
+      </button>
+      {(canArchive || isArchived) && (
+        <button type="button" aria-label={`${isArchived ? "Re-open" : "Archive"} ${p.instrument}`} onClick={onArchiveToggle} className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 transition-colors hover:border-sky-600 hover:text-sky-300">
+          <span>{isArchived ? "Re-open" : "Archive"}</span>
+        </button>
+      )}
       <button type="button" onClick={edit.onStart} aria-label={`Edit fill for ${p.instrument}`} title="Edit entry price, quantity and buy date" className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 transition-colors hover:border-sky-600 hover:text-sky-300">
         <Pencil size={12} aria-hidden />
         <span>Edit</span>

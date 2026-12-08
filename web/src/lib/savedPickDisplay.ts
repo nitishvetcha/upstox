@@ -2,8 +2,10 @@ import { addWeekdays, SWING_MAX_HOLD_WEEKDAYS } from "./entryDate.ts";
 // Pure display & position-level calculations for /saved-picks. No I/O.
 import type { SavedPick } from "./savedPicks.ts";
 import type { PickLiveAnalysis } from "./savedPickAnalytics.ts";
-import { istDay } from "./savedPickFilter.ts";
+import { isIntradayPick, isPickCompleted, istDay, MCX_INSTRUMENT } from "./savedPickFilter.ts";
 import { roundTripDeliveryCharges } from "./stockV2/risk.ts";
+import { stockCharges } from "./lab/stocks.ts";
+import { istMinutes } from "./time.ts";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -125,8 +127,10 @@ export interface PositionPnlSummary {
   estimatedDeliveryCosts: number | null;
 }
 
+// Net P&L for stock picks. Intraday picks use the intraday schedule (0.025% STT on sell, no DP charge); swing and
+// positional holds use the delivery schedule. Option picks carry no modelled costs here.
 export function computePositionPnl(
-  pick: Pick<SavedPick, "instrumentType" | "direction" | "entry">,
+  pick: Pick<SavedPick, "instrumentType" | "direction" | "entry" | "note">,
   analysis: PickLiveAnalysis,
   qty: number,
 ): PositionPnlSummary {
@@ -136,10 +140,121 @@ export function computePositionPnl(
   const totalGrossPnl = r2(analysis.pnlPerUnit * qty);
   if (pick.instrumentType === "STOCK" && pick.entry && pick.entry > 0 && qty > 0) {
     const side = pick.direction === "SHORT" ? "SHORT" : "LONG";
-    const charges = roundTripDeliveryCharges(side, pick.entry, analysis.livePrice, qty, false);
-    const estimatedDeliveryCosts = r2(charges.total);
+    const estimatedDeliveryCosts = isIntradayPick(pick)
+      ? r2(stockCharges(side, pick.entry, analysis.livePrice, qty))
+      : r2(roundTripDeliveryCharges(side, pick.entry, analysis.livePrice, qty, false).total);
     const estimatedNetPnl = r2(totalGrossPnl - estimatedDeliveryCosts);
     return { qty, totalGrossPnl, estimatedNetPnl, estimatedDeliveryCosts };
   }
   return { qty, totalGrossPnl, estimatedNetPnl: null, estimatedDeliveryCosts: null };
+}
+
+// ── Hold type and session countdown ───────────────────────────────────────────
+
+export type HoldType = "INTRADAY" | "MCX" | "RUNNER" | "SWING" | "POSITIONAL" | "OPTION_EXPIRY";
+export interface HoldBadge { type: HoldType; text: string; closed: boolean }
+
+const RUNNER_MAX_TRADING_DAYS = 3; // lab-options-runner maxTradingDays (profiles.ts)
+const INTRADAY_CLOSE_MIN = 15 * 60 + 15; // 15:15 IST square-off
+const MCX_CLOSE_MIN = 23 * 60 + 30; // 23:30 IST
+
+// Remaining time as "1h 20m" or "45m".
+function remainingText(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return h > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`;
+}
+
+// Hold type from the instrument and note. Runner and swing picks are recognised by their notes (see savedPickFilter).
+export function holdTypeOf(p: Pick<SavedPick, "instrument" | "instrumentType" | "note">): HoldType {
+  if (MCX_INSTRUMENT.test(p.instrument)) return "MCX";
+  const note = (p.note ?? "").toLowerCase();
+  if (note.includes("runner")) return "RUNNER";
+  if (note.includes("swing")) return "SWING";
+  if (isIntradayPick(p)) return "INTRADAY";
+  if (p.instrumentType === "INDEX_OPTION" || p.instrumentType === "STOCK_OPTION") return "OPTION_EXPIRY";
+  return "POSITIONAL";
+}
+
+// The badge text: hold type, the close it runs to, and the time left in the window.
+export function holdBadge(
+  p: Pick<SavedPick, "instrument" | "instrumentType" | "note" | "savedAt" | "entryDate">,
+  now: Date,
+  meta: { daysHeld: number; maxHoldDays: number | null },
+): HoldBadge {
+  const type = holdTypeOf(p);
+  const closed = isPickCompleted(p as SavedPick, now);
+  const minutesNow = istMinutes(now).minutes;
+  const sameDay = istDay(new Date(p.savedAt)) === istDay(now);
+
+  if (type === "INTRADAY") {
+    if (closed) return { type, closed, text: "INTRADAY · squared off 15:15 IST" };
+    const left = INTRADAY_CLOSE_MIN - minutesNow;
+    const tail = sameDay && left > 0 ? ` (${remainingText(left)})` : "";
+    return { type, closed, text: `INTRADAY · closes 15:15 IST${tail}` };
+  }
+  if (type === "MCX") {
+    if (closed) return { type, closed, text: "MCX · closed 23:30 IST" };
+    const left = MCX_CLOSE_MIN - minutesNow;
+    const tail = sameDay && left > 0 ? ` (${remainingText(left)})` : "";
+    return { type, closed, text: `MCX · closes 23:30 IST${tail}` };
+  }
+  if (type === "RUNNER") {
+    const start = p.entryDate ?? istDay(new Date(p.savedAt));
+    const day = countWeekdaysInclusive(start, istDay(now));
+    return { type, closed, text: `RUNNER · day ${day} of up to ${RUNNER_MAX_TRADING_DAYS}d` };
+  }
+  if (type === "SWING") {
+    return { type, closed, text: `SWING · day ${meta.daysHeld} of ${meta.maxHoldDays ?? 15}` };
+  }
+  if (type === "OPTION_EXPIRY") {
+    const expiry = p.instrument.match(/\b(\d{4}-\d{2}-\d{2})\b/)?.[1];
+    if (closed) return { type, closed, text: "OPTION · expired" };
+    return { type, closed, text: expiry ? `OPTION · expires ${expiry} 15:30 IST` : "OPTION · expiry unknown" };
+  }
+  return { type, closed, text: `POSITIONAL · held ${meta.daysHeld}d` };
+}
+
+// ── Header totals ─────────────────────────────────────────────────────────────
+
+export interface PickTotalsRow {
+  entry: number | null;
+  stopLoss: number | null;
+  qty: number;
+  pnl: PositionPnlSummary;
+}
+
+export interface PickTotals {
+  gross: number | null; // ₹, every pick with a live price
+  net: number | null; // ₹, only picks with modelled costs (stocks)
+  netPriced: number;
+  totalR: number | null; // sum of R over picks with a stop; each uses net ₹ when priced, else gross
+  rPriced: number;
+}
+
+// R = P&L / ((entry − SL) × qty). The absolute distance makes SHORT picks come out the same way.
+export function pickTotals(rows: PickTotalsRow[]): PickTotals {
+  let gross: number | null = null;
+  let net: number | null = null;
+  let netPriced = 0;
+  let totalR: number | null = null;
+  let rPriced = 0;
+  for (const r of rows) {
+    const g = r.pnl.totalGrossPnl;
+    if (g !== null) gross = r2((gross ?? 0) + g);
+    const n = r.pnl.estimatedNetPnl;
+    if (n !== null) {
+      net = r2((net ?? 0) + n);
+      netPriced++;
+    }
+    const pnl = n ?? g;
+    if (pnl !== null && r.entry != null && r.stopLoss != null && r.qty > 0) {
+      const risk = Math.abs(r.entry - r.stopLoss) * r.qty;
+      if (risk > 0) {
+        totalR = r2((totalR ?? 0) + pnl / risk);
+        rPriced++;
+      }
+    }
+  }
+  return { gross, net, netPriced, totalR, rPriced };
 }

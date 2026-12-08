@@ -69,7 +69,7 @@ export async function get(
   token: string,
   endpoint: string,
   params: Record<string, string>,
-  ctx: { index: UnderlyingId; expiry?: string },
+  ctx: { index: UnderlyingId | string; expiry?: string }, // index is only logged; a stock symbol is allowed
   retry429 = false,
 ) {
   const t0 = Date.now();
@@ -408,7 +408,7 @@ export function upstoxProvider(token: string, now = () => new Date()): MarketDat
 
   // Lab bars at 1, 2 or 5 minutes for any instrument key: today's completed intraday bars from one short-TTL request.
   // Throws on transport or data errors; the lab then falls back to 1-minute bars aggregated locally.
-  const getMinuteCandles = async (instrumentKey: string, minutes: number, index: UnderlyingId, ttlMs = 20_000): Promise<Candle[]> => {
+  const getMinuteCandles = async (instrumentKey: string, minutes: number, index: UnderlyingId | string, ttlMs = 20_000): Promise<Candle[]> => {
     const key = encodeURIComponent(instrumentKey);
     const data = await cached(`minute-candles:${instrumentKey}:${minutes}`, ttlMs, () =>
       get(token, `/v3/historical-candle/intraday/${key}/minutes/${minutes}`, {}, { index }));

@@ -16,6 +16,12 @@ export function istLabel(unixSeconds: number): string {
   return `${IST.format(new Date(unixSeconds * 1000))} IST`;
 }
 
+// Day-only label for daily bars: "03 Dec".
+const IST_DAY = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short" });
+export function istDayLabel(unixSeconds: number): string {
+  return IST_DAY.format(new Date(unixSeconds * 1000));
+}
+
 export const toSeconds = (iso: string): number => Math.floor(Date.parse(iso) / 1000);
 
 // Start of the bar that contains a time, in unix seconds. Bars open on the minute grid of their own length.
@@ -104,22 +110,31 @@ export function volumeBars(bars: Candle[], lookback = 20): VolumeBar[] {
   });
 }
 
+// Which overlays a chart draws: intraday uses EMA 9/21 and session VWAP; daily uses EMA 20/50 (VWAP is not meaningful per day).
+export interface MomentumConfig { fast: number; slow: number; vwap: boolean }
+export const INTRADAY_MOMENTUM: MomentumConfig = { fast: 9, slow: 21, vwap: true };
+export const DAILY_MOMENTUM: MomentumConfig = { fast: 20, slow: 50, vwap: false };
+
 export interface MomentumSeries {
   ohlc: OhlcBar[];
-  ema9: Point[];
-  ema21: Point[];
+  fastLabel: string;
+  slowLabel: string;
+  emaFast: Point[];
+  emaSlow: Point[];
   vwap: Point[];
   rsi: Point[];
   volume: VolumeBar[];
   volumeRatio: (number | null)[];
 }
 
-export function momentumSeries(bars: Candle[]): MomentumSeries {
+export function momentumSeries(bars: Candle[], cfg: MomentumConfig = INTRADAY_MOMENTUM): MomentumSeries {
   return {
     ohlc: bars.map((b) => ({ time: toSeconds(b.timestamp), open: b.open, high: b.high, low: b.low, close: b.close })),
-    ema9: emaSeries(bars, 9),
-    ema21: emaSeries(bars, 21),
-    vwap: vwapSeries(bars),
+    fastLabel: `EMA${cfg.fast}`,
+    slowLabel: `EMA${cfg.slow}`,
+    emaFast: emaSeries(bars, cfg.fast),
+    emaSlow: emaSeries(bars, cfg.slow),
+    vwap: cfg.vwap ? vwapSeries(bars) : [],
     rsi: rsiSeries(bars),
     volume: volumeBars(bars),
     volumeRatio: volumeRatios(bars),
@@ -132,13 +147,13 @@ const price = (n: number) => (Math.abs(n) >= 100 ? n.toFixed(1) : n.toFixed(2));
 export function momentumLegend(series: MomentumSeries, index = series.ohlc.length - 1): string {
   if (index < 0 || index >= series.ohlc.length) return "";
   const parts: string[] = [];
-  const e9 = series.ema9[index];
-  const e21 = series.ema21[index];
+  const ef = series.emaFast[index];
+  const es = series.emaSlow[index];
   const v = series.vwap.find((p) => p.time === series.ohlc[index]!.time);
   const r = series.rsi.find((p) => p.time === series.ohlc[index]!.time);
   const ratio = series.volumeRatio[index];
-  if (e9) parts.push(`EMA9 ${price(e9.value)}`);
-  if (e21) parts.push(`EMA21 ${price(e21.value)}`);
+  if (ef) parts.push(`${series.fastLabel} ${price(ef.value)}`);
+  if (es) parts.push(`${series.slowLabel} ${price(es.value)}`);
   if (v) parts.push(`VWAP ${price(v.value)}`);
   if (r) parts.push(`RSI ${Math.round(r.value)}`);
   if (ratio !== null && ratio !== undefined) parts.push(`Vol ${ratio.toFixed(1)}x`);

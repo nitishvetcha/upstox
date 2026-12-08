@@ -128,6 +128,7 @@ function LabCard({ opp }: { opp: PaperOpportunity }) {
       {opp.labMeta && (
         <LabIntradayChart
           index={opp.underlying}
+          isStock={opp.instrumentType === "STOCK"}
           minutes={profile === "lab-scalp-2m" ? 2 : 5}
           optionKey={opp.optionType ? (opp.instrumentKey ?? null) : null}
           optionLabel={label}
