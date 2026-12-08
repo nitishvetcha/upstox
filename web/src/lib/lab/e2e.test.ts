@@ -49,32 +49,37 @@ function bucket(start: number, minutes: number, o: number, h: number, l: number,
   return Array.from({ length: minutes }, (_, k): Row => [start + k, k === 0 ? o : mid, h, l, k === minutes - 1 ? c : mid, volume / minutes]);
 }
 
-// Five-minute buckets. The opening range tops out at 100.5, then the 09:30 bucket closes at 100.7 on 2x volume: a 0.2-point
-// break with RSI about 71 (closes 100, 100.4, 99.9, 100.7), EMA9 above EMA21, close above VWAP, and a body of 80%.
-// The 09:35 bucket is still forming at 09:37, so only the first four buckets are complete.
+// Five-minute buckets. The opening range (09:15-09:30) tops out at 100.5. Six warm-up buckets drift up to 100.4 by 09:55, which
+// gives the 15m trend three closed buckets (htf.ts). The 10:00 bucket closes at 100.7 on 2x volume: a 0.2-point break with RSI
+// about 71, EMA9 above EMA21, close above VWAP, and a body of 80%. The 10:05 bucket is still forming at 10:07.
 function candleSession(): Bars {
+  let prev = 99.9;
+  const warm = [100.2, 100.25, 100.3, 100.3, 100.35, 100.4].flatMap((close, k) => {
+    const rows = bucket(570 + 5 * k, 5, prev, Math.max(prev, close) + 0.05, Math.min(prev, close) - 0.05, close, 5000);
+    prev = close;
+    return rows;
+  });
   return bars([
     ...bucket(555, 5, 100, 100.5, 99.5, 100, 5000),
     ...bucket(560, 5, 100, 100.5, 99.8, 100.4, 5000),
     ...bucket(565, 5, 100.4, 100.5, 99.8, 99.9, 5000),
-    ...bucket(570, 5, 99.9, 100.8, 99.8, 100.7, 10000),
-    ...bucket(575, 5, 100.7, 101, 100.6, 100.9, 5000),
+    ...warm,
+    ...bucket(600, 5, 100.4, 100.8, 100.3, 100.7, 10000),
+    ...bucket(605, 5, 100.7, 101, 100.6, 100.9, 5000),
   ]);
 }
 
-// Five two-minute bases that alternate 100.3 and 100 (RSI about 64 once the moves are counted), then two strong up candles.
-// The second candle closes at 100.75, 0.4 above the 100.35 micro-swing (inside 1.2 ATR, about 0.44), on 1.5x volume.
-// The 09:29 bucket is still forming at 09:30.
+// Two-minute bases alternate 100 and 100.3 from 09:15 to 09:59 (the 15m trend is ready by then), then two strong up candles at
+// 10:01 and 10:03. The second closes at 100.75, 0.4 above the 100.35 micro-swing (inside 1.2 ATR, about 0.44), on 1.5x volume.
+// The 10:05 bucket is still forming at 10:06.
 function scalpSession(): Bars {
+  const bases = Array.from({ length: 23 }, (_, k) =>
+    bucket(555 + 2 * k, 2, k % 2 === 0 ? 100 : 100.3, 100.35, 99.95, k % 2 === 0 ? 100.3 : 100, 2000)).flat();
   return bars([
-    ...bucket(555, 2, 100, 100.35, 99.95, 100.3, 2000),
-    ...bucket(557, 2, 100.3, 100.35, 99.95, 100, 2000),
-    ...bucket(559, 2, 100, 100.35, 99.95, 100.3, 2000),
-    ...bucket(561, 2, 100.3, 100.35, 99.95, 100, 2000),
-    ...bucket(563, 2, 100, 100.35, 99.95, 100.3, 2000),
-    ...bucket(565, 2, 100.3, 100.62, 100.28, 100.6, 2000),
-    ...bucket(567, 2, 100.6, 100.77, 100.58, 100.75, 3000),
-    ...bucket(569, 2, 100.8, 101, 100.7, 100.9, 2000),
+    ...bases,
+    ...bucket(601, 2, 100.3, 100.62, 100.28, 100.6, 2000),
+    ...bucket(603, 2, 100.6, 100.77, 100.58, 100.75, 3000),
+    ...bucket(605, 2, 100.8, 101, 100.7, 100.9, 2000),
   ]);
 }
 
@@ -136,7 +141,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
   }
 
   it("lab-candle-5m: an opening-range breakout becomes an opportunity, an isolated paper trade, held untimed to the 15:15 square-off", async () => {
-    const now = at("09:37");
+    const now = at("10:07");
     const snapshot = liveSnapshot(now);
 
     const collected = await m.collector.collectLabOpportunities({
@@ -186,7 +191,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
   });
 
   it("lab-scalp-2m: a momentum break becomes a 2-minute opportunity, an isolated paper trade, and a TIME_EXIT_8M close", async () => {
-    const now = at("09:30");
+    const now = at("10:06");
     const snapshot = liveSnapshot(now);
 
     const collected = await m.collector.collectLabOpportunities({
@@ -236,7 +241,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     const prevCapital = process.env.ACCOUNT_CAPITAL;
     delete process.env.ACCOUNT_CAPITAL;
     try {
-      const now = at("09:37");
+      const now = at("10:07");
       const baseSnap = liveSnapshot(now);
       const atmStrike = Math.round(baseSnap.spot / 50) * 50;
       const snapshot: Snapshot = {
@@ -290,7 +295,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
   });
 
   it("refuses a strike whose one lot risks more than the ₹7,500 one-lot floor, and names that limit", async () => {
-    const now = at("09:37");
+    const now = at("10:07");
     const baseSnap = liveSnapshot(now);
     const atmStrike = Math.round(baseSnap.spot / 50) * 50;
     // 500 premium on a 65-lot: the 25% stop risks about ₹8,100 a lot, above even the ₹7,500 one-lot floor, so it is refused.
@@ -328,7 +333,7 @@ describe("runLabCollection gate (fail closed)", () => {
 
   it("inside market hours with no connected Upstox credential, records nothing and reports the failure", async () => {
     const { runLabCollection } = await import("./live.ts");
-    const result = await runLabCollection(at("09:37"));
+    const result = await runLabCollection(at("10:07"));
     assert.equal(result.created.length, 0);
     assert.ok(result.errors.length >= 1, "the missing connection is reported, not swallowed");
   });

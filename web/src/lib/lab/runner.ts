@@ -13,14 +13,20 @@ const CAP_ATR = 2.5;           // the structural stop never sits further than th
 const MIN_RANGE_BARS = 3;      // the afternoon consolidation needs this many bars before it counts as a range
 const LONG_RSI: [number, number] = [55, 74];
 const SHORT_RSI: [number, number] = [26, 45];
+const STRONG_CLOSE_SHARE = 0.75; // LONG closes in the top 25% of the day's range so far; SHORT in the bottom 25%
 
-// The runner's premium stop, its breakeven and its trail, in the R multiples of the initial stop. Null: not armed yet.
-// Breakeven at +1R (+30%); the trail starts at +2R (+60%), 20% below the peak mark, never below entry x 1.25.
+// The runner's three-stage premium stop, in R multiples of the initial stop (30% = 1R). Null: the initial stop applies.
+//   +1R   (+30%):  stop to entry
+//   +2.5R (+75%):  stop to entry x 1.35 or 22% below the peak mark, whichever is higher
+//   +5R   (+150%): stop to entry x 2.0 or 15% below the peak mark, whichever is higher; no upper target
 export function runnerStop(entry: number, peak: number, rules: LabRules): number | null {
   const u = rules.runner;
   if (!u) return null;
-  if (peak >= entry * (1 + u.trailArmR * rules.stopPct)) {
-    return Math.max(r2(entry * (1 + u.trailFloorPct)), r2(peak * (1 - u.trailPct)));
+  if (peak >= entry * (1 + u.stage3ArmR * rules.stopPct)) {
+    return Math.max(r2(entry * (1 + u.stage3FloorPct)), r2(peak * (1 - u.stage3TrailPct)));
+  }
+  if (peak >= entry * (1 + u.stage2ArmR * rules.stopPct)) {
+    return Math.max(r2(entry * (1 + u.stage2LockPct)), r2(peak * (1 - u.stage2TrailPct)));
   }
   if (peak >= entry * (1 + u.breakevenR * rules.stopPct)) return entry;
   return null;
@@ -101,12 +107,22 @@ export function scanAfternoonRunner(session: Candle[], rules: LabRules): LabSign
       });
     };
 
+    // Strong close: the bar closes in the top (LONG) or bottom (SHORT) quarter of the day's range so far, so an overnight hold
+    // needs a close into the move, not a fade.
+    const dayBars = session.slice(0, i + 1);
+    const dayHigh = Math.max(...dayBars.map((c) => c.high));
+    const dayLow = Math.min(...dayBars.map((c) => c.low));
+    const dayRange = dayHigh - dayLow;
+    const closeShare = dayRange > 0 ? (bar.close - dayLow) / dayRange : null;
+
     const longTrend = e9 > e21 && (vwap === null || bar.close > vwap);
-    if (!fired.LONG && longTrend && rsi >= LONG_RSI[0] && rsi <= LONG_RSI[1] && volumeOk && bar.close > high) {
+    if (!fired.LONG && longTrend && rsi >= LONG_RSI[0] && rsi <= LONG_RSI[1] && volumeOk && bar.close > high &&
+        closeShare !== null && closeShare >= STRONG_CLOSE_SHARE) {
       fire("LONG", low, (bar.close - high) / atr);
     }
     const shortTrend = e9 < e21 && (vwap === null || bar.close < vwap);
-    if (!fired.SHORT && shortTrend && rsi >= SHORT_RSI[0] && rsi <= SHORT_RSI[1] && volumeOk && bar.close < low) {
+    if (!fired.SHORT && shortTrend && rsi >= SHORT_RSI[0] && rsi <= SHORT_RSI[1] && volumeOk && bar.close < low &&
+        closeShare !== null && closeShare <= 1 - STRONG_CLOSE_SHARE) {
       fire("SHORT", high, (low - bar.close) / atr);
     }
   }

@@ -7,18 +7,22 @@
 // Engulfing and inside-bar signals also need a fresh level: their stop sits at least 0.25 ATR from the last stop in that direction.
 // RSI above 78 blocks new longs on those two patterns, RSI below 22 blocks new shorts. Stops are structural, capped at 2.5 ATR.
 // VWAP and volume are optional: with no futures volume yet (partial live data) the price, EMA and RSI rules still evaluate.
-// No new entries from 13:30 IST (the window closes an hour before the 15:15 square-off). Open trades are still managed.
+// Upgrade (backtest-led): entries only 09:30–11:30 IST (the opening range completes at 09:30), the 15m close must sit on the
+// trend side of its EMA 20 with the EMA turning the same way (htf.ts), and only A+ / A setups (score >= 75) open.
 import type { Candle } from "../types.ts";
 import {
   averageVolume, bodyShare, boundStop, confluenceReasons, istDate, istMinute, runningVwap, sessionIndicators,
   SESSION_OPEN_MIN,
 } from "./bars.ts";
+import { htfAligned, htfSeries } from "./htf.ts";
 import type { LabSignal } from "./profiles.ts";
 import { executionPoints, finishScore, opposingWickShare, scoreSetup, type SetupInput } from "./scoring.ts";
 
 const OR_END = SESSION_OPEN_MIN + 15; // 09:30
-// No new entries from 13:30 IST (the candle lab's entry window closes an hour before the 15:15 square-off). Open trades are still managed.
-export const ENTRY_CUTOFF_MIN = 13 * 60 + 30;
+// Last entry minute: 11:30 IST. Midday breakouts after this had no follow-through on the stored history.
+export const ENTRY_CUTOFF_MIN = 11 * 60 + 30;
+// Signals below this score (grades B and C) are dropped before they reach the ledger.
+const MIN_SCORE = 75;
 const COOLDOWN_BARS = 4;
 const FRESH_LEVEL_ATR = 0.25;
 const ANTI_CHASE_ATR = 1.5;
@@ -39,6 +43,7 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
   const orbHigh = Math.max(...opening.map((c) => c.high));
   const orbLow = Math.min(...opening.map((c) => c.low));
   const ind = sessionIndicators(session);
+  const htf = htfSeries(session, 5);
   const lastBar: Record<Direction, number> = { LONG: -Infinity, SHORT: -Infinity };
   const lastStop: Record<Direction, number | null> = { LONG: null, SHORT: null };
   const out: LabSignal[] = [];
@@ -46,10 +51,11 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
   const fire = (direction: Direction, kind: LabSignal["kind"], patternName: LabSignal["patternName"], bar: Candle, i: number, stop: number, reasons: string[], setup: SetupInput) => {
     const risk = direction === "LONG" ? bar.close - stop : stop - bar.close;
     if (i - lastBar[direction] < COOLDOWN_BARS || !(risk > 0)) return;
-    lastBar[direction] = i;
-    lastStop[direction] = stop;
     // Execution is not known until the collector has the option quote, so the scanner scores the first four parts only.
     const scored = finishScore(scoreSetup(setup), executionPoints({ timeframe: "5m", minute: istMinute(bar.timestamp), spreadPct: undefined, eventRisk: null }));
+    if (scored.score < MIN_SCORE) return;
+    lastBar[direction] = i;
+    lastStop[direction] = stop;
     out.push({
       profile: "lab-candle-5m", date, direction, kind, patternName, signalTime: bar.timestamp,
       entry: bar.close, stop, vwap: runningVwap(session, i), orbHigh, orbLow, reasons,
@@ -80,8 +86,8 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
     const volumeRatio = bar.volume !== null && avg !== null && avg > 0 ? bar.volume / avg : null;
     // Volume must confirm when the bar carries it; a bar with no volume (partial live data) is judged on price alone.
     const volumeOk = (min: number) => bar.volume === null || (volumeRatio !== null && volumeRatio >= min);
-    const longTrend = (vwap === null || bar.close > vwap) && e9 >= e21 && e9 > e9Prev;
-    const shortTrend = (vwap === null || bar.close < vwap) && e9 <= e21 && e9 < e9Prev;
+    const longTrend = (vwap === null || bar.close > vwap) && e9 >= e21 && e9 > e9Prev && htfAligned(htf[i] ?? null, "LONG");
+    const shortTrend = (vwap === null || bar.close < vwap) && e9 <= e21 && e9 < e9Prev && htfAligned(htf[i] ?? null, "SHORT");
     const longReasons = confluenceReasons("LONG", rsi, volumeRatio, atr, vwap !== null);
     const shortReasons = confluenceReasons("SHORT", rsi, volumeRatio, atr, vwap !== null);
     const body = bodyShare(bar);

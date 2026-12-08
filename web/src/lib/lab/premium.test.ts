@@ -10,8 +10,8 @@ describe("premiumLevels (per-profile rules from LAB_RULES)", () => {
   it("candle: 25% premium stop, Target 1 at +1.5R, breakeven at +1R of that risk", () => {
     assert.deepEqual(premiumLevels("lab-candle-5m", 100), { risk: 25, stop: 75, target1: 137.5, breakeven: 125 });
   });
-  it("scalp: 18% premium stop, Target 1 at +22%, breakeven at +1R of that risk", () => {
-    assert.deepEqual(premiumLevels("lab-scalp-2m", 100), { risk: 18, stop: 82, target1: 122, breakeven: 118 });
+  it("scalp: 16% premium stop, Target 1 at +28%, breakeven at +1R of that risk", () => {
+    assert.deepEqual(premiumLevels("lab-scalp-2m", 100), { risk: 16, stop: 84, target1: 128, breakeven: 116 });
   });
 });
 
@@ -28,7 +28,7 @@ describe("labTrailStop", () => {
   it("never trails below entry", () => {
     assert.equal(labTrailStop(100, 125, { ...candle, trailPct: 0.5 }), 100);
   });
-  it("scalp rules: arms at +18% and trails 10% below the peak", () => {
+  it("scalp rules: arms at +16% and trails 10% below the peak", () => {
     assert.equal(labTrailStop(100, 118, { stopPct: 0.18, breakevenR: 1, trailPct: 0.1 }), 106.2);
   });
 });
@@ -71,7 +71,7 @@ describe("buildLabAnalysis field mapping", () => {
     assert.equal(a.total, 0);
   });
 
-  it("scalp: the same contract maps to the 18% stop, 22% target and the scalp plan name", () => {
+  it("scalp: the same contract maps to the 16% stop, 28% target and the scalp plan name", () => {
     const base = mockSnapshot("nifty", M);
     const strike = atmRow(base.chain, base.spot)!.strike;
     const snap = withCallQuote(base, strike, { ltp: 100, bid: 99.9, ask: 100.1 }); // 0.2% gap, inside the limit

@@ -38,7 +38,9 @@ export function pickLabStrike(snapshot: Snapshot, profile: LabProfile, direction
   const atmIndex = strikes.indexOf(atm.strike);
   const outward = direction === "LONG" ? 1 : -1;
   const candidates: OptionRow[] = [atm];
-  for (let step = 1; step <= 3; step++) {
+  // The runner trades ATM or one strike out of the money (delta about 0.45-0.55): deeper OTM strikes decay too fast overnight.
+  const maxSteps = profile === "lab-options-runner" ? 1 : 3;
+  for (let step = 1; step <= maxSteps; step++) {
     const strike = strikes[atmIndex + outward * step];
     const row = strike === undefined ? undefined : snapshot.chain.find((r) => r.strike === strike);
     if (row) candidates.push(row);

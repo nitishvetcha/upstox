@@ -88,9 +88,9 @@ describe("sizingText one-lot floor", () => {
 });
 
 describe("candleCutoffNote", () => {
-  it("is silent before 13:30 IST and states the pause from 13:30 on, with active trades still managed", () => {
-    assert.equal(candleCutoffNote(new Date("2026-10-05T07:59:00Z")), null); // 13:29 IST
-    assert.equal(candleCutoffNote(new Date("2026-10-05T08:00:00Z")), "New 5m entries paused after 13:30 IST — active trades still managed until 15:15 IST"); // 13:30 IST
+  it("is silent before 11:30 IST and states the pause from 11:30 on, with active trades still managed", () => {
+    assert.equal(candleCutoffNote(new Date("2026-10-05T05:59:00Z")), null); // 11:29 IST
+    assert.equal(candleCutoffNote(new Date("2026-10-05T06:00:00Z")), "New 5m entries paused after 11:30 IST — active trades still managed until 15:15 IST"); // 11:30 IST
   });
 });
 
@@ -106,8 +106,8 @@ describe("instrumentDetail", () => {
 
 describe("scanStatusText", () => {
   it("shows the last scan and each profile's active window", () => {
-    assert.equal(scanStatusText("2026-10-05T08:27:00Z"), "Last scan 13:57 IST · Active until 13:30 IST (5m) / 15:00 IST (2m)"); // 13:57 IST
-    assert.equal(scanStatusText(null), "Last scan not yet on this server · Active until 13:30 IST (5m) / 15:00 IST (2m)");
+    assert.equal(scanStatusText("2026-10-05T08:27:00Z"), "Last scan 13:57 IST · Active until 11:30 IST (5m) / 14:50 IST (2m)"); // 13:57 IST
+    assert.equal(scanStatusText(null), "Last scan not yet on this server · Active until 11:30 IST (5m) / 14:50 IST (2m)");
   });
 
   it("shows the grade and the breakdown, and nothing for an ungraded record", () => {

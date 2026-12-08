@@ -28,10 +28,14 @@ export type LabPatternName =
 // The options runner: an afternoon continuation held overnight. It has no fixed Target 1 and no 15:15 square-off. Its exit
 // is the runner stop, plus an expiry-day cutoff and a trading-day cap (see paperEngine intradayTimeExit).
 export interface RunnerRules {
-  breakevenR: number;          // the stop moves to entry at this many R of profit (1R = +30% with a 30% stop)
-  trailArmR: number;           // the trail starts at this many R of profit (2R = +60%)
-  trailFloorPct: number;       // the trail never sits below entry x (1 + this), e.g. 0.25 = +25%
-  trailPct: number;            // once armed, the stop trails this far below the peak mark
+  // Three-stage premium stop (runner.ts runnerStop), all in R of the initial stop:
+  breakevenR: number;          // stage 1: at +1R (+30%) the stop moves to entry
+  stage2ArmR: number;          // stage 2: at +2.5R (+75%) the stop locks stage2LockPct above entry and trails stage2TrailPct below peak
+  stage2LockPct: number;       // e.g. 0.35 = entry x 1.35
+  stage2TrailPct: number;      // e.g. 0.22 = 22% below the peak mark
+  stage3ArmR: number;          // stage 3: at +5R (+150%) the trail tightens to stage3TrailPct with a floor of entry x (1 + stage3FloorPct)
+  stage3FloorPct: number;      // e.g. 1.0 = entry x 2.0
+  stage3TrailPct: number;      // e.g. 0.15 = 15% below the peak mark, no upper target
   maxTradingDays: number;      // exit at 15:15 IST on the Nth trading day after entry
   expiryCutoffMinute: number;  // exit at this IST minute on the contract's expiry day
   entryFromMinute: number;     // afternoon entry window, IST minutes
@@ -75,10 +79,10 @@ export const LAB_RULES: Record<LabProfile, LabRules> = {
     label: "2m Scalp Lab",
     timeframe: "2m",
     barMinutes: 2,
-    stopPct: 0.18,
-    targetPct: 0.22,
-    breakevenR: 1,
-    trailPct: 0.10,
+    stopPct: 0.16,          // -16% premium stop
+    targetPct: 0.28,        // +28% = 1.75R: upgraded from -18% / +22% (1.22R)
+    breakevenR: 1,          // stop to entry at +16%
+    trailPct: 0.10,         // then trails 10% below the peak
     timeExitMinutes: 8,
     timeExitReason: "TIME_EXIT_8M",
     maxSpreadOfLtp: 0.008,
@@ -99,9 +103,12 @@ export const LAB_RULES: Record<LabProfile, LabRules> = {
     strategyName: "Lab Options Runner",
     runner: {
       breakevenR: 1,
-      trailArmR: 2,
-      trailFloorPct: 0.25,
-      trailPct: 0.20,
+      stage2ArmR: 2.5,
+      stage2LockPct: 0.35,
+      stage2TrailPct: 0.22,
+      stage3ArmR: 5,
+      stage3FloorPct: 1.0,
+      stage3TrailPct: 0.15,
       maxTradingDays: 3,
       expiryCutoffMinute: 15 * 60,
       entryFromMinute: 13 * 60 + 30,
@@ -148,7 +155,7 @@ export function labRuleSummary(profile: LabProfile): string {
       `${r.timeframe} bars 13:30–15:10 IST`,
       `stop -${pct(r.stopPct)}`,
       "no fixed T1",
-      `stop to entry at +${pct(u.breakevenR * r.stopPct)}, trails ${pct(u.trailPct)} below peak from +${pct(u.trailArmR * r.stopPct)}`,
+      `stop to entry at +${pct(u.breakevenR * r.stopPct)}, +${pct(u.stage2LockPct)} lock at +${pct(u.stage2ArmR * r.stopPct)} (trail ${pct(u.stage2TrailPct)}), trail ${pct(u.stage3TrailPct)} from +${pct(u.stage3ArmR * r.stopPct)}`,
       `overnight to expiry (15:00) or ${u.maxTradingDays} trading days`,
       `spread <= ${pct(r.maxSpreadOfLtp ?? 0)} of LTP`,
     ].join(" · ");

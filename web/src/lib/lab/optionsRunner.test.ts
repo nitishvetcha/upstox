@@ -34,21 +34,26 @@ function runnerTape(startIst: string, count: number): Candle[] {
   return out;
 }
 
-describe("runner stop: breakeven at +1R, uncapped trail from +2R", () => {
+describe("runner stop: three stages, no upper target", () => {
   const entry = 100;
 
-  it("stays unarmed below +30%, breaks even at +30%, and trails from +60% with a 25% floor", () => {
+  it("stays on the initial stop below +30%, moves to entry at +30%", () => {
     assert.equal(runnerStop(entry, 129.9, RUNNER), null, "below +1R the stop is the initial 70");
     assert.equal(runnerStop(entry, 130, RUNNER), 100, "+1R: the stop moves to entry");
-    assert.equal(runnerStop(entry, 159.9, RUNNER), 100, "between 1R and 2R it stays at entry");
-    assert.equal(runnerStop(entry, 160, RUNNER), 128, "+2R: 20% below the peak mark (160 x 0.8)");
-    assert.equal(runnerStop(entry, 200, RUNNER), 160, "the trail keeps rising with the peak, with no upper target");
+    assert.equal(runnerStop(entry, 174.9, RUNNER), 100, "between 1R and 2.5R it stays at entry");
   });
 
-  it("never sits below the +25% floor once armed", () => {
-    // Peak just over +60%: 20% below 161 is 128.8, which is above the floor of 125.
-    assert.equal(runnerStop(entry, 161, RUNNER), 128.8);
-    assert.equal(runnerStop(entry, 160, { ...RUNNER, runner: { ...RUNNER.runner!, trailPct: 0.5 } }), 125, "the floor binds when the trail is wide");
+  it("stage 2 at +75%: locks +35% and trails 22% below the peak", () => {
+    assert.equal(runnerStop(entry, 175, RUNNER), 136.5, "175 x 0.78 = 136.5, above the 135 lock");
+    assert.equal(runnerStop(entry, 200, RUNNER), 156, "200 x 0.78");
+    assert.equal(runnerStop(entry, 249.9, RUNNER), 194.92, "still stage 2 just below +150%");
+    assert.equal(runnerStop(entry, 175, { ...RUNNER, runner: { ...RUNNER.runner!, stage2TrailPct: 0.5 } }), 135, "the lock binds when the trail is wide");
+  });
+
+  it("stage 3 at +150%: floor entry x 2.0, trail 15% below the peak, no ceiling", () => {
+    assert.equal(runnerStop(entry, 250, RUNNER), 212.5, "250 x 0.85 = 212.5, above the 200 floor");
+    assert.equal(runnerStop(entry, 300, RUNNER), 255, "the trail keeps rising with the peak");
+    assert.equal(runnerStop(entry, 250, { ...RUNNER, runner: { ...RUNNER.runner!, stage3TrailPct: 0.9 } }), 200, "the floor binds when the trail is wide");
   });
 });
 
@@ -109,6 +114,17 @@ describe("afternoon entry", () => {
     // Starting at 15:00 leaves too few afternoon bars to define a consolidation range before 15:10.
     const tape = runnerTape("2026-12-07T15:00:00", 3);
     assert.deepEqual(scanAfternoonRunner(tape, RUNNER), []);
+  });
+});
+
+describe("strong-close filter", () => {
+  it("fires a LONG only when the break closes in the top quarter of the day's range", () => {
+    const tape = runnerTape("2026-12-07T13:30:00", 19); // the last bar lands at 15:00, inside the entry window
+    assert.ok(scanAfternoonRunner(tape, RUNNER).some((s) => s.direction === "LONG"), "the unmodified tape fires");
+    // Same break, but the bar's high is far above its close: the close sits mid-range, so it must not fire.
+    const last = tape[tape.length - 1]!;
+    const faded = [...tape.slice(0, -1), { ...last, high: last.close + 200 }];
+    assert.equal(scanAfternoonRunner(faded, RUNNER).filter((s) => s.direction === "LONG").length, 0, "a mid-range close does not qualify");
   });
 });
 
