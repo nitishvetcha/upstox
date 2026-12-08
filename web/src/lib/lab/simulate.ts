@@ -6,7 +6,7 @@
 // A bar that opens through the stop fills at its open, as a stop order does in a gap.
 import type { Candle } from "../types.ts";
 import { istDate, istMinute, SQUARE_OFF_MIN } from "./bars.ts";
-import { LAB_RULES, PROFILE_TIME_EXIT, targetRFor, type LabSignal } from "./profiles.ts";
+import { LAB_RULES, targetRFor, type LabSignal } from "./profiles.ts";
 
 export interface LabTradeResult extends LabSignal {
   exitTime: string;
@@ -17,7 +17,10 @@ export interface LabTradeResult extends LabSignal {
 }
 
 // `session` holds the signal's bars at the scanner's granularity, oldest first; `barMinutes` is that granularity.
-export function simulateLabSignal(signal: LabSignal, session: Candle[], barMinutes: number): LabTradeResult | null {
+// `timed` switches the hold limit on or off, so the A/B backtest can run both modes on the same bars.
+// Not modelled: the trailing peak stop. The stored history is underlying price only, so a trail measured on it would
+// not match the option-premium trail the live engine uses.
+export function simulateLabSignal(signal: LabSignal, session: Candle[], barMinutes: number, timed: boolean): LabTradeResult | null {
   const k = session.findIndex((c) => c.timestamp === signal.signalTime);
   if (k < 0) return null;
   const dir = signal.direction === "LONG" ? 1 : -1;
@@ -28,7 +31,7 @@ export function simulateLabSignal(signal: LabSignal, session: Candle[], barMinut
   const rOf = (price: number) => (dir * (price - signal.entry)) / risk;
   const priceAt = (r: number) => signal.entry + dir * r * risk;
   const minutesAt = (ts: string) => (Date.parse(ts) + barMs - entryMs) / 60_000;
-  const { minutes: limit, reason: timeReason } = PROFILE_TIME_EXIT[signal.profile];
+  const { timeExitMinutes: limit, timeExitReason: timeReason } = LAB_RULES[signal.profile];
   const targetR = targetRFor(signal.profile);
   const breakevenR = LAB_RULES[signal.profile].breakevenR;
   let stopR = -1;
@@ -58,7 +61,7 @@ export function simulateLabSignal(signal: LabSignal, session: Candle[], barMinut
     if (bestR >= targetR) return exit(bar, priceAt(targetR), "TARGET", targetR);
     // Arms on the bar's close, as the header states: an intrabar touch of +1R does not move the stop to entry.
     if (breakevenR !== null && rOf(bar.close) >= breakevenR && stopR < 0) stopR = 0;
-    if (minutesAt(bar.timestamp) >= limit) return exit(bar, bar.close, timeReason, rOf(bar.close));
+    if (timed && minutesAt(bar.timestamp) >= limit) return exit(bar, bar.close, timeReason, rOf(bar.close));
   }
   const last = session[session.length - 1]!;
   return exit(last, last.close, "EOD_SQUARE_OFF", rOf(last.close));

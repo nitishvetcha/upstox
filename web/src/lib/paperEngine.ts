@@ -9,8 +9,8 @@ import type {
   PaperTradeStatus,
 } from "./paperTypes.ts";
 import { validateTransition } from "./paperStateMachine.ts";
-import { isLabProfile, LAB_RULES, labRiskOverride, PROFILE_TIME_EXIT, profileOf, type StrategyProfile } from "./lab/profiles.ts";
-import { labBreakevenStop } from "./lab/premium.ts";
+import { isLabProfile, LAB_RULES, labRiskOverride, labTimeExit, profileOf, type StrategyProfile } from "./lab/profiles.ts";
+import { labTrailStop } from "./lab/premium.ts";
 import { evaluateTradeRisk } from "./services/risk/riskService.ts";
 import { getRiskConfig, type RiskConfig } from "./services/risk/riskConfig.ts";
 import { configForAsset, costsFor, DEFAULT_TRANSACTION_COSTS, type TransactionCostConfig } from "./services/transactionCosts.ts";
@@ -111,9 +111,12 @@ export function intradayTimeExit(
   const entry = new Date(trade.entryTimestamp);
   const squareOffMinute = isCommodityId(String(trade.index).toLowerCase()) ? 23 * 60 + 15 : 15 * 60 + 15;
   if (istToday(entry) !== istToday(now) || istMinutes(now).minutes >= squareOffMinute) return "EOD_SQUARE_OFF";
-  // Lab profiles carry their own hold limit. A trade with no profile is exec-v1 and keeps the 45-minute theta exit.
-  const lab = isLabProfile(trade.strategyProfile) ? PROFILE_TIME_EXIT[trade.strategyProfile] : null;
-  if (now.getTime() - entry.getTime() >= (lab ? lab.minutes * 60_000 : THETA_TIME_EXIT_MS)) return lab ? lab.reason : "TIME_EXIT_45M";
+  // A lab lane keeps its own hold limit, or none when it is untimed. A trade with no profile is exec-v1: 45-minute theta exit.
+  if (isLabProfile(trade.strategyProfile)) {
+    const lab = labTimeExit(trade.strategyProfile);
+    return lab && now.getTime() - entry.getTime() >= lab.minutes * 60_000 ? lab.reason : null;
+  }
+  if (now.getTime() - entry.getTime() >= THETA_TIME_EXIT_MS) return "TIME_EXIT_45M";
   return null;
 }
 
@@ -1119,11 +1122,12 @@ export class PaperTradingEngine {
       trade.monitoring = { status: "OK", lastValidQuoteAt: now.toISOString(), reason: null };
       changed = true;
 
-      // Lab trades only: the stop moves to entry once the premium reaches the profile's breakeven R. exec-v1 never trails,
-      // and a profile with no trail (lab-scalp-2m) keeps its initial stop.
+      // Lab trades only: track the peak mark; once armed, the stop moves to entry and trails below the peak. The stop never
+      // moves down. exec-v1 never trails.
       if (isLabProfile(trade.strategyProfile)) {
-        const trailed = labBreakevenStop(trade, LAB_RULES[trade.strategyProfile].breakevenR);
-        if (trailed !== null) trade.stopLoss = trailed;
+        trade.peakPrice = Math.max(trade.peakPrice ?? trade.entryPrice, trade.currentPrice ?? trade.entryPrice);
+        const trailed = labTrailStop(trade.entryPrice, trade.peakPrice, LAB_RULES[trade.strategyProfile]);
+        if (trailed !== null && trailed > trade.stopLoss) trade.stopLoss = trailed;
       }
 
       // Check Stop Loss
@@ -1133,9 +1137,10 @@ export class PaperTradingEngine {
       const hitStop = isCredit ? trade.currentPrice >= trade.stopLoss : trade.currentPrice <= trade.stopLoss;
 
       if (hitStop) {
-        // A lab stop that trailed to entry exits at breakeven, labelled as the bar simulator labels it.
-        const trailedToEntry = isLabProfile(trade.strategyProfile) && trade.stopLoss >= trade.entryPrice;
-        this.closeTrade(trade, "STOPPED_OUT", snapshot, now, riskConfig, false, trailedToEntry ? "BREAKEVEN_STOP" : undefined);
+        // A lab stop that moved above its initial level exits as a trailing or breakeven stop.
+        const movedStop = isLabProfile(trade.strategyProfile) && trade.stopLoss >= trade.entryPrice;
+        const label = !movedStop ? undefined : trade.stopLoss > trade.entryPrice ? "TRAILING_SL" : "BREAKEVEN_STOP";
+        this.closeTrade(trade, "STOPPED_OUT", snapshot, now, riskConfig, false, label);
         updated.push(trade);
         continue;
       }

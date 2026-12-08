@@ -57,33 +57,32 @@ describe("live lab exits: lab-candle-5m", () => {
     assert.equal(closed.exitReason, "TARGET");
   });
 
-  it("a mark at +1R trails the stop to entry; a later tick at entry closes it at breakeven", () => {
+  it("a mark at +1R arms the trail below the peak; a fall through the trailed stop closes TRAILING_SL", () => {
     const { engine, trade } = openLab("lab-candle-5m");
     const risk = trade.entryPrice - trade.stopLoss;
     const armed = tickTrade(engine, trade.id, at(1), trade.entryPrice + risk + 0.5);
     assert.equal(armed.status, "OPEN", "arming the trail does not close the trade");
-    assert.equal(armed.stopLoss, trade.entryPrice, "the stop trails to entry once the mark reaches +1R");
-    const closed = tickTrade(engine, trade.id, at(2), trade.entryPrice - 0.5);
+    assert.ok(armed.stopLoss > trade.entryPrice && armed.stopLoss < armed.peakPrice!, "the stop trails 15% below the peak, above entry");
+    const closed = tickTrade(engine, trade.id, at(2), armed.stopLoss - 0.5);
     assert.equal(closed.status, "STOPPED_OUT");
-    // A stop that trailed to entry is labelled BREAKEVEN_STOP, the same label simulate.ts gives this case.
-    assert.equal(closed.exitReason, "BREAKEVEN_STOP");
+    assert.equal(closed.exitReason, "TRAILING_SL");
   });
 
-  it("a breakeven stop-out still syncs to STOP_HIT, the status every stop-out gets", () => {
+  it("a trailing stop-out still syncs to STOP_HIT, the status every stop-out gets", () => {
     const { engine, trade } = openLab("lab-candle-5m");
     const risk = trade.entryPrice - trade.stopLoss;
-    tickTrade(engine, trade.id, at(1), trade.entryPrice + risk + 0.5);
-    const closed = tickTrade(engine, trade.id, at(2), trade.entryPrice - 0.5);
-    assert.equal(closed.exitReason, "BREAKEVEN_STOP");
+    const armed = tickTrade(engine, trade.id, at(1), trade.entryPrice + risk + 0.5);
+    const closed = tickTrade(engine, trade.id, at(2), armed.stopLoss - 0.5);
+    assert.equal(closed.exitReason, "TRAILING_SL");
     assert.equal(opportunityStatusForTrade(closed), "STOP_HIT");
   });
 
-  it("nothing closes before 25 minutes; the 25-minute tick closes TIME_EXIT_25M", () => {
+  it("untimed: no clock exit at 25 minutes; the trade stays open at the same price", () => {
     const { engine, trade } = openLab("lab-candle-5m");
-    const still = tickTrade(engine, trade.id, at(24), trade.entryPrice);
+    const still = tickTrade(engine, trade.id, at(25), trade.entryPrice);
     assert.equal(still.status, "OPEN");
-    const closed = tickTrade(engine, trade.id, at(25), trade.entryPrice);
-    assert.equal(closed.exitReason, "TIME_EXIT_25M");
+    const later = tickTrade(engine, trade.id, at(60), trade.entryPrice);
+    assert.equal(later.status, "OPEN");
   });
 
   it("a lab trade still open at the 15:15 IST square-off closes EOD_SQUARE_OFF", () => {

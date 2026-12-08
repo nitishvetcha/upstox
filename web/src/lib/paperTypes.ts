@@ -27,7 +27,7 @@ export const PAPER_TRADE_STATUSES = Object.keys(PAPER_TRADE_STATUS_KEYS) as Pape
 export type FillPriceSource = "ASK" | "BID" | "LTP_FALLBACK" | "EXCHANGE_SETTLEMENT" | "MARKET_QUOTE";
 
 // BREAKEVEN_STOP: a lab trade whose stop trailed to entry and was hit there. Its status is still STOPPED_OUT.
-export type ExitReason = "TARGET" | "STOP_LOSS" | "BREAKEVEN_STOP" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT" | "TIME_EXIT_45M" | "TIME_EXIT_25M" | "TIME_EXIT_8M" | "EOD_SQUARE_OFF";
+export type ExitReason = "TARGET" | "STOP_LOSS" | "BREAKEVEN_STOP" | "TRAILING_SL" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT" | "TIME_EXIT_45M" | "TIME_EXIT_25M" | "TIME_EXIT_8M" | "EOD_SQUARE_OFF";
 
 export interface PaperTradeLeg {
   side: "BUY" | "SELL";
@@ -130,6 +130,7 @@ export interface PaperTrade {
   lotSize: number;
 
   stopLoss: number;
+  peakPrice?: number | null; // lab trades: highest observed mark since entry, drives the trailing stop
   target1: number;
   target2: number;
   target3?: number | null;

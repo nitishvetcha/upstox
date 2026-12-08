@@ -65,18 +65,18 @@ describe("risk lanes", () => {
     assert.deepEqual(paperPortfolioRiskContext(trades, "lab-candle-5m").openUnderlyingSymbols, ["nifty"]);
   });
 
-  it("moves a lab stop to entry once the premium is +1R, and leaves the exec-v1 stop alone", () => {
+  it("trails a lab stop below the peak once the premium is +1R, and leaves the exec-v1 stop alone", () => {
     const snap = mockSnapshot("nifty", M);
     const strike = atmRow(snap.chain, snap.spot)!.strike;
     const engine = new PaperTradingEngine({ accountCapital: CAP });
     const lab = buildLabAnalysis(snap, { profile: "lab-candle-5m", direction: "LONG", strike, optionType: "CE" }, M);
     const trade = engine.processRecommendation(lab, M, undefined, { strategyProfile: "lab-candle-5m" }).trade!;
     const originalStop = trade.stopLoss;
-    // +1R above the fill: the stop should be lifted to entry.
+    // +1R above the fill: the stop trails 15% below the peak, and stays above entry.
     const rUp = trade.entryPrice + (trade.entryPrice - originalStop) + 0.5;
     engine.evaluateOpenTrades(withCallPrice(snap, rUp), new Date(M.getTime() + 60_000));
     const after = engine.getTrades().find((t) => t.id === trade.id)!;
     assert.equal(after.status, "OPEN", "a +1R mark must not close the trade");
-    assert.equal(after.stopLoss, trade.entryPrice);
+    assert.ok(after.stopLoss > trade.entryPrice && after.stopLoss < after.peakPrice!, "the stop trails below the peak, above entry");
   });
 });

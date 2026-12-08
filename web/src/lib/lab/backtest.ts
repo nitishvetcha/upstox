@@ -17,12 +17,12 @@ const PLAN: Record<LabProfile, { barMinutes: number; scan: (session: Candle[]) =
   "lab-scalp-2m": { barMinutes: 2, scan: scanScalp2m },
 };
 
-export function replayLabProfile(profile: LabProfile, minuteBars: Candle[]): LabTradeResult[] {
+export function replayLabProfile(profile: LabProfile, minuteBars: Candle[], timed: boolean): LabTradeResult[] {
   const { barMinutes, scan } = PLAN[profile];
   const results: LabTradeResult[] = [];
   for (const session of resampleSessions(minuteBars, barMinutes)) {
     for (const signal of scan(session)) {
-      const result = simulateLabSignal(signal, session, barMinutes);
+      const result = simulateLabSignal(signal, session, barMinutes, timed);
       if (result) results.push(result);
     }
   }

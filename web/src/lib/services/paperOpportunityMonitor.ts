@@ -19,7 +19,8 @@ import {
 import { expiryInstant } from "../paperMath.ts";
 import { isCommodityId } from "./instrumentRegistry.ts";
 import { notifyTradeExit } from "./notificationService.ts";
-import { isLabProfile, PROFILE_TIME_EXIT, type LabOpportunityMeta, type StrategyProfile } from "../lab/profiles.ts";
+import { isLabProfile, labTimeExit, type LabOpportunityMeta, type StrategyProfile } from "../lab/profiles.ts";
+import { istToday } from "../time.ts";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -184,9 +185,10 @@ export function applyEndOfDay(opp: PaperOpportunity, now = new Date()): EvalResu
 // An unlinked option past its expiry closes EOD_UNPRICED with no exit price, whether or not a LIVE quote arrived. The
 // contract no longer trades, so a quote stamped after expiry is not a fill. Waiting was pointless too: the chain stops
 // listing an expired contract, so the trade stayed OPEN forever. Closed with no price, it stays out of win/loss statistics.
-function closeUnpricedAtExpiry(stored: PaperOpportunity, now: Date): EvalResult {
+const expiredReason = (stored: PaperOpportunity) => `expired at ${stored.expiry}: closed unpriced, the contract no longer trades`;
+
+function closeUnpriced(stored: PaperOpportunity, now: Date, reason: string): EvalResult {
   const timestamp = now.toISOString();
-  const reason = `expired at ${stored.expiry}: closed unpriced, the contract no longer trades`;
   const event: PaperOpportunityEvent = {
     id: `${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
     opportunityId: stored.id,
@@ -218,15 +220,25 @@ export function closeExpiredUnpriced(opp: PaperOpportunity, now = new Date()): E
   const stored = getPaperOpportunity(opp.id) ?? opp;
   if (stored.status !== "OPEN" || stored.instrumentType !== "OPTION" || stored.openedPaperTradeId || !stored.expiry) return null;
   if (!isExpired(stored, now.toISOString())) return null;
-  return closeUnpricedAtExpiry(stored, now);
+  return closeUnpriced(stored, now, expiredReason(stored));
 }
 
 // A lab opportunity that never linked a paper trade (refused at open, or never opened) has no monitor of its own. Its lab
 // time limit still applies: the 25-minute (5m) or 8-minute (2m) exit, measured from when the signal was recorded.
 export function labDeadlineDue(opp: PaperOpportunity, now = new Date()): "TIME_EXIT_25M" | "TIME_EXIT_8M" | null {
   if (opp.status !== "OPEN" || opp.openedPaperTradeId || !isLabProfile(opp.strategyProfile)) return null;
-  const { minutes, reason } = PROFILE_TIME_EXIT[opp.strategyProfile];
-  return now.getTime() - Date.parse(opp.openedAt) >= minutes * 60_000 ? reason : null;
+  const lane = labTimeExit(opp.strategyProfile); // null on an untimed lane: no deadline
+  return lane && now.getTime() - Date.parse(opp.openedAt) >= lane.minutes * 60_000 ? lane.reason : null;
+}
+
+// An unlinked lab opportunity from an earlier IST session is not a working setup any more. It closes unpriced.
+export function labStaleUnlinked(opp: PaperOpportunity, now = new Date()): boolean {
+  return opp.status === "OPEN" && !opp.openedPaperTradeId && isLabProfile(opp.strategyProfile) && istToday(new Date(opp.openedAt)) !== istToday(now);
+}
+
+export function closeStaleLabUnlinked(opp: PaperOpportunity, now = new Date()): EvalResult {
+  const stored = getPaperOpportunity(opp.id) ?? opp;
+  return closeUnpriced(stored, now, `prior IST session: closed unpriced, no paper trade was working from it`);
 }
 
 // Closes an unlinked lab opportunity at its time limit. `price` is the live option mark: used only when it is positive and
@@ -288,7 +300,7 @@ export function evaluatePaperOpportunity(
 
   const { currentPrice, source = "LIVE", timestamp = new Date().toISOString() } = input;
   // An expired unlinked option closes unpriced, so a LIVE quote stamped after expiry never becomes its exit.
-  if (opp.instrumentType === "OPTION" && isExpired(opp, timestamp)) return closeUnpricedAtExpiry(opp, new Date(timestamp));
+  if (opp.instrumentType === "OPTION" && isExpired(opp, timestamp)) return closeUnpriced(opp, new Date(timestamp), expiredReason(opp));
   const currentUnderlying = input.currentUnderlying ?? null;
 
   const newMfe = r2(Math.max(opp.mfe ?? 0, calcMfe(opp, currentPrice)));

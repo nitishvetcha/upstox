@@ -10,7 +10,7 @@ import {
 } from "./paperOpportunityStore.ts";
 import {
   evaluatePaperOpportunity, applyEndOfDay, closeExpiredUnpriced, isMultiDaySwingStrategy,
-  labDeadlineDue, closeLabUnlinkedAtDeadline,
+  labDeadlineDue, closeLabUnlinkedAtDeadline, labStaleUnlinked, closeStaleLabUnlinked,
 } from "./paperOpportunityMonitor.ts";
 import type { EvalInput } from "./paperOpportunityMonitor.ts";
 import type { PaperOpportunity } from "./paperOpportunityStore.ts";
@@ -124,6 +124,11 @@ export async function runOnce(
   );
   for (const opp of labUnlinked) {
     try {
+      if (labStaleUnlinked(opp, now)) {
+        closeStaleLabUnlinked(opp, now);
+        run.updated++;
+        continue;
+      }
       const deadline = labDeadlineDue(opp, now);
       if (!deadline) continue;
       const input = await getPriceInput(opp).catch(() => null);

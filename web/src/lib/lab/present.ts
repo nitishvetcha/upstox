@@ -10,6 +10,13 @@ import {
   type LabPatternName, type LabProfile, type LabSizing, type StrategyProfile,
 } from "./profiles.ts";
 import type { ScoreBreakdown } from "./scoring.ts";
+import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
+import { istToday } from "../time.ts";
+
+// A working lab setup for /opportunities: raised today (IST) and still holding a linked open paper trade.
+export function isWorkingLabSetup(opp: PaperOpportunity, today: string): boolean {
+  return opp.status === "OPEN" && Boolean(opp.openedPaperTradeId) && istToday(new Date(opp.createdAt)) === today;
+}
 
 export const PATTERN_LABEL: Record<LabPatternName, string> = {
   ORB_5M_BREAKOUT: "ORB Breakout",

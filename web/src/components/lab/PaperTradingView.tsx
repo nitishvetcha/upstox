@@ -28,6 +28,7 @@ const EXIT_TONE: Record<ExitReason, string> = {
   TARGET: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300",
   STOP_LOSS: "border-red-500/40 bg-red-500/10 text-red-300",
   BREAKEVEN_STOP: "border-teal-500/40 bg-teal-500/10 text-teal-300",
+  TRAILING_SL: "border-teal-500/40 bg-teal-500/10 text-teal-300",
   TIME_EXIT_8M: "border-amber-500/40 bg-amber-500/10 text-amber-300",
   TIME_EXIT_25M: "border-amber-500/40 bg-amber-500/10 text-amber-300",
   TIME_EXIT_45M: "border-amber-500/40 bg-amber-500/10 text-amber-300",

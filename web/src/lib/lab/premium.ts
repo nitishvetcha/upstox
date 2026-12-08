@@ -25,15 +25,17 @@ export function premiumLevels(profile: LabProfile, entry: number): PremiumLevels
   };
 }
 
-// Lab trades only: once the mark is breakevenR x risk above entry, the stop moves to entry. Null: no move (or no trail).
-export function labBreakevenStop(
-  trade: { entryPrice: number; stopLoss: number; currentPrice: number | null },
-  breakevenR: number | null,
+// Lab trades only. Once the peak mark is breakevenR x risk above entry, the stop is entry, and then it trails trailPct
+// below the peak mark (never below entry). Null: not armed yet, or the profile has no trail. The caller keeps the higher stop.
+export function labTrailStop(
+  entryPrice: number,
+  peakPrice: number,
+  rules: { stopPct: number; breakevenR: number | null; trailPct: number },
 ): number | null {
-  if (breakevenR === null) return null;
-  const risk = trade.entryPrice - trade.stopLoss;
-  if (!(risk > 0) || trade.currentPrice === null) return null;
-  return trade.currentPrice >= trade.entryPrice + breakevenR * risk ? trade.entryPrice : null;
+  if (rules.breakevenR === null) return null;
+  const risk = entryPrice * rules.stopPct; // the original premium risk: the stop itself moves, so it cannot define the R
+  if (!(peakPrice >= entryPrice + rules.breakevenR * risk)) return null;
+  return Math.max(entryPrice, r2(peakPrice * (1 - rules.trailPct)));
 }
 
 // The chain row closest to spot. Ties go to the lower strike, so the choice is deterministic.

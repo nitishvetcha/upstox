@@ -215,7 +215,7 @@ describe("simulateLabSignal", () => {
 
   it("exits at the 1R breakeven stop after the stop arms", () => {
     const session = after([[100.5, 99.8, 100.2], [101.2, 100.1, 101], [101, 99.9, 100.5]], 5);
-    const result = simulateLabSignal(signal("lab-candle-5m"), session, 5);
+    const result = simulateLabSignal(signal("lab-candle-5m"), session, 5, true);
     assert.equal(result?.exitReason, "BREAKEVEN_STOP");
     assert.equal(result?.grossR, 0);
   });
@@ -223,45 +223,51 @@ describe("simulateLabSignal", () => {
   it("arms the breakeven stop only on a bar close past +1R, not on an intrabar touch", () => {
     // The second bar touches +1.2R but closes at +0.8R, so it must not arm; the third bar dips to -0.1R and must not stop out.
     const session = after([[100.5, 99.8, 100.2], [101.2, 100.1, 100.8], [101, 99.9, 100.5]], 5);
-    const result = simulateLabSignal(signal("lab-candle-5m"), session, 5);
+    const result = simulateLabSignal(signal("lab-candle-5m"), session, 5, true);
     assert.equal(result?.exitReason, "EOD_SQUARE_OFF");
     assert.equal(result?.grossR, 0.5);
   });
 
   it("books the stop before the target when one bar touches both", () => {
     const session = after([[101.8, 98.9, 100]], 5);
-    const result = simulateLabSignal(signal("lab-candle-5m"), session, 5);
+    const result = simulateLabSignal(signal("lab-candle-5m"), session, 5, true);
     assert.equal(result?.exitReason, "STOP_LOSS");
     assert.equal(result?.grossR, -1);
   });
 
   it("hits Target 1 at +1.5R", () => {
     const session = after([[101.6, 100, 101.5]], 5);
-    const result = simulateLabSignal(signal("lab-candle-5m"), session, 5);
+    const result = simulateLabSignal(signal("lab-candle-5m"), session, 5, true);
     assert.equal(result?.exitReason, "TARGET");
     assert.equal(result?.grossR, 1.5);
   });
 
   it("time-exits the 5-minute profile at 25 minutes and the 2-minute profile at 8 minutes", () => {
     const flat = (n: number, step: number) => after(Array.from({ length: n }, () => [100.5, 99.5, 100.3] as [number, number, number]), step);
-    const candle = simulateLabSignal(signal("lab-candle-5m"), flat(6, 5), 5);
+    const candle = simulateLabSignal(signal("lab-candle-5m"), flat(6, 5), 5, true);
     assert.equal(candle?.exitReason, "TIME_EXIT_25M");
     assert.equal(candle?.minutesHeld, 25);
-    const scalp = simulateLabSignal(signal("lab-scalp-2m"), flat(6, 2), 2);
+    const scalp = simulateLabSignal(signal("lab-scalp-2m"), flat(6, 2), 2, true);
     assert.equal(scalp?.exitReason, "TIME_EXIT_8M");
     assert.equal(scalp?.minutesHeld, 8);
+  });
+
+  it("untimed mode skips the time exit, so the same flat tape runs on to the square-off", () => {
+    const flat = (n: number, step: number) => after(Array.from({ length: n }, () => [100.5, 99.5, 100.3] as [number, number, number]), step);
+    const candle = simulateLabSignal(signal("lab-candle-5m"), flat(6, 5), 5, false);
+    assert.equal(candle?.exitReason, "EOD_SQUARE_OFF");
   });
 
   it("fills a stop at the bar open when the bar gaps through it, not at the stop level", () => {
     // The 10:10 bar closes at +1R and arms the breakeven stop at 100. The 10:15 bar opens at 99.5, through that stop.
     const armed = after([[100.5, 99.8, 100.2], [101.2, 100.1, 101]], 5);
-    const be = simulateLabSignal(signal("lab-candle-5m"), [...armed, bar(615, 99.5, 99.8, 99.2, 99.6, 1)], 5);
+    const be = simulateLabSignal(signal("lab-candle-5m"), [...armed, bar(615, 99.5, 99.8, 99.2, 99.6, 1)], 5, true);
     assert.equal(be?.exitReason, "BREAKEVEN_STOP");
     assert.equal(be?.exitPrice, 99.5, "a gap fills at the open, never at the better 100 stop level");
     assert.equal(be?.grossR, -0.5);
 
     // The initial stop at 99: a bar opening at 98.5 fills at 98.5, a 1.5R loss, not the 1R stop.
-    const initial = simulateLabSignal(signal("lab-candle-5m"), [bar(600, 99.5, 100.2, 99.8, 100, 1), bar(605, 98.5, 98.8, 98, 98.4, 1)], 5);
+    const initial = simulateLabSignal(signal("lab-candle-5m"), [bar(600, 99.5, 100.2, 99.8, 100, 1), bar(605, 98.5, 98.8, 98, 98.4, 1)], 5, true);
     assert.equal(initial?.exitReason, "STOP_LOSS");
     assert.equal(initial?.exitPrice, 98.5);
     assert.equal(initial?.grossR, -1.5);
@@ -269,7 +275,7 @@ describe("simulateLabSignal", () => {
 
   it("keeps the stop level when a bar opens above the stop and trades through it", () => {
     const armed = after([[100.5, 99.8, 100.2], [101.2, 100.1, 101]], 5);
-    const dip = simulateLabSignal(signal("lab-candle-5m"), [...armed, bar(615, 100.3, 100.4, 99.6, 99.8, 1)], 5);
+    const dip = simulateLabSignal(signal("lab-candle-5m"), [...armed, bar(615, 100.3, 100.4, 99.6, 99.8, 1)], 5, true);
     assert.equal(dip?.exitReason, "BREAKEVEN_STOP");
     assert.equal(dip?.exitPrice, 100, "no gap, so the stop fills at its level");
     assert.equal(dip?.grossR, 0);
@@ -282,7 +288,7 @@ describe("intradayTimeExit by profile", () => {
   it("gives lab profiles their own hold limit and keeps exec-v1 at 45 minutes", () => {
     const lab = (strategyProfile: "lab-candle-5m" | "lab-scalp-2m") => ({ index: "NIFTY", entryTimestamp: entry, strategyProfile });
     assert.equal(intradayTimeExit(lab("lab-candle-5m"), at(24)), null);
-    assert.equal(intradayTimeExit(lab("lab-candle-5m"), at(25)), "TIME_EXIT_25M");
+    assert.equal(intradayTimeExit(lab("lab-candle-5m"), at(25)), null, "candle is untimed: no hold limit");
     assert.equal(intradayTimeExit(lab("lab-scalp-2m"), at(8)), "TIME_EXIT_8M");
     assert.equal(intradayTimeExit({ index: "NIFTY", entryTimestamp: entry }, at(25)), null);
     assert.equal(intradayTimeExit({ index: "NIFTY", entryTimestamp: entry }, at(45)), "TIME_EXIT_45M");
@@ -316,7 +322,7 @@ describe("replayLabProfile and summarizeReplay", () => {
         prev = c;
       }
     });
-    const results = replayLabProfile("lab-candle-5m", bars);
+    const results = replayLabProfile("lab-candle-5m", bars, true);
     assert.equal(results.length, 1);
     assert.equal(results[0]?.kind, "OR_BREAKOUT");
     assert.equal(results[0]?.direction, "LONG");

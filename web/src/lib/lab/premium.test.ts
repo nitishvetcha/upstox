@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { atmRow, buildLabAnalysis, labBreakevenStop, premiumLevels } from "./premium.ts";
+import { atmRow, buildLabAnalysis, labTrailStop, premiumLevels } from "./premium.ts";
 import { mockSnapshotTradeInputs as mockSnapshot } from "../testFixtures/mockSnapshotTradeInputs.ts";
 import type { OptionRow, Snapshot } from "../types.ts";
 
@@ -10,21 +10,26 @@ describe("premiumLevels (per-profile rules from LAB_RULES)", () => {
   it("candle: 25% premium stop, Target 1 at +1.5R, breakeven at +1R of that risk", () => {
     assert.deepEqual(premiumLevels("lab-candle-5m", 100), { risk: 25, stop: 75, target1: 137.5, breakeven: 125 });
   });
-  it("scalp: 18% premium stop, Target 1 at +22%, no breakeven trail", () => {
-    assert.deepEqual(premiumLevels("lab-scalp-2m", 100), { risk: 18, stop: 82, target1: 122, breakeven: null });
+  it("scalp: 18% premium stop, Target 1 at +22%, breakeven at +1R of that risk", () => {
+    assert.deepEqual(premiumLevels("lab-scalp-2m", 100), { risk: 18, stop: 82, target1: 122, breakeven: 118 });
   });
 });
 
-describe("labBreakevenStop", () => {
-  const trade = { entryPrice: 100, stopLoss: 75 };
-  it("moves the stop to entry once the mark reaches the breakeven R", () => {
-    assert.equal(labBreakevenStop({ ...trade, currentPrice: 125 }, 1), 100);
+describe("labTrailStop", () => {
+  const candle = { stopPct: 0.25, breakevenR: 1, trailPct: 0.15 };
+  it("arms at +1R of the risk, then trails the peak by the trail percent", () => {
+    assert.equal(labTrailStop(100, 125, candle), 106.25);
+    assert.equal(labTrailStop(100, 130, candle), 110.5);
   });
-  it("does not move below the breakeven R, without a mark, when there is no risk, or with no trail", () => {
-    assert.equal(labBreakevenStop({ ...trade, currentPrice: 124.99 }, 1), null);
-    assert.equal(labBreakevenStop({ ...trade, currentPrice: null }, 1), null);
-    assert.equal(labBreakevenStop({ entryPrice: 100, stopLoss: 100, currentPrice: 150 }, 1), null);
-    assert.equal(labBreakevenStop({ ...trade, currentPrice: 150 }, null), null);
+  it("stays unarmed below +1R, and never trails when the profile has no breakeven", () => {
+    assert.equal(labTrailStop(100, 124.99, candle), null);
+    assert.equal(labTrailStop(100, 150, { ...candle, breakevenR: null }), null);
+  });
+  it("never trails below entry", () => {
+    assert.equal(labTrailStop(100, 125, { ...candle, trailPct: 0.5 }), 100);
+  });
+  it("scalp rules: arms at +18% and trails 10% below the peak", () => {
+    assert.equal(labTrailStop(100, 118, { stopPct: 0.18, breakevenR: 1, trailPct: 0.1 }), 106.2);
   });
 });
 

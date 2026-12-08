@@ -1,6 +1,7 @@
 // npm run lab:backtest [-- --limit=N]
-// Replays the two Strategy Lab profiles over stored 1-minute NSE equity history in .data/history. Read-only on the
-// history; writes results under .test-data/lab-backtest/<run>/. Places no orders and touches no paper ledger.
+// Replays the two Strategy Lab profiles over stored 1-minute NSE equity history in .data/history, once with the timed exit
+// and once untimed (A/B), on the full history and on the 2026 slice. Read-only on the history; writes results under
+// .test-data/lab-backtest/<run>/. Places no orders and touches no paper ledger.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { LAB_PROFILES } from "../src/lib/lab/profiles.ts";
@@ -36,35 +37,61 @@ function loadMinuteBars(files: string[]): Candle[] {
   return [...byTime.entries()].sort((a, b) => a[0] - b[0]).map(([, c]) => c);
 }
 
+const MODES = [
+  { mode: "TIMED", timed: true },
+  { mode: "UNTIMED", timed: false },
+] as const;
+
 const instruments = [...instrumentFiles().entries()].slice(0, limit);
-const trades = new Map<string, LabTradeResult[]>(LAB_PROFILES.map((p) => [p, []]));
+// key: `${profile}|${mode}` -> every trade across instruments
+const trades = new Map<string, LabTradeResult[]>();
+for (const profile of LAB_PROFILES) for (const { mode } of MODES) trades.set(`${profile}|${mode}`, []);
 for (const [, files] of instruments) {
   const bars = loadMinuteBars(files);
-  for (const profile of LAB_PROFILES) trades.get(profile)!.push(...replayLabProfile(profile, bars));
+  for (const profile of LAB_PROFILES) {
+    for (const { mode, timed } of MODES) trades.get(`${profile}|${mode}`)!.push(...replayLabProfile(profile, bars, timed));
+  }
 }
 
-const summaries: LabBacktestSummary[] = LAB_PROFILES.map((p) => summarizeReplay(p, trades.get(p)!));
+const SLICES = [
+  { slice: "FULL", keep: (_t: LabTradeResult) => true },
+  { slice: "2026", keep: (t: LabTradeResult) => t.date.startsWith("2026-") },
+] as const;
+
+type Row = { profile: string; mode: string; slice: string; summary: LabBacktestSummary };
+const rows: Row[] = [];
+for (const profile of LAB_PROFILES) {
+  for (const { mode } of MODES) {
+    const all = trades.get(`${profile}|${mode}`)!;
+    for (const { slice, keep } of SLICES) rows.push({ profile, mode, slice, summary: summarizeReplay(profile, all.filter(keep)) });
+  }
+}
+
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const outDir = path.join(OUT_ROOT, stamp);
 fs.mkdirSync(outDir, { recursive: true });
-fs.writeFileSync(path.join(outDir, "summary.json"), JSON.stringify({ generatedAt: new Date().toISOString(), instruments: instruments.length, summaries }, null, 2));
+fs.writeFileSync(path.join(outDir, "summary.json"), JSON.stringify({ generatedAt: new Date().toISOString(), instruments: instruments.length, rows }, null, 2));
 for (const profile of LAB_PROFILES) {
-  const header = "profile,date,direction,kind,signalTime,entry,stop,exitTime,exitPrice,exitReason,grossR,minutesHeld,score,grade";
-  const rows = trades.get(profile)!.map((t) => [t.profile, t.date, t.direction, t.kind, t.signalTime, t.entry, t.stop, t.exitTime, t.exitPrice, t.exitReason, t.grossR, t.minutesHeld, t.score ?? "", t.grade ?? ""].join(","));
-  fs.writeFileSync(path.join(outDir, `trades-${profile}.csv`), [header, ...rows].join("\n") + "\n");
+  for (const { mode } of MODES) {
+    const header = "profile,date,direction,kind,signalTime,entry,stop,exitTime,exitPrice,exitReason,grossR,minutesHeld,score,grade";
+    const body = trades.get(`${profile}|${mode}`)!.map((t) => [t.profile, t.date, t.direction, t.kind, t.signalTime, t.entry, t.stop, t.exitTime, t.exitPrice, t.exitReason, t.grossR, t.minutesHeld, t.score ?? "", t.grade ?? ""].join(","));
+    fs.writeFileSync(path.join(outDir, `trades-${profile}-${mode}.csv`), [header, ...body].join("\n") + "\n");
+  }
 }
 
 const fmt = (n: number | null, digits = 2) => (n === null ? "n/a" : n.toFixed(digits));
-console.log(`Basis: ${summaries[0]!.basis} (${instruments.length} instruments, stored 1m equity history)`);
-console.log("Profile          Trades  WinRate  GrossR   AvgR    PF     NetR");
-for (const s of summaries) {
-  console.log(`${s.profile.padEnd(16)} ${String(s.trades).padStart(6)}  ${fmt(s.winRate === null ? null : s.winRate * 100, 1).padStart(6)}%  ${fmt(s.grossR).padStart(7)}  ${fmt(s.avgGrossR, 3).padStart(6)}  ${fmt(s.profitFactor).padStart(5)}  n/a`);
+console.log(`Basis: ${rows[0]!.summary.basis} (${instruments.length} instruments, stored 1m equity history)`);
+console.log(`Net R: ${rows[0]!.summary.netRNote}.`);
+console.log("\nProfile          Exit      Slice  Trades  WinRate  GrossR    AvgR     PF");
+for (const r of rows) {
+  const s = r.summary;
+  const winRate = s.winRate === null ? "n/a" : `${(s.winRate * 100).toFixed(1)}%`;
+  console.log(`${r.profile.padEnd(16)} ${r.mode.padEnd(9)} ${r.slice.padEnd(6)} ${String(s.trades).padStart(6)}  ${winRate.padStart(7)}  ${fmt(s.grossR).padStart(7)}  ${fmt(s.avgGrossR, 3).padStart(7)}  ${fmt(s.profitFactor).padStart(6)}`);
 }
-console.log(`Net R: ${summaries[0]!.netRNote}.`);
-console.log("\nBy conviction grade");
+console.log("\nBy conviction grade (TIMED, FULL)");
 console.log("Profile          Grade  Trades  WinRate  GrossR   PF");
 for (const profile of LAB_PROFILES) {
-  for (const { grade, summary: s } of summarizeByGrade(profile, trades.get(profile)!)) {
+  for (const { grade, summary: s } of summarizeByGrade(profile, trades.get(`${profile}|TIMED`)!)) {
     const winRate = s.winRate === null ? "n/a" : `${(s.winRate * 100).toFixed(1)}%`;
     console.log(`${profile.padEnd(16)} ${grade.padEnd(5)} ${String(s.trades).padStart(6)}  ${winRate.padStart(7)}  ${fmt(s.grossR).padStart(7)}  ${fmt(s.profitFactor).padStart(5)}`);
   }

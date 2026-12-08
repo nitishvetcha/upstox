@@ -33,7 +33,8 @@ export interface LabRules {
   stopPct: number;
   targetPct: number;
   breakevenR: number | null;
-  timeExitMinutes: number;
+  trailPct: number;
+  timeExitMinutes: number; // the hold limit used when the lane's exit mode is TIMED
   timeExitReason: "TIME_EXIT_25M" | "TIME_EXIT_8M";
   maxSpreadOfLtp: number | null; // bid-ask gap as a fraction of LTP; null: only the shared execution filters apply
   strategyName: StrategyName;
@@ -47,6 +48,7 @@ export const LAB_RULES: Record<LabProfile, LabRules> = {
     stopPct: 0.25,
     targetPct: 0.375, // 1.5R on a 25% stop
     breakevenR: 1,
+    trailPct: 0.15, // once armed, the stop trails this far below the peak mark (never below entry)
     timeExitMinutes: 25,
     timeExitReason: "TIME_EXIT_25M",
     maxSpreadOfLtp: null,
@@ -58,7 +60,8 @@ export const LAB_RULES: Record<LabProfile, LabRules> = {
     barMinutes: 2,
     stopPct: 0.18,
     targetPct: 0.22,
-    breakevenR: null,
+    breakevenR: 1,
+    trailPct: 0.10,
     timeExitMinutes: 8,
     timeExitReason: "TIME_EXIT_8M",
     maxSpreadOfLtp: 0.008,
@@ -66,11 +69,20 @@ export const LAB_RULES: Record<LabProfile, LabRules> = {
   },
 };
 
-// Intraday time exits. Minutes are measured from the paper trade's entry timestamp.
-export const PROFILE_TIME_EXIT: Record<LabProfile, { minutes: number; reason: "TIME_EXIT_25M" | "TIME_EXIT_8M" }> = {
-  "lab-candle-5m": { minutes: LAB_RULES["lab-candle-5m"].timeExitMinutes, reason: LAB_RULES["lab-candle-5m"].timeExitReason },
-  "lab-scalp-2m": { minutes: LAB_RULES["lab-scalp-2m"].timeExitMinutes, reason: LAB_RULES["lab-scalp-2m"].timeExitReason },
+// Exit mode per lane, chosen by the A/B backtest (see scripts/lab-backtest.ts). TIMED: the hold limit below applies.
+// UNTIMED: no hold limit; a trade exits only on stop, target, trailing stop or the 15:15 IST square-off.
+export type LabExitMode = "TIMED" | "UNTIMED";
+export const LAB_EXIT_MODE: Record<LabProfile, LabExitMode> = {
+  // Backtest 2026-12-08: candle UNTIMED wins PF and gross R on full and 2026; scalp splits PF vs gross R, so TIMED stays.
+  "lab-candle-5m": "UNTIMED",
+  "lab-scalp-2m": "TIMED",
 };
+
+// The hold limit for a lab lane, or null when the lane is untimed. Minutes run from the trade's entry timestamp.
+export function labTimeExit(profile: LabProfile): { minutes: number; reason: "TIME_EXIT_25M" | "TIME_EXIT_8M" } | null {
+  if (LAB_EXIT_MODE[profile] === "UNTIMED") return null;
+  return { minutes: LAB_RULES[profile].timeExitMinutes, reason: LAB_RULES[profile].timeExitReason };
+}
 
 // Target 1 in R units of the premium stop.
 export function targetRFor(profile: LabProfile): number {
@@ -90,8 +102,8 @@ export function labRuleSummary(profile: LabProfile): string {
     `${r.timeframe} bars`,
     `stop -${pct(r.stopPct)}`,
     `T1 +${pct(r.targetPct)} (${Math.round(targetRFor(profile) * 100) / 100}R)`,
-    r.breakevenR === null ? "no trail" : `trail to entry at +${r.breakevenR}R`,
-    `time exit ${r.timeExitMinutes}m`,
+    r.breakevenR === null ? "no trail" : `stop to entry at +${r.breakevenR}R, then trails ${pct(r.trailPct)} below peak`,
+    labTimeExit(profile) ? `time exit ${r.timeExitMinutes}m` : "no time exit",
   ];
   if (r.maxSpreadOfLtp !== null) parts.push(`spread <= ${pct(r.maxSpreadOfLtp)} of LTP`);
   return parts.join(" · ");

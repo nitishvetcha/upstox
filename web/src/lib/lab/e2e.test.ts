@@ -135,7 +135,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     engine.closeDeadlineTrades(now);
   }
 
-  it("lab-candle-5m: an opening-range breakout becomes an opportunity, an isolated paper trade, and a TIME_EXIT_25M close", async () => {
+  it("lab-candle-5m: an opening-range breakout becomes an opportunity, an isolated paper trade, held untimed to the 15:15 square-off", async () => {
     const now = at("09:37");
     const snapshot = liveSnapshot(now);
 
@@ -165,14 +165,15 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     assert.equal(tradeOf().status, "OPEN");
     assert.equal(tradeOf().stopLoss, opp.stop, "the premium stop is the opportunity's stop");
 
-    cycle(snapshot, plus(now, 24));
-    assert.equal(tradeOf().status, "OPEN", "still held at 24 minutes");
+    // The candle lane is untimed (LAB_EXIT_MODE): no 25-minute exit, so the trade is still held at 25 minutes.
     cycle(snapshot, plus(now, 25));
+    assert.equal(tradeOf().status, "OPEN", "still held at 25 minutes");
+    cycle(snapshot, at("15:15"));
     assert.equal(tradeOf().status, "CLOSED");
-    assert.equal(tradeOf().exitReason, "TIME_EXIT_25M");
+    assert.equal(tradeOf().exitReason, "EOD_SQUARE_OFF");
 
     m.sync.syncLinkedOpportunities();
-    assert.equal(m.store.getPaperOpportunity(opp.id)?.status, "TIME_EXIT_25M", "the opportunity keeps its own lab exit label");
+    assert.equal(m.store.getPaperOpportunity(opp.id)?.status, "EOD_EXIT", "the opportunity closes at the square-off, the same status every EOD exit gets");
 
     const rows = m.comparison.labComparison(m.store.listPaperOpportunities(), engine.getTrades());
     const candleRow = rows.find((r) => r.profile === "lab-candle-5m")!;
