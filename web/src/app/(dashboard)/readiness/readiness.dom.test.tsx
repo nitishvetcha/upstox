@@ -95,3 +95,33 @@ test("an exec-v1 card keeps its ledger detail behind a toggle and shows no NaN, 
   assert.doesNotMatch(container.textContent ?? "", /NaN|undefined|null|Infinity/, "a missing profit factor reads as a dash");
   await act(async () => root.unmount());
 });
+
+test("a strategy with 3 costed trades in quarantine shows that progress, keeps the 30-per-setup and 250-trade gates, and shows the entry strip", async () => {
+  const quarantined = {
+    ...report,
+    requirements: { minimumCompletedTrades: 250, minimumProfitFactor: 1.15, maximumDrawdownR: 15, setupQuarantineTrades: 30 },
+    gate: { entries: "ACTIVE", eventRisk: "NONE", line: "Exec-V1 entries: ACTIVE (MCX session) · Event risk: NONE" },
+    labComparison: [],
+    strategies: [{
+      strategy: "EXEC_V1", verdict: "INSUFFICIENT_EVIDENCE", completedTrades: 0, netR: 0.6, profitFactor: 1.5, maxDrawdownR: 0.4,
+      distinctRegimes: [], costedLedgerRecords: 3, quarantinedTrades: 3, excludedRecords: 0, blockers: ["3 verified outcome(s) remain in the 30-trade setup quarantine", "0/250 verified completed live-paper trades"],
+      exclusionReasons: {}, setups: [{ setup: "ORB", completedTrades: 3, netR: 0.6, profitFactor: 1.5, maxDrawdownR: 0.4, status: "INSUFFICIENT_SAMPLE" }],
+      nextRequirement: "Continue collecting exchange-verified LIVE paper observations.", realMoneyEligible: false,
+    }],
+  };
+  const previousFetch = g.fetch;
+  g.fetch = async () => new Response(JSON.stringify(quarantined), { status: 200, headers: { "Content-Type": "application/json" } });
+  try {
+    const { container, root } = await mount();
+    await settle();
+    const card = (Array.from(container.querySelectorAll("article")) as HTMLElement[]).find((a) => a.querySelector("h2")?.textContent === "EXEC V1");
+    assert.ok(card, "the exec-v1 card is rendered");
+    assert.match(card.textContent ?? "", /Costed ledger: 3 \(needs 30\/setup to unlock readiness\)/);
+    assert.match(card.textContent ?? "", /0\/250 verified completed live-paper trades/);
+    assert.match(card.textContent ?? "", /INSUFFICIENT EVIDENCE/);
+    assert.match(container.textContent ?? "", /Exec-V1 entries: ACTIVE \(MCX session\) · Event risk: NONE/);
+    await act(async () => root.unmount());
+  } finally {
+    g.fetch = previousFetch;
+  }
+});

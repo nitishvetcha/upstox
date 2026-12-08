@@ -9,6 +9,8 @@ import { getAccessToken } from "@/lib/services/upstoxAuth";
 import { getPaperTradingEngine } from "@/lib/services/paperStore";
 import { COLLECTOR_FILTER_VERSION } from "@/lib/services/executionFilters";
 import { execV1Records, labComparison } from "@/lib/lab/comparison";
+import { allNews } from "@/lib/services/newsApi";
+import { execGateStatus } from "@/lib/services/execGate";
 
 // Read-only operator report. It cannot place orders or mark a strategy ready
 // for real money; see `realMoneyEligible: false` on every returned strategy.
@@ -24,9 +26,11 @@ export async function GET(request: Request) {
   const trades = getPaperTradingEngine().getTrades();
   const exec = execV1Records(opportunities, trades);
   const { cutoff, strategies, legacyPreExecV1 } = currentPaperReadiness(exec.opportunities, exec.trades);
+  const news = await allNews().catch(() => null);
   return Response.json({
     generatedAt: new Date().toISOString(),
     requirements: PAPER_READINESS_REQUIREMENTS,
+    gate: execGateStatus(new Date(), news),
     strategies,
     legacyPreExecV1: { effectiveFrom: cutoff, ...legacyPreExecV1 },
     labComparison: labComparison(opportunities, trades),

@@ -8,7 +8,8 @@ import { numText } from "@/lib/displayNumbers";
 
 type Payload = {
   generatedAt: string;
-  requirements: { minimumCompletedTrades: number; minimumProfitFactor: number; maximumDrawdownR: number };
+  requirements: { minimumCompletedTrades: number; minimumProfitFactor: number; maximumDrawdownR: number; setupQuarantineTrades?: number };
+  gate?: { entries: "ACTIVE" | "PAUSED" | "IDLE"; eventRisk: string; line: string };
   strategies: StrategyReadinessReport[];
   labComparison?: LabComparisonRow[];
   mcxContractHealth: McxContractHealth[];
@@ -44,6 +45,7 @@ export default function ReadinessPage() {
       <p className="text-xs font-semibold uppercase tracking-widest text-sky-400">Validation control room</p>
       <h1 className="mt-1 text-2xl font-bold text-zinc-100">Strategy Readiness</h1>
       <p className="mt-2 max-w-3xl text-sm text-zinc-400">{data.disclaimer}</p>
+      {data.gate && <p className={`mt-3 rounded-lg border px-3 py-2 font-mono text-xs ${data.gate.entries === "PAUSED" ? "border-amber-700/60 bg-amber-950/30 text-amber-200" : "border-zinc-800 bg-zinc-900 text-zinc-300"}`}>{data.gate.line}</p>}
     </header>
 
     <dl className="flex flex-wrap gap-x-8 gap-y-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-3 text-sm">
@@ -69,6 +71,7 @@ export default function ReadinessPage() {
           <div><dt className="text-zinc-500">Net R</dt><dd className="font-mono text-zinc-100">{numText(strategy.netR)}</dd></div>
           <div><dt className="text-zinc-500">Profit factor</dt><dd className="font-mono text-zinc-100">{numText(strategy.profitFactor)}</dd></div>
         </dl>
+        <p className="mt-3 text-xs text-zinc-400">Costed ledger: <span className="font-mono text-zinc-200">{plain(strategy.costedLedgerRecords)}</span> <span className="text-zinc-500">(needs {plain(data.requirements.setupQuarantineTrades ?? 30)}/setup to unlock readiness)</span></p>
         {strategy.blockers.length > 0 && <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-amber-200">{strategy.blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul>}
         <p className="mt-auto pt-3 text-xs text-zinc-400">{strategy.nextRequirement}</p>
         <details className="mt-3 border-t border-zinc-800 pt-2 text-xs text-zinc-500">

@@ -1,7 +1,7 @@
 // Pure news analysis: normalization, dedupe, relevance, sentiment, aggregation, event risk. No I/O.
 import type { Article, IndexId, NewsEvent, NewsSentiment } from "../types.ts";
 import {
-  AMBIGUOUS, EVENT_RULES, FINANCE_CONTEXT, REVERSERS, STREAK_TERMS, TIMING_WINDOW, EXTREME_MIN_ARTICLES, FRESHNESS, MIN_RELEVANCE, NEGATIVE, NEGATORS, NEUTRALIZERS, POSITIVE, RELEVANCE, RISK_ORDER, type RiskLevel,
+  AMBIGUOUS, EVENT_RULES, FINANCE_CONTEXT, HALT_TERMS, REVERSERS, STREAK_TERMS, TIMING_WINDOW, FRESHNESS, MIN_RELEVANCE, NEGATIVE, NEGATORS, NEUTRALIZERS, POSITIVE, RELEVANCE, RISK_ORDER, type RiskLevel,
 } from "./newsConfig.ts";
 import { NewsError } from "./errors.ts";
 
@@ -135,6 +135,7 @@ export const freshnessWeight = (publishedAt: string, now: Date) =>
 function detectEvents(articles: Article[], index: IndexId, now: Date): NewsSentiment["eventRisk"] {
   const windowMs = FRESHNESS.eventWindowHours * 3_600_000;
   const hits: NewsEvent[] = [];
+  const isHaltToday = (h: NewsEvent) => h.timing === "TODAY" && HALT_TERMS.some((p) => has(tokenize(h.headline), p));
   for (const a of articles) {
     if (now.getTime() - Date.parse(a.publishedAt) > windowMs) continue;
     const tokens = tokenize(`${a.title} ${a.description}`);
@@ -161,16 +162,19 @@ function detectEvents(articles: Article[], index: IndexId, now: Date): NewsSenti
     if (isScheduledMacro && sev >= RISK_ORDER.indexOf("HIGH") && list.length < 3 && list.every((h) => h.timing === "UNSPECIFIED")) {
       sev = RISK_ORDER.indexOf("MEDIUM");
     }
-    // HIGH → EXTREME only when widely corroborated AND stated as happening today (a scheduled week stays HIGH).
-    if (list.length >= EXTREME_MIN_ARTICLES && sev === RISK_ORDER.indexOf("HIGH") && list.some((h) => h.timing === "TODAY")) sev++;
+    // EXTREME only for a halt-level headline stated as happening today. Article count never escalates (a scheduled week stays HIGH).
+    if (list.some(isHaltToday)) sev = RISK_ORDER.indexOf("EXTREME");
     level = RISK_ORDER[Math.max(RISK_ORDER.indexOf(level), sev)];
     assessed.push({ category, list, sev });
   }
   const top = assessed.sort((a, b) => b.sev - a.sev || b.list.length - a.list.length)[0];
+  const halt = level === "EXTREME" ? hits.find(isHaltToday) : undefined;
   return {
     level,
     status: level === "NONE" ? "NONE" : "DETECTED",
-    reason: top ? `${top.list[0].label} detected in ${top.list.length} article${top.list.length > 1 ? "s" : ""}${top.list.some((t) => t.timing === "TODAY") ? " (today)" : top.list.some((t) => t.timing === "UPCOMING") ? " (upcoming)" : ""}` : null,
+    reason: halt
+      ? `${halt.label} today: "${halt.headline}"`
+      : top ? `${top.list[0].label} detected in ${top.list.length} article${top.list.length > 1 ? "s" : ""}${top.list.some((t) => t.timing === "TODAY") ? " (today)" : top.list.some((t) => t.timing === "UPCOMING") ? " (upcoming)" : ""}` : null,
     events: hits.slice(0, 20),
   };
 }

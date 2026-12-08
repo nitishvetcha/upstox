@@ -310,6 +310,22 @@ test("25. live-inspection fixes: baseball 'RBI', losing streak, rate hike, space
   assert.equal(analyzeNews(week, "nifty", NOW, "x").eventRisk.level, "HIGH", "scheduled week: HIGH, not EXTREME");
 });
 
+test("26. EXTREME needs a halt-level headline stated today: volume of ordinary news never halts entries", () => {
+  // Four bank-sector HIGH headlines dated today are a busy day, not an event halt.
+  const busy = ["RBI restricts lending at a lender; bank stocks fall today", "Bank default fears rise today; bank stocks slip", "Lender moratorium rumours today; bank stocks weak", "RBI penalty on a bank today; bank stocks drop"].map((t, i) => art(t, i + 1));
+  assert.equal(analyzeNews(busy, "banknifty", NOW, "x").eventRisk.level, "HIGH");
+  const generic = ["Nifty ends higher today", "Stocks rally today as Nifty gains", "Nifty closes up today", "Traders eye Nifty today"].map((t, i) => art(t, i + 1));
+  assert.equal(analyzeNews(generic, "nifty", NOW, "x").eventRisk.level, "NONE");
+});
+
+test("27. halt-level headlines stated today escalate to EXTREME, and the reason names the headline", () => {
+  for (const headline of ["RBI policy today keeps repo rate unchanged", "Union Budget today lifts Nifty stocks", "Circuit breaker triggered today on Nifty"]) {
+    const r = analyzeNews([art(headline, 1)], "nifty", NOW, "x").eventRisk;
+    assert.equal(r.level, "EXTREME", headline);
+    assert.equal(r.reason, `${r.events[0]!.label} today: "${headline}"`, headline);
+  }
+});
+
 test("26. uncorroborated unspecified-timing macro mention (e.g. commentary on repo rate) stays MEDIUM, not HIGH", () => {
   const unspecified = [art("Report suggests 25 bps repo rate cut by RBI in coming months", 1)];
   const res = analyzeNews(unspecified, "nifty", NOW, "x");

@@ -21,7 +21,12 @@ export const MIN_RELEVANCE = 0.4; // below this an article does not count for an
 export const AMBIGUOUS = new Set(["rbi", "fed", "mpc", "inr", "cpi", "crude"]);
 // Finance context that also confirms an ambiguous term (not relevance terms themselves).
 export const FINANCE_CONTEXT = ["market", "markets", "policy", "rate", "rates", "bank", "banks", "inflation", "stocks", "shares", "economy", "repo", "bps", "yields", "investors", "lending", "liquidity", "monetary"];
-export const EXTREME_MIN_ARTICLES = 4; // HIGH → EXTREME only with this many articles AND the event stated as today
+// EXTREME (which halts new Exec-V1 entries) needs a headline that names a halt-level event, stated as happening today.
+// Volume alone never escalates: a day with many ordinary articles stays at its real severity.
+export const HALT_TERMS = [
+  "rbi policy", "rbi monetary policy", "mpc rate", "mpc decision", "repo rate decision", "union budget", "election result", "election results",
+  "circuit breaker", "trading halt", "market halt", "fed rate decision", "declares war", "at war", "state of emergency", "national emergency", "emergency rate cut",
+];
 
 type Terms = [phrase: string, weight: number][];
 const BROAD: Terms = [["nifty 50", 1], ["nifty50", 1], ["sensex", 0.9], ["nse", 0.8], ["dalal street", 0.9], ["indian market", 0.9], ["indian markets", 0.9], ["indian stocks", 0.9], ["indian equities", 0.9], ["indian equity", 0.9], ["domestic market", 0.7], ["benchmark indices", 0.8], ["benchmark index", 0.8], ["stock market", 0.5]];
@@ -95,7 +100,7 @@ export const TIMING_WINDOW = 10;
 export const NEUTRALIZERS = ["unchanged", "flat", "steady", "holds rates", "keeps rates", "maintains", "status quo"]; // dampen, never flip
 
 export type EventCategory =
-  | "RBI" | "FED" | "INFLATION" | "GDP" | "EMPLOYMENT" | "BUDGET" | "ELECTIONS" | "GEOPOLITICAL" | "CRUDE" | "CURRENCY" | "BANKING" | "CONSTITUENT";
+  | "RBI" | "FED" | "INFLATION" | "GDP" | "EMPLOYMENT" | "BUDGET" | "ELECTIONS" | "GEOPOLITICAL" | "CRUDE" | "CURRENCY" | "BANKING" | "CONSTITUENT" | "MARKET_HALT";
 export type RiskLevel = "NONE" | "LOW" | "MEDIUM" | "HIGH" | "EXTREME";
 export const RISK_ORDER: RiskLevel[] = ["NONE", "LOW", "MEDIUM", "HIGH", "EXTREME"];
 
@@ -113,6 +118,7 @@ export const EVENT_RULES: { category: EventCategory; any: string[]; with?: strin
   { category: "CRUDE", any: ["crude", "brent", "oil prices"], with: ["surge", "surges", "spike", "spikes", "soar", "soars", "plunge", "plunges", "jump", "jumps", "shock"], nifty: "MEDIUM", bank: "LOW", label: "Crude oil shock" },
   { category: "CURRENCY", any: ["rupee"], with: ["record low", "all-time low", "plunge", "plunges", "slump", "slumps", "crash", "weakest"], nifty: "MEDIUM", bank: "MEDIUM", label: "Rupee shock" },
   { category: "BANKING", any: ["bank collapse", "bank failure", "bank default", "moratorium", "rbi penalty", "rbi bars", "rbi restricts", "liquidity crisis"], nifty: "MEDIUM", bank: "HIGH", label: "Banking-sector event" },
+  { category: "MARKET_HALT", any: ["circuit breaker", "trading halt", "market halt"], nifty: "HIGH", bank: "HIGH", label: "Market halt" },
   { category: "CONSTITUENT", any: ["q1 results", "q2 results", "q3 results", "q4 results", "earnings", "quarterly results"], nifty: "LOW", bank: "LOW", label: "Major constituent results" },
 ];
 

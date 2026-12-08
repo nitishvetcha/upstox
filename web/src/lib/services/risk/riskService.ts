@@ -152,7 +152,7 @@ export function evaluateTradeRisk(
   const eventLevel = snapshot.news.detail?.eventRisk?.level;
   if (eventLevel === "EXTREME" && config.blockExtremeEventRisk !== false) {
     reasons.push("EXTREME_EVENT_RISK");
-    humanReasons.push("EXTREME event risk active: new trades blocked");
+    humanReasons.push(`EXTREME event risk active (${snapshot.news.detail?.eventRisk?.reason ?? "reason not recorded"}): new trades blocked`);
   }
 
   // Check data freshness and session state via structured freshnessOf
