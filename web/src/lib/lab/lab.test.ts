@@ -65,19 +65,23 @@ describe("scanCandle5m", () => {
     assert.deepEqual(scanCandle5m(breakoutAt(11 * 60 + 30)), []);
   });
 
-  it("opens nothing before the 15m trend is ready: the same breakout at 09:45 has no signal", () => {
-    // Only the opening range and one warm-up bar: fewer than three 15m buckets have closed, so the trend filter is off.
-    assert.deepEqual(scanCandle5m([...OR_BARS, WARM_UP[0]!, bar(OPEN + 30, 100.3, 101.6, 100.2, 101.4, 2000)]), []);
+  it("does not block a 09:30-10:00 breakout while the 15m trend is still warming up", () => {
+    // Only the opening range and one warm-up bar: fewer than three 15m buckets have closed, so htfPasses lets the setup through.
+    const [sig] = scanCandle5m([...OR_BARS, WARM_UP[0]!, bar(OPEN + 30, 100.3, 101.6, 100.2, 101.4, 2000)]);
+    assert.equal(sig?.kind, "OR_BREAKOUT");
   });
 
-  it("stays silent on a price-only engulfing when no futures volume has arrived: it scores 73, below the A gate", () => {
-    // The same engulfing as the volume test, with no volume: the trend, RSI and EMA21 reach all pass, but the volume points
-    // are missing and the setup scores 73. Grades B and C do not open (MIN_SCORE 75).
+  it("opens a price-only engulfing with no futures volume at score 72-74: the no-volume gate is 72, not 75", () => {
+    // The same engulfing as the volume test, with no volume. Trend, RSI and EMA21 pass and the volume points are missing,
+    // so the setup scores 73: above the 72 no-volume gate, below the 75 gate that applies once volume is known.
     const session: Candle[] = [];
     for (let i = 0; i < 18; i++) session.push(bar(OPEN + i * 5, 100, 101, 99, drift(i), null));
     session.push(bar(OPEN + 90, 100.5, 101, 99, 100, null));
     session.push(bar(OPEN + 95, 99.9, 100.9, 99.5, 100.8, null));
-    assert.deepEqual(scanCandle5m(session), []);
+    const signals = scanCandle5m(session);
+    assert.equal(signals.length, 1);
+    const score = signals[0]?.score ?? -1;
+    assert.ok(score >= 72 && score < 75, `score ${score}`);
   });
 
   it("fires a VWAP-rejection bullish engulfing only with at least 1.4x average volume", () => {

@@ -7,7 +7,7 @@
 // Stops are structural, capped at 2 ATR. The option spread gate (bid-ask <= 0.8% of LTP) lives in buildLabAnalysis.
 import type { Candle } from "../types.ts";
 import { averageVolume, bodyShare, boundStop, confluenceReasons, istDate, istMinute, runningVwap, sessionIndicators } from "./bars.ts";
-import { htfAligned, htfSeries } from "./htf.ts";
+import { htfPasses, htfSeries } from "./htf.ts";
 import type { LabSignal } from "./profiles.ts";
 import { executionPoints, finishScore, opposingWickShare, scoreSetup, type SetupInput } from "./scoring.ts";
 
@@ -16,6 +16,7 @@ import { executionPoints, finishScore, opposingWickShare, scoreSetup, type Setup
 export const ENTRY_CUTOFF_MIN = 14 * 60 + 50; // last 2m entry minute, used in the readiness text
 const PRIME_WINDOWS: ReadonlyArray<readonly [number, number]> = [[9 * 60 + 20, 11 * 60], [13 * 60 + 45, 14 * 60 + 50]];
 const MIN_SCORE = 75;
+const MIN_SCORE_NO_VOLUME = 72;
 
 function inPrimeWindow(minute: number): boolean {
   return PRIME_WINDOWS.some(([from, to]) => minute >= from && minute < to);
@@ -50,7 +51,8 @@ export function scanScalp2m(session: Candle[]): LabSignal[] {
     if (i - lastBar[direction] < COOLDOWN_BARS || !(risk > 0)) return;
     // Execution waits for the option quote (collector), so the scanner scores the first four parts only.
     const scored = finishScore(scoreSetup(setup), executionPoints({ timeframe: "2m", minute: istMinute(bar.timestamp), spreadPct: undefined, eventRisk: null }));
-    if (scored.score < MIN_SCORE) return;
+    // Without futures volume the volume points are missing: the bar is judged at 72 instead of 75.
+    if (scored.score < (bar.volume === null ? MIN_SCORE_NO_VOLUME : MIN_SCORE)) return;
     lastBar[direction] = i;
     out.push({
       profile: "lab-scalp-2m", date, direction, kind, patternName, signalTime: bar.timestamp,
@@ -73,8 +75,8 @@ export function scanScalp2m(session: Candle[]): LabSignal[] {
 
     const avg = averageVolume(session, i, 10, 1);
     const volumeRatio = bar.volume !== null && avg !== null && avg > 0 ? bar.volume / avg : null;
-    const longTrend = e9 > e21 && (vwap === null || bar.close > vwap) && rsi >= 54 && rsi <= 76 && htfAligned(htf[i] ?? null, "LONG");
-    const shortTrend = e9 < e21 && (vwap === null || bar.close < vwap) && rsi >= 24 && rsi <= 46 && htfAligned(htf[i] ?? null, "SHORT");
+    const longTrend = e9 > e21 && (vwap === null || bar.close > vwap) && rsi >= 54 && rsi <= 76 && htfPasses(htf[i] ?? null, "LONG");
+    const shortTrend = e9 < e21 && (vwap === null || bar.close < vwap) && rsi >= 24 && rsi <= 46 && htfPasses(htf[i] ?? null, "SHORT");
     const longReasons = confluenceReasons("LONG", rsi, volumeRatio, atr, vwap !== null);
     const shortReasons = confluenceReasons("SHORT", rsi, volumeRatio, atr, vwap !== null);
     const body = bodyShare(bar);

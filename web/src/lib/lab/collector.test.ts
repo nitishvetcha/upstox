@@ -98,6 +98,19 @@ describe("collectLabOpportunities", () => {
     assert.deepEqual((await collectLabOpportunities(second.deps)).created, []);
   });
 
+  it("blocks a second same-direction trade in a profile while one is OPEN on another index", async () => {
+    // BANKNIFTY already holds an open BULLISH lab-candle-5m trade: NIFTY's fresh long must wait, and nothing is recorded.
+    const openElsewhere = [{
+      strategyProfile: "lab-candle-5m" as const, underlying: "BANKNIFTY", direction: "BULLISH" as const, status: "OPEN" as const,
+      createdAt: ts("09:50"), labMeta: { signalTime: ts("09:50") },
+    }];
+    const { deps, saved } = setup({ existing: () => openElsewhere as never });
+    const result = await collectLabOpportunities(deps);
+    assert.deepEqual(result.created, []);
+    assert.equal(saved.length, 0);
+    assert.ok(result.blocked.some((b) => b.includes("across indices")), result.blocked.join("; "));
+  });
+
   it("does not let an earlier bar in the same session block a fresh signal", async () => {
     // An earlier, different signal bar on the same index, profile and direction must not suppress the new one.
     const earlier = [{

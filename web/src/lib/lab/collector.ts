@@ -77,7 +77,7 @@ export interface LabCollectDeps {
   provenanceOk(snapshot: Snapshot): boolean;
   // The chain for the expiry after currentExpiry; null when none is listed. Used only by the runner's expiry-day roll.
   nextExpirySnapshot?(index: UnderlyingId, currentExpiry: string): Promise<Snapshot | null>;
-  existing(): Pick<PaperOpportunity, "strategyProfile" | "underlying" | "direction" | "createdAt" | "labMeta">[];
+  existing(): Pick<PaperOpportunity, "strategyProfile" | "underlying" | "direction" | "createdAt" | "labMeta" | "status">[];
   save(opportunity: PaperOpportunity): void;
   // Receives one compact quote per opportunity recorded in this run: the contract the lab signal would trade.
   recordPremium?(rows: PremiumObservation[]): void;
@@ -163,6 +163,11 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
               o.labMeta?.signalTime === signal.signalTime,
           );
           if (duplicate) continue;
+          // One open trade per direction per profile across all indices: a second same-direction option would double the same bet.
+          if (known.some((o) => o.strategyProfile === profile && o.direction === direction && o.status === "OPEN")) {
+            blocked.push(`${index} ${profile}: a ${direction} trade is already open in this profile, across indices`);
+            continue;
+          }
           // Runner on expiry day after the 14:30 cutoff: the nearest contract has no time value left to carry overnight,
           // so the runner trades the next expiry instead.
           const runnerRules = rules.runner;
