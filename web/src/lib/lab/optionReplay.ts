@@ -1,0 +1,290 @@
+// Option-premium replay for the index lanes (pure). The premium is a Black-Scholes model price (options/greeks.ts) on the stored
+// index bars. No option premium history is stored, so these are MODELLED premiums, not market fills. Every assumption is a
+// named constant below; change them here, and say so in any report that uses them.
+import { greeks, type OptionType } from "../options/greeks.ts";
+import { istDate, istMinute, resampleSessions, SQUARE_OFF_MIN } from "./bars.ts";
+import { scanCandle5m } from "./candle5m.ts";
+import { scanPullback5m } from "./pullback5m.ts";
+import { LAB_RULES, type LabProfile, type LabRules, type LabSignal, type RunnerRules } from "./profiles.ts";
+import { runnerEntryRisk, runnerGapExit, runnerStop, runnerTimeExit, runnerTrailingActive, scanAfternoonRunner } from "./runner.ts";
+import type { Candle } from "../types.ts";
+
+export type IndexId = "NIFTY" | "BANKNIFTY";
+export type Moneyness = "ATM" | "OTM1";
+
+// ASSUMPTIONS. Strike step and lot size are the current contract values; historical lots differed, which changes rupee
+// amounts and charge shares, not R. Vol is a flat implied vol per index. Expiry is one weekday held across the whole window.
+export const INDEX_OPTION_SPECS: Record<IndexId, { step: number; lot: number; vol: number; expiryWeekday: number }> = {
+  NIFTY: { step: 50, lot: 75, vol: 0.13, expiryWeekday: 4 },      // weekly Thursday
+  BANKNIFTY: { step: 100, lot: 30, vol: 0.16, expiryWeekday: 3 }, // weekly Wednesday
+};
+export const OPTION_ASSUMPTIONS = {
+  rate: 0.065,        // risk-free, continuously compounded
+  spreadPct: 0.01,    // bid-ask gap as a fraction of premium, half paid on each side
+  spreadMinRupees: 0.1,
+  brokeragePerOrder: 20,
+  sttOnSell: 0.000625,   // on sell premium value
+  exchangeTxn: 0.0003503, // on both sides
+  sebi: 0.000001,
+  stampOnBuy: 0.00003,
+  gst: 0.18,             // on brokerage, exchange charge and SEBI fee
+};
+
+const DAY_MS = 86_400_000;
+const EXPIRY_CLOSE = "15:30:00";
+
+// Nearest weekly expiry on or after `day` (IST YYYY-MM-DD).
+export function expiryOn(index: IndexId, day: string): string {
+  const noon = Date.parse(`${day}T12:00:00+05:30`);
+  const dow = new Date(noon).getUTCDay();
+  const ahead = (INDEX_OPTION_SPECS[index].expiryWeekday - dow + 7) % 7;
+  return new Date(noon + ahead * DAY_MS).toISOString().slice(0, 10);
+}
+
+// Black-Scholes premium at spot `spot`, `now` (ms-precise), for the contract expiring at the close of `expiry`.
+export function modelPremium(index: IndexId, spot: number, strike: number, type: OptionType, now: Date, expiry: string): number {
+  const end = Date.parse(`${expiry}T${EXPIRY_CLOSE}+05:30`);
+  const tYears = Math.max((end - now.getTime()) / (365 * DAY_MS), 1 / (365 * 24 * 60));
+  const price = greeks({ spot, strike, tYears, rate: OPTION_ASSUMPTIONS.rate, vol: INDEX_OPTION_SPECS[index].vol, type }).price;
+  return Math.max(price, 0.05);
+}
+
+export function strikeFor(index: IndexId, spot: number, type: OptionType, moneyness: Moneyness): number {
+  const step = INDEX_OPTION_SPECS[index].step;
+  const atm = Math.round(spot / step) * step;
+  if (moneyness === "ATM") return atm;
+  return type === "CE" ? atm + step : atm - step;
+}
+
+const halfSpread = (premium: number) => Math.max(OPTION_ASSUMPTIONS.spreadMinRupees, OPTION_ASSUMPTIONS.spreadPct * premium) / 2;
+
+// NSE option charges for one round trip of `qty` units: brokerage per order, STT on the sell, exchange, SEBI, stamp, GST.
+export function optionChargesRupees(buyPremium: number, sellPremium: number, qty: number): number {
+  const A = OPTION_ASSUMPTIONS;
+  const buyValue = buyPremium * qty;
+  const sellValue = sellPremium * qty;
+  const brokerage = 2 * A.brokeragePerOrder;
+  const txn = A.exchangeTxn * (buyValue + sellValue);
+  const sebi = A.sebi * (buyValue + sellValue);
+  const stt = A.sttOnSell * sellValue;
+  const stamp = A.stampOnBuy * buyValue;
+  const gst = A.gst * (brokerage + txn + sebi);
+  return brokerage + txn + sebi + stt + stamp + gst;
+}
+
+export interface OptionTrade {
+  profile: LabProfile;
+  index: IndexId;
+  moneyness: Moneyness;
+  date: string;
+  direction: "LONG" | "SHORT";
+  kind: string;
+  signalTime: string;
+  expiry: string;
+  strike: number;
+  fill: number;
+  exitTime: string;
+  exitPremium: number;
+  exitReason: string;
+  minutesHeld: number;
+  grossR: number;
+  netR: number;
+}
+
+function settle(
+  base: { profile: LabProfile; index: IndexId; moneyness: Moneyness; date: string; direction: "LONG" | "SHORT"; kind: string; signalTime: string; expiry: string; strike: number; fill: number; risk: number; entryMs: number; lot: number },
+  exitMid: number, exitTime: string, exitReason: string,
+): OptionTrade {
+  const exitSell = Math.max(0, exitMid - halfSpread(exitMid));
+  const grossR = (exitSell - base.fill) / base.risk;
+  const netRupees = (exitSell - base.fill) * base.lot - optionChargesRupees(base.fill, exitSell, base.lot);
+  return {
+    profile: base.profile, index: base.index, moneyness: base.moneyness, date: base.date, direction: base.direction, kind: base.kind,
+    signalTime: base.signalTime, expiry: base.expiry, strike: base.strike, fill: base.fill, exitTime, exitPremium: exitSell, exitReason,
+    minutesHeld: Math.round((Date.parse(exitTime) - base.entryMs) / 60_000),
+    grossR: Math.round(grossR * 1000) / 1000,
+    netR: Math.round((netRupees / (base.risk * base.lot)) * 1000) / 1000,
+  };
+}
+
+// One intraday signal on the index's 5m session: entry at the signal bar's close premium, the profile's premium stop, target,
+// breakeven and peak trail, the timed hold (when `timed`) and the 15:15 square-off. Adverse extremes are checked before favourable
+// ones, so an ambiguous bar books the stop.
+export function simulateOptionSignal(signal: LabSignal, session: Candle[], index: IndexId, moneyness: Moneyness, timed: boolean): OptionTrade | null {
+  const k = session.findIndex((c) => c.timestamp === signal.signalTime);
+  if (k < 0) return null;
+  const rules = LAB_RULES[signal.profile];
+  const spec = INDEX_OPTION_SPECS[index];
+  const long = signal.direction === "LONG";
+  const type: OptionType = long ? "CE" : "PE";
+  const entryMs = Date.parse(signal.signalTime);
+  const expiry = expiryOn(index, istDate(signal.signalTime));
+  const strike = strikeFor(index, signal.entry, type, moneyness);
+  const mid0 = modelPremium(index, signal.entry, strike, type, new Date(entryMs), expiry);
+  const fill = mid0 + halfSpread(mid0);
+  const risk = fill * rules.stopPct;
+  const target = fill * (1 + rules.targetPct);
+  const base = { profile: signal.profile, index, moneyness, date: istDate(signal.signalTime), direction: signal.direction, kind: signal.kind, signalTime: signal.signalTime, expiry, strike, fill, risk, entryMs, lot: spec.lot };
+  const premium = (spot: number, at: string) => modelPremium(index, spot, strike, type, new Date(at), expiry);
+
+  let stop = fill * (1 - rules.stopPct);
+  let peak = fill;
+  let armed = false;
+  for (let j = k + 1; j < session.length; j++) {
+    const bar = session[j]!;
+    const adverse = premium(long ? bar.low : bar.high, bar.timestamp);
+    const favour = premium(long ? bar.high : bar.low, bar.timestamp);
+    if (adverse <= stop) {
+      const open = premium(bar.open, bar.timestamp);
+      const level = Math.min(stop, open);
+      const reason = stop > fill + 1e-9 ? "TRAILING_SL" : armed ? "BREAKEVEN_STOP" : "STOP_LOSS";
+      return settle(base, level, bar.timestamp, reason);
+    }
+    if (favour >= target) return settle(base, target, bar.timestamp, "TARGET");
+    peak = Math.max(peak, favour);
+    if (rules.breakevenR !== null && peak >= fill * (1 + rules.breakevenR * rules.stopPct)) {
+      armed = true;
+      stop = Math.max(stop, fill);
+    }
+    if (armed && rules.trailPct > 0) stop = Math.max(stop, peak * (1 - rules.trailPct));
+    const held = (Date.parse(bar.timestamp) - entryMs) / 60_000;
+    if (timed && held >= rules.timeExitMinutes) return settle(base, premium(bar.close, bar.timestamp), bar.timestamp, rules.timeExitReason);
+    if (istMinute(bar.timestamp) >= SQUARE_OFF_MIN || j === session.length - 1) {
+      return settle(base, premium(bar.close, bar.timestamp), bar.timestamp, "EOD_SQUARE_OFF");
+    }
+  }
+  return null;
+}
+
+// Intraday index lane over a 1-minute index series: the same scanner and busy-gate as the underlying replay (one open trade
+// per index per profile), priced through the option model.
+export function replayIndexLane(profile: "lab-candle-5m" | "lab-scalp-2m", minuteBars: Candle[], index: IndexId, moneyness: Moneyness, timed: boolean): OptionTrade[] {
+  const scan = profile === "lab-candle-5m" ? scanCandle5m : scanPullback5m;
+  const out: OptionTrade[] = [];
+  for (const session of resampleSessions(minuteBars, 5)) {
+    let busyUntil = -Infinity;
+    for (const signal of scan(session)) {
+      if (Date.parse(signal.signalTime) < busyUntil) continue;
+      const trade = simulateOptionSignal(signal, session, index, moneyness, timed);
+      if (!trade) continue;
+      out.push(trade);
+      busyUntil = Date.parse(trade.exitTime);
+    }
+  }
+  return out;
+}
+
+// Option Runner Lab over a 1-minute index series: enters on the afternoon signal, holds overnight on the entry contract, and
+// exits through the runner's own rules: the 09:15–09:20 gap exit, the stop ladder (runnerStop), the 14:30 expiry cutoff and the
+// 2-day cap while not trailing above entry.
+export function replayIndexRunner(minuteBars: Candle[], index: IndexId): OptionTrade[] {
+  const rules = LAB_RULES["lab-options-runner"];
+  const runner = rules.runner!;
+  const sessions = resampleSessions(minuteBars, 5);
+  const out: OptionTrade[] = [];
+  let open: RunnerPosition | null = null;
+
+  for (let s = 0; s < sessions.length; s++) {
+    const session = sessions[s]!;
+    const prevClose = s > 0 ? sessions[s - 1]![sessions[s - 1]!.length - 1]!.close : null;
+    if (!open) {
+      const signal = scanAfternoonRunner(session, rules)[0];
+      if (!signal) continue;
+      const day = istDate(signal.signalTime);
+      const k = session.findIndex((c) => c.timestamp === signal.signalTime);
+      const entryMs = Date.parse(signal.signalTime);
+      // An expiry-day entry after the zero-DTE minute rolls to the next expiry (collector behaviour).
+      let expiry = expiryOn(index, day);
+      if (expiry === day && istMinute(signal.signalTime) >= runner.zeroDteAfterMinute) expiry = expiryOn(index, new Date(Date.parse(`${day}T12:00:00+05:30`) + DAY_MS).toISOString().slice(0, 10));
+      const type: OptionType = signal.direction === "LONG" ? "CE" : "PE";
+      const strike = strikeFor(index, signal.entry, type, "ATM");
+      const mid0 = modelPremium(index, signal.entry, strike, type, new Date(entryMs), expiry);
+      const fill = mid0 + halfSpread(mid0);
+      const atr = runnerEntryRisk(signal.direction === "LONG" ? "BULLISH" : "BEARISH", session.slice(0, k + 1))?.atr ?? 0;
+      open = {
+        signal, entryDay: day, expiry, strike, type, fill, peak: fill, atr, entryMs, direction: signal.direction, kind: signal.kind,
+        risk: fill * rules.stopPct,
+      };
+      // Walk the rest of the entry session first.
+      const trade = walkRunner(open, session.slice(k + 1), prevClose, index, rules, runner);
+      if (trade) { out.push(trade); open = null; }
+      continue;
+    }
+    const trade = walkRunner(open, session, prevClose, index, rules, runner);
+    if (trade) { out.push(trade); open = null; }
+  }
+  return out;
+}
+
+interface RunnerPosition {
+  signal: LabSignal;
+  entryDay: string;
+  expiry: string;
+  strike: number;
+  type: OptionType;
+  fill: number;
+  peak: number;
+  atr: number;
+  entryMs: number;
+  direction: "LONG" | "SHORT";
+  kind: string;
+  risk: number;
+}
+
+// Walks one session of an open runner position. Returns the trade when it closes, null while it stays open.
+function walkRunner(pos: RunnerPosition, bars: Candle[], prevClose: number | null, index: IndexId, rules: LabRules, runner: RunnerRules): OptionTrade | null {
+  const long = pos.direction === "LONG";
+  const premium = (spot: number, at: string) => modelPremium(index, spot, pos.strike, pos.type, new Date(at), pos.expiry);
+  const build = (exitMid: number, exitTime: string, reason: string): OptionTrade => settle({
+    profile: "lab-options-runner", index, moneyness: "ATM", date: pos.entryDay, direction: pos.direction, kind: pos.kind,
+    signalTime: pos.signal.signalTime, expiry: pos.expiry, strike: pos.strike, fill: pos.fill, risk: pos.risk, entryMs: pos.entryMs, lot: INDEX_OPTION_SPECS[index].lot,
+  }, exitMid, exitTime, reason);
+
+  for (const bar of bars) {
+    const now = new Date(bar.timestamp);
+    const gapTriggered = prevClose !== null && pos.atr > 0 && runnerGapExit(
+      { direction: pos.direction, entryDay: pos.entryDay, atr: pos.atr, prevClose, spot: bar.open }, now, runner,
+    );
+    if (gapTriggered) return build(premium(bar.open, bar.timestamp), bar.timestamp, "OVERNIGHT_GAP_EXIT");
+
+    const stopLevel = runnerStop(pos.fill, pos.peak, rules) ?? pos.fill * (1 - rules.stopPct);
+    const trailing = runnerTrailingActive(pos.fill, pos.peak, stopLevel, rules);
+    const adverse = premium(long ? bar.low : bar.high, bar.timestamp);
+    if (adverse <= stopLevel) {
+      const open = premium(bar.open, bar.timestamp);
+      return build(Math.min(stopLevel, open), bar.timestamp, trailing ? "TRAILING_SL" : "STOP_LOSS");
+    }
+    const timeExit = runnerTimeExit(new Date(pos.entryMs), pos.expiry, now, runner, trailing);
+    if (timeExit) return build(premium(bar.close, bar.timestamp), bar.timestamp, timeExit);
+    pos.peak = Math.max(pos.peak, premium(long ? bar.high : bar.low, bar.timestamp));
+  }
+  return null;
+}
+
+export interface OptionSummary {
+  trades: number;
+  winRate: number | null;
+  grossR: number;
+  netR: number;
+  pfGross: number | null;
+  pfNet: number | null;
+}
+
+function pf(values: number[]): number | null {
+  const gains = values.filter((v) => v > 0).reduce((a, v) => a + v, 0);
+  const losses = -values.filter((v) => v < 0).reduce((a, v) => a + v, 0);
+  return losses > 0 ? Math.round((gains / losses) * 100) / 100 : null;
+}
+
+export function summarizeOptionTrades(trades: OptionTrade[]): OptionSummary {
+  const g = trades.map((t) => t.grossR);
+  const n = trades.map((t) => t.netR);
+  return {
+    trades: trades.length,
+    winRate: trades.length ? Math.round((trades.filter((t) => t.netR > 0).length / trades.length) * 1000) / 1000 : null,
+    grossR: Math.round(g.reduce((a, v) => a + v, 0) * 100) / 100,
+    netR: Math.round(n.reduce((a, v) => a + v, 0) * 100) / 100,
+    pfGross: pf(g),
+    pfNet: pf(n),
+  };
+}

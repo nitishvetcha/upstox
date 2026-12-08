@@ -139,13 +139,15 @@ export function scanCandle5m(session: Candle[]): LabSignal[] {
 
     // Inside bar: prev is narrow and sits inside a directional mother bar; this bar closes beyond prev's range.
     const mother = session[i - 2];
+    // An ORB breakout armed on this or an earlier bar takes the move: its first pullback is the entry, so the inside-bar
+    // break on the same move is skipped (one entry per move, ORB preferred).
     if (mother && prev.high <= mother.high && prev.low >= mother.low && prev.high - prev.low < 0.8 * atr && bodyShare(mother) >= 0.5) {
       const motherBullish = mother.close > mother.open;
-      if (motherBullish && bar.close > prev.high && bar.close > bar.open && longTrend && rsi <= EXHAUSTED_LONG_RSI && volumeOk(PATTERN_VOLUME)) {
+      if (motherBullish && armed.LONG === null && bar.close > prev.high && bar.close > bar.open && longTrend && rsi <= EXHAUSTED_LONG_RSI && volumeOk(PATTERN_VOLUME)) {
         const stop = boundStop("LONG", prev.low, bar.close, atr, STOP_CAP_ATR);
         if (freshLevel("LONG", stop, atr)) fire("LONG", "INSIDE_BAR_BREAK", "INSIDE_BAR_5M_BREAKOUT", bar, i, stop, longReasons, setupFor("LONG", PATTERN_VOLUME, (bar.close - prev.high) / atr));
       }
-      if (!motherBullish && bar.close < prev.low && bar.close < bar.open && shortTrend && rsi >= EXHAUSTED_SHORT_RSI && volumeOk(PATTERN_VOLUME)) {
+      if (!motherBullish && armed.SHORT === null && bar.close < prev.low && bar.close < bar.open && shortTrend && rsi >= EXHAUSTED_SHORT_RSI && volumeOk(PATTERN_VOLUME)) {
         const stop = boundStop("SHORT", prev.high, bar.close, atr, STOP_CAP_ATR);
         if (freshLevel("SHORT", stop, atr)) fire("SHORT", "INSIDE_BAR_BREAK", "INSIDE_BAR_5M_BREAKOUT", bar, i, stop, shortReasons, setupFor("SHORT", PATTERN_VOLUME, (prev.low - bar.close) / atr));
       }

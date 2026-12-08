@@ -20,13 +20,28 @@ const CHUNK_DAYS = 28; // Upstox 1-minute requests are capped by range; a 28-day
 
 type Candle = { timestamp: string; open: number; high: number; low: number; close: number; volume: number | null };
 
+// Token: the login token in .data/upstox-token.json when it is still valid; otherwise the configured Analytics Token
+// (UPSTOX_ANALYTICS_TOKEN, from the environment or .env.local). The value is never printed.
+function configuredAnalyticsToken(): string | null {
+  if (process.env.UPSTOX_ANALYTICS_TOKEN) return process.env.UPSTOX_ANALYTICS_TOKEN;
+  const envFile = path.join(process.cwd(), ".env.local");
+  if (!fs.existsSync(envFile)) return null;
+  const line = fs.readFileSync(envFile, "utf8").split("\n").find((l) => l.startsWith("UPSTOX_ANALYTICS_TOKEN="));
+  return line ? line.slice("UPSTOX_ANALYTICS_TOKEN=".length).trim().replace(/^["']|["']$/g, "") || null : null;
+}
+
 const tokenFile = path.join(process.cwd(), ".data", "upstox-token.json");
-const stored = JSON.parse(fs.readFileSync(tokenFile, "utf8")) as { accessToken?: string; expiresAt?: string; invalidatedAt?: string | null };
-if (!stored.accessToken || stored.invalidatedAt || !stored.expiresAt || Date.parse(stored.expiresAt) <= Date.now()) {
-  console.error("STOP: Upstox token missing, invalidated or expired. No request made. The owner must log in again (npm run upstox:login).");
+const stored = fs.existsSync(tokenFile)
+  ? (JSON.parse(fs.readFileSync(tokenFile, "utf8")) as { accessToken?: string; expiresAt?: string; invalidatedAt?: string | null })
+  : {};
+const loginValid = Boolean(stored.accessToken && !stored.invalidatedAt && stored.expiresAt && Date.parse(stored.expiresAt) > Date.now());
+const analytics = loginValid ? null : configuredAnalyticsToken();
+const token = loginValid ? stored.accessToken! : analytics;
+if (!token) {
+  console.error("STOP: no valid Upstox token: the login token is expired and no UPSTOX_ANALYTICS_TOKEN is configured. No request made.");
   process.exit(1);
 }
-const token = stored.accessToken;
+console.log(`[TOKEN] using ${loginValid ? "login token" : "Analytics Token (configured)"}; value not logged`);
 
 const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 

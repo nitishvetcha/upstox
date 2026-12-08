@@ -253,9 +253,9 @@ describe("replayLabProfile and summarizeReplay", () => {
       }
     });
     const results = replayLabProfile("lab-candle-5m", bars, true);
-    // The inside-bar break on the breakout bucket fires first and holds the position for 25 minutes, so the ORB pullback
-    // on the same move is skipped: one open trade per underlying per profile.
+    // The ORB armed on the breakout bucket takes the move: its first pullback (10:10) is the entry, and the inside-bar break
+    // on the same bucket is skipped. One open trade per underlying per profile.
     assert.equal(results.length, 1);
-    assert.equal(results[0]?.kind, "INSIDE_BAR_BREAK");
+    assert.equal(results[0]?.kind, "OR_BREAKOUT");
   });
 });
