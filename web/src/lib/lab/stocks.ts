@@ -8,19 +8,21 @@ import { intradayCosts } from "../research/intradayHourly.ts";
 export const STOCK_RISK_RUPEES = 5_000;          // 1% of the ₹5,00,000 lab capital, per trade
 export const STOCK_NOTIONAL_CAP = 500_000;       // one position never exceeds the lab capital
 export const STOCK_MAX_OPEN = 5;
-export const STOCK_STOP_ATR = 1.0;               // initial stop distance: 1.0 x ATR(14) ...
-export const STOCK_STOP_CAP = 0.012;             // ... capped at 1.2% of the entry price
-export const STOCK_T1_R = 2.2;
+export const STOCK_STOP_ATR = 1.5;               // initial stop distance: 1.5 x ATR(14) ...
+export const STOCK_STOP_FLOOR = 0.008;           // ... clamped to at least 0.8% of the entry price (5m noise stop-outs)
+export const STOCK_STOP_CAP = 0.018;             // ... and at most 1.8%
+export const STOCK_T1_R = 2.5;
 export const STOCK_BREAKEVEN_R = 1.0;            // stop to entry once the peak reaches +1R
 export const STOCK_TRAIL_FROM_R = 1.5;           // trailing stop starts once the peak reaches +1.5R
 export const STOCK_TRAIL_ATR = 0.8;              // trail 0.8 x ATR behind the peak
 export const STOCK_SQUARE_OFF_MIN = 15 * 60 + 15; // flat by 15:15 IST
-export const STOCK_MIN_SCORE = 75;               // Grade A or A+ only
+export const STOCK_MIN_SCORE = 82;               // conviction floor; the lane also takes A+ only (score >= 85, scoring.gradeOf)
 export const STOCK_BROKERAGE_PER_ORDER = 20;     // intraday charges: see intradayHourly RATES (to verify against the schedule)
-export const STOCK_WINDOWS: readonly (readonly [number, number])[] = [[9 * 60 + 30, 11 * 60 + 15], [13 * 60 + 30, 14 * 60 + 30]];
+// Morning opening-range breakout only: entries open 09:30 and stop at 10:45 IST.
+export const STOCK_WINDOWS: readonly (readonly [number, number])[] = [[9 * 60 + 30, 10 * 60 + 45]];
 const LEVEL_BARS = 6;                            // breakout level: the high (low) of the previous six 5m bars, 30 minutes
-const RVOL_MIN = 1.8;
-const BODY_MIN = 0.65;
+const RVOL_MIN = 2.2;
+const BODY_MIN = 0.7;
 const RSI_LONG: readonly [number, number] = [58, 74];
 const RSI_SHORT: readonly [number, number] = [26, 42];
 const RVOL_BASELINE = 20;
@@ -94,6 +96,20 @@ export function sessionVwap(bars: Candle[], i: number): number | null {
   return v > 0 ? pv / v : null;
 }
 
+// Last close of each 15-minute bucket (anchored on 09:15) across a whole session. The live runner stores this per symbol
+// as the next session's prior15m seed.
+export function closes15mOf(bars: StockBar[]): number[] {
+  const out: number[] = [];
+  let bucket = -1;
+  for (const b of bars) {
+    const k = Math.floor((istMinute(b.timestamp) - 555) / 15);
+    if (k !== bucket) out.push(b.close);
+    else out[out.length - 1] = b.close;
+    bucket = k;
+  }
+  return out;
+}
+
 // Closes of the 15-minute buckets that finished before bar i (buckets anchored on 09:15).
 export function closed15mCloses(bars: StockBar[], i: number): number[] {
   const current = Math.floor((istMinute(bars[i]!.timestamp) - 555) / 15);
@@ -111,7 +127,7 @@ export function closed15mCloses(bars: StockBar[], i: number): number[] {
 
 // Stop distance (1.0 x ATR, capped at 1.2% of price) and quantity: qty x stop <= ₹5,000 and qty x entry <= the lab capital.
 export function sizeStock(entry: number, atr: number): { riskPerShare: number; quantity: number } | null {
-  const riskPerShare = Math.min(STOCK_STOP_ATR * atr, STOCK_STOP_CAP * entry);
+  const riskPerShare = Math.min(Math.max(STOCK_STOP_ATR * atr, STOCK_STOP_FLOOR * entry), STOCK_STOP_CAP * entry);
   if (!(riskPerShare > 0)) return null;
   const quantity = Math.min(Math.floor(STOCK_RISK_RUPEES / riskPerShare), Math.floor(STOCK_NOTIONAL_CAP / entry));
   return quantity >= 1 ? { riskPerShare: round2(riskPerShare), quantity } : null;
@@ -121,7 +137,17 @@ const ramp = (v: number, lo: number, hi: number) => Math.max(0, Math.min(1, (v -
 
 // Scans the completed bar at index i. `niftyAligned` says whether NIFTY 50 sits on the same side of its session VWAP.
 // The backtest has no stored NIFTY intraday history, so it passes () => true and says so in its report.
-export function scanStockBar(bars: Candle[], i: number, niftyAligned: (dir: "LONG" | "SHORT") => boolean): StockSetup | null {
+// The previous session's closes, the seed for the EMAs and RSI: `m5` the 5m closes, `m15` the 15m closes (closes15mOf).
+// Without it the EMAs are flat means in the first hour and the 15m stack is pending, so the morning window cannot trade.
+export interface StockPrior { m5: number[]; m15: number[] }
+export const NO_PRIOR: StockPrior = { m5: [], m15: [] };
+
+export function scanStockBar(
+  bars: Candle[],
+  i: number,
+  niftyAligned: (dir: "LONG" | "SHORT") => boolean,
+  prior: StockPrior = NO_PRIOR,
+): StockSetup | null {
   const bar = bars[i];
   if (!bar || i < MIN_BARS - 1 || bar.volume === null) return null;
   const minute = istMinute(bar.timestamp);
@@ -130,7 +156,7 @@ export function scanStockBar(bars: Candle[], i: number, niftyAligned: (dir: "LON
   if (!(range > 0)) return null;
 
   const history = bars.slice(0, i + 1);
-  const closes = history.map((b) => b.close);
+  const closes = [...prior.m5, ...history.map((b) => b.close)];
   const baseline = history.slice(Math.max(0, i - RVOL_BASELINE), i).map((b) => b.volume);
   if (baseline.some((v) => v === null) || baseline.length < MIN_BARS) return null;
   const meanVol = (baseline as number[]).reduce((s, v) => s + v, 0) / baseline.length;
@@ -146,7 +172,7 @@ export function scanStockBar(bars: Candle[], i: number, niftyAligned: (dir: "LON
   // The 15m EMA9 needs nine finished buckets (about 2h15m) of today's bars. Before that the stack is pending: it scores 5 of
   // its 10 points and does not block the entry (the same rule as the 15m fix in htf.ts). Shortcut: seed the 15m stack with
   // the prior session's bars once they are stored.
-  const h = closed15mCloses(bars, i);
+  const h = [...prior.m15, ...closed15mCloses(bars, i)];
   const htfReady = h.length >= 9;
   const f9 = htfReady ? emaLast(h, 9) : null;
   const f21 = htfReady ? emaLast(h, 21) : null;
@@ -176,7 +202,7 @@ export function scanStockBar(bars: Candle[], i: number, niftyAligned: (dir: "LON
   const distance = direction === "LONG" ? bar.close - level.high : level.low - bar.close;
   const structure = distance <= 0.5 * atr ? 10 : 5;
   const score = Math.round(trend + volume + momentum + candle + 15 + structure);
-  if (score < STOCK_MIN_SCORE) return null;
+  if (score < STOCK_MIN_SCORE || gradeOf(score) !== "A+") return null;
 
   const sized = sizeStock(bar.close, atr);
   if (!sized) return null;
@@ -302,6 +328,7 @@ export function replayStockIntraday(barsBySymbol: Map<string, Candle[]>): StockR
   }
 
   const trades: StockReplayTrade[] = [];
+  const seeds = new Map<string, StockPrior>(); // previous session's closes per symbol, the live seed
   for (const [date, perSymbol] of [...byDay.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const sessions = new Map<string, Candle[]>();
     for (const [symbol, bars] of perSymbol) sessions.set(symbol, [...bars].sort((x, y) => (x.timestamp < y.timestamp ? -1 : 1)));
@@ -326,7 +353,7 @@ export function replayStockIntraday(barsBySymbol: Map<string, Candle[]>): StockR
         if (open.has(symbol)) continue;
         const index = symbolBars.findIndex((b) => b.timestamp === ts);
         if (index < 0) continue;
-        const setup = scanStockBar(symbolBars, index, () => true);
+        const setup = scanStockBar(symbolBars, index, () => true, seeds.get(symbol) ?? NO_PRIOR);
         if (setup) candidates.push({ symbol, setup, index, symbolBars });
       }
       candidates.sort((a, b) => b.setup.score - a.setup.score);
@@ -346,6 +373,7 @@ export function replayStockIntraday(barsBySymbol: Map<string, Candle[]>): StockR
       }
     }
 
+    for (const [symbol, symbolBars] of sessions) seeds.set(symbol, { m5: symbolBars.map((b) => b.close), m15: closes15mOf(symbolBars) });
     // Any position still open at the last bar of the session closes there.
     for (const [symbol, state] of open) {
       const last = state.symbolBars[state.symbolBars.length - 1]!;

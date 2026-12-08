@@ -11,10 +11,11 @@ import { getPaperTradingEngine } from "../services/paperStore.ts";
 import { syncLinkedOpportunities } from "../services/paperOpportunitySync.ts";
 import { serverProvenance } from "../services/paperOpportunityProvenance.ts";
 import { marketStatus } from "../time.ts";
-import { completedBars, resampleSessions, spotWithFuturesVolume } from "./bars.ts";
+import { completedBars, istDate, resampleSessions, spotWithFuturesVolume } from "./bars.ts";
+import { istToday } from "../time.ts";
 import { collectLabOpportunities, type LabCollectResult } from "./collector.ts";
-import { LAB_STOCKS_STRATEGY, runLabStocksCycle } from "./stocksLive.ts";
-import { STOCK_MAX_OPEN } from "./stocks.ts";
+import { LAB_STOCKS_STRATEGY, runLabStocksCycle, STOCK_CANDLE_TTL_MS } from "./stocksLive.ts";
+import { closes15mOf, STOCK_MAX_OPEN, type StockPrior } from "./stocks.ts";
 import { recordPremiumObservations } from "./premiumObservations.ts";
 import { logEvent } from "../ops/structuredLog.ts";
 
@@ -55,7 +56,8 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
   try {
     const stocks = await runLabStocksCycle({
       now,
-      bars: (key) => minuteBars(provider, key, 5, "nifty"),
+      bars: (key) => provider.getMinuteCandles!(key, 5, "nifty", STOCK_CANDLE_TTL_MS),
+      priorSession: (key) => priorSession(provider, key, now),
       niftyBars: () => laneBars(provider, "nifty", 5, now.getTime()),
       ledger: {
         trades: () => getPaperTradingEngine().getTrades(),
@@ -104,6 +106,21 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
     collected.errors.push(`stocks: ${err instanceof Error ? err.message : String(err)}`);
   }
   return collected;
+}
+
+// The previous session's 5m and 15m closes for one stock: the seed for its EMAs and RSI. One historical request per key per IST day.
+const priorSeeds = new Map<string, { date: string; seed: StockPrior }>();
+async function priorSession(provider: Provider, key: string, now: Date): Promise<StockPrior> {
+  const today = istToday(now);
+  const hit = priorSeeds.get(key);
+  if (hit?.date === today) return hit.seed;
+  const from = new Date(Date.parse(`${today}T00:00:00Z`) - 10 * 86_400_000).toISOString().slice(0, 10);
+  const bars = (await provider.getHistoricalMinuteCandles!(key, 5, from, today, "nifty")).filter((c) => istDate(c.timestamp) < today);
+  const lastDay = bars.map((c) => istDate(c.timestamp)).sort().at(-1);
+  const session = lastDay ? bars.filter((c) => istDate(c.timestamp) === lastDay) : [];
+  const seed: StockPrior = { m5: session.map((c) => c.close), m15: closes15mOf(session) };
+  priorSeeds.set(key, { date: today, seed });
+  return seed;
 }
 
 // Completed bars for one index at barMinutes: spot OHLC with the front-month futures volume copied in. Index spot carries

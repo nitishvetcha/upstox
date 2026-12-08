@@ -2,10 +2,10 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Candle } from "../types.ts";
 import {
-  replayStockIntraday, scanStockBar, sizeStock, stepStockPosition, stockChargeBreakdown, STOCK_MAX_OPEN, type StockBar, type StockPosition,
+  replayStockIntraday, scanStockBar, sizeStock, stepStockPosition, stockChargeBreakdown, type StockBar, type StockPosition,
 } from "./stocks.ts";
 import { niftySideOf } from "./stocksLive.ts";
-import { breakoutBars, istStamp } from "./testFixtures/stockBreakout.ts";
+import { breakoutBars, istStamp, PRIOR_SESSION } from "./testFixtures/stockBreakout.ts";
 
 const long = (over: Partial<StockPosition> = {}): StockPosition => ({
   direction: "LONG", entry: 100, stop: 99, target: 102.2, riskPerShare: 1, atr: 0.5, peak: 100, stopKind: "INITIAL", ...over,
@@ -13,49 +13,68 @@ const long = (over: Partial<StockPosition> = {}): StockPosition => ({
 const bar = (ts: string, open: number, high: number, low: number, close: number): StockBar => ({ timestamp: ts, open, high, low, close });
 
 describe("sizeStock", () => {
-  it("caps the stop at 1.2% of price and keeps qty x stop within ₹5,000", () => {
-    // ATR 2 on a 100 stock: the 1.2% cap (1.20) binds before the 1.0x ATR (2.00).
-    const s = sizeStock(100, 2)!;
-    assert.equal(s.riskPerShare, 1.2);
+  it("clamps the stop to the 0.8% floor when 1.5 x ATR is tighter, and keeps qty x stop within ₹5,000", () => {
+    // ATR 0.1 on 100: 1.5 x ATR is 0.15, below 0.8% (0.80). The notional cap (5,000 shares) binds here.
+    const s = sizeStock(100, 0.1)!;
+    assert.equal(s.riskPerShare, 0.8);
+    assert.equal(s.quantity, 5000);
     assert.ok(s.quantity * s.riskPerShare <= 5_000, `risk ${s.quantity * s.riskPerShare}`);
-    assert.equal(s.quantity, 4166);
   });
 
-  it("uses the 1.0x ATR stop when it is inside the cap, and stops at the lab capital notional", () => {
-    // ATR 0.2 on 1000: stop 0.2 (0.02%), risk cap would allow 25,000 shares; notional caps at 500 shares.
-    const s = sizeStock(1000, 0.2)!;
-    assert.equal(s.riskPerShare, 0.2);
-    assert.equal(s.quantity, 500);
-    assert.equal(sizeStock(1_000_000, 5), null, "one share already exceeds the lab capital");
+  it("clamps the stop to the 1.8% cap when 1.5 x ATR is wider", () => {
+    // ATR 5 on 100: 1.5 x ATR is 7.5, above 1.8% (1.80).
+    const s = sizeStock(100, 5)!;
+    assert.equal(s.riskPerShare, 1.8);
+    assert.equal(s.quantity, 2777);
+  });
+
+  it("uses 1.5 x ATR inside the band, and keeps realized risk near ₹5,000", () => {
+    // ATR 1.5 on 200: 2.25, inside 0.8%-1.8% (1.60-3.60). Quantity 2,222 risks ₹4,999.50.
+    const s = sizeStock(200, 1.5)!;
+    assert.equal(s.riskPerShare, 2.25);
+    assert.equal(s.quantity, 2222);
+    assert.ok(s.quantity * s.riskPerShare <= 5_000);
+  });
+
+  it("returns null when one share already exceeds the lab capital", () => {
+    assert.equal(sizeStock(1_000_000, 5), null);
   });
 });
 
 describe("scanStockBar", () => {
-  it("fires a long breakout inside the 09:30-11:15 window with ATR stop and 2.2R target", () => {
+  const SEED = { m5: PRIOR_SESSION.m5, m15: PRIOR_SESSION.m15 };
+
+  it("fires an A+ long breakout at 10:15 with a 0.8%+ stop and 2.5R target when the prior session seeds the EMAs", () => {
     const bars = breakoutBars();
-    const setup = scanStockBar(bars, bars.length - 1, () => true);
+    const setup = scanStockBar(bars, bars.length - 1, () => true, SEED);
     assert.ok(setup, "a setup");
     assert.equal(setup.direction, "LONG");
-    assert.ok(setup.score >= 75 && (setup.grade === "A" || setup.grade === "A+"), `score ${setup.score}`);
-    assert.equal(setup.stop, Math.round((setup.entry - setup.atr) * 100) / 100);
-    assert.ok(Math.abs(setup.target - (setup.entry + 2.2 * setup.riskPerShare)) < 0.02, `target ${setup.target}`);
+    assert.equal(setup.grade, "A+");
+    assert.ok(setup.score >= 85, `score ${setup.score}`);
+    assert.equal(setup.stop, Math.round((setup.entry - setup.riskPerShare) * 100) / 100);
+    assert.ok(setup.riskPerShare >= setup.entry * 0.008 - 0.01, "stop at least 0.8% of entry");
+    assert.ok(Math.abs(setup.target - (setup.entry + 2.5 * setup.riskPerShare)) < 0.02, `target ${setup.target}`);
     assert.ok(setup.quantity * setup.riskPerShare <= 5_000);
+  });
+
+  it("does not trade the morning without the prior-session seed: the 5m EMA21 is a flat mean until it has 21 bars", () => {
+    const bars = breakoutBars();
+    assert.equal(scanStockBar(bars, bars.length - 1, () => true), null);
   });
 
   it("stays silent when NIFTY is not aligned on the same side of its VWAP", () => {
     const bars = breakoutBars();
-    assert.equal(scanStockBar(bars, bars.length - 1, () => false), null);
+    assert.equal(scanStockBar(bars, bars.length - 1, () => false, SEED), null);
   });
 
-  it("stays silent outside the entry windows (11:15-13:30 IST)", () => {
-    const bars = breakoutBars(9 * 60 + 45); // breakout at 11:35
-    assert.equal(scanStockBar(bars, bars.length - 1, () => true), null);
+  it("stays silent at and after 10:45 IST: the morning window closes at 10:45", () => {
+    const bars = breakoutBars(9 * 60 + 45); // breakout at 10:45
+    assert.equal(scanStockBar(bars, bars.length - 1, () => true, SEED), null);
   });
 
-  it("stays silent below 1.8x relative volume", () => {
-    const bars = breakoutBars();
-    bars[bars.length - 1] = { ...bars[bars.length - 1]!, volume: 1500 };
-    assert.equal(scanStockBar(bars, bars.length - 1, () => true), null);
+  it("stays silent below 2.2x relative volume", () => {
+    const bars = breakoutBars(9 * 60 + 15, 12, 0.03, 0.15, 2100); // 2.1x
+    assert.equal(scanStockBar(bars, bars.length - 1, () => true, SEED), null);
   });
 });
 
@@ -102,15 +121,10 @@ describe("charges and replay", () => {
     assert.ok(small > 0 && big > small);
   });
 
-  it("never holds more than STOCK_MAX_OPEN positions at once across symbols", () => {
+  it("trades nothing on a single session with no prior session to seed it", () => {
     const barsBySymbol = new Map<string, Candle[]>();
-    for (let s = 0; s < 7; s++) barsBySymbol.set(`SYM${s}`, breakoutBars());
-    const trades = replayStockIntraday(barsBySymbol);
-    assert.ok(trades.length > 0, "trades replayed");
-    for (const t of trades) {
-      const concurrent = trades.filter((o) => o.signalTime <= t.signalTime && o.exitTime > t.signalTime).length;
-      assert.ok(concurrent <= STOCK_MAX_OPEN, `${concurrent} open at ${t.signalTime}`);
-    }
+    for (let k = 0; k < 7; k++) barsBySymbol.set(`SYM${k}`, breakoutBars());
+    assert.deepEqual(replayStockIntraday(barsBySymbol), []);
   });
 });
 

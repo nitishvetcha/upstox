@@ -360,7 +360,9 @@ export interface MarketDataProvider {
   getTechnicals(index: UnderlyingId, timeframe?: Timeframe): Promise<Technicals>;
   getCandles(index: UnderlyingId, timeframe: Timeframe): Promise<CandleSeries>;
   // Lab-only (Upstox): intraday bars at 1, 2 or 5 minutes for any instrument key, and the front-month futures key.
-  getMinuteCandles?(instrumentKey: string, minutes: number, index: UnderlyingId): Promise<Candle[]>;
+  getMinuteCandles?(instrumentKey: string, minutes: number, index: UnderlyingId, ttlMs?: number): Promise<Candle[]>;
+  // One historical request for completed bars between two IST dates (YYYY-MM-DD), oldest first.
+  getHistoricalMinuteCandles?(instrumentKey: string, minutes: number, from: string, to: string, index: UnderlyingId): Promise<Candle[]>;
   getFuturesKey?(index: UnderlyingId): Promise<string | null>;
   getBreadth(index: UnderlyingId): Promise<MarketBreadth>;
 }

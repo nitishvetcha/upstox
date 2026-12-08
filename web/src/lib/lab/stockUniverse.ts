@@ -52,3 +52,9 @@ export const LAB_STOCK_UNIVERSE: readonly { symbol: string; instrumentKey: strin
   { symbol: "TRENT", instrumentKey: "NSE_EQ|INE849A01020" },
   { symbol: "ULTRACEMCO", instrumentKey: "NSE_EQ|INE481G01011" },
 ];
+
+// Live scan scope: the most liquid names in the universe, to keep Upstox load to about 15 requests a cycle. TATAMOTORS is
+// absent from the stored universe (its passenger-vehicle entity is TMPV), so the live list is 14 names.
+const LIVE_SYMBOLS = ["RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "TCS", "BHARTIARTL", "SBIN", "AXISBANK", "LT", "BAJFINANCE",
+  "SUNPHARMA", "MARUTI", "MM", "TRENT"];
+export const LAB_STOCK_LIVE: readonly { symbol: string; instrumentKey: string }[] = LAB_STOCK_UNIVERSE.filter((u) => LIVE_SYMBOLS.includes(u.symbol));
