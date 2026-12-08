@@ -165,27 +165,42 @@ describe("trackedPicksStore", () => {
     assert.equal(listTrackedPicks(true).length, 0);
   });
 
-  it("archives all active intraday picks at square-off", () => {
-    addTrackedPick({
-      underlying: "NIFTY",
-      strike: 24200,
-      optionType: "CE",
-      entry: 100,
-      stop: 80,
-      target1: 130,
-    });
-    addTrackedPick({
-      underlying: "BANKNIFTY",
-      strike: 51800,
-      optionType: "PE",
-      entry: 200,
-      stop: 160,
-      target1: 260,
-    });
+  it("archives active intraday picks at their NSE square-off", () => {
+    const morning = new Date("2026-11-24T04:30:00.000Z"); // 10:00 IST
+    addTrackedPick({ underlying: "NIFTY", strike: 24200, optionType: "CE", entry: 100, stop: 80, target1: 130 }, morning);
+    addTrackedPick({ underlying: "BANKNIFTY", strike: 51800, optionType: "PE", entry: 200, stop: 160, target1: 260 }, morning);
 
     assert.equal(listTrackedPicks(true).length, 2);
-    const count = archiveIntradayPicks();
+    const count = archiveIntradayPicks(new Date("2026-11-24T09:46:00.000Z")); // 15:16 IST
     assert.equal(count, 2);
     assert.equal(listTrackedPicks(true).length, 0);
+  });
+
+  it("keeps a GOLDM pick saved after 15:15 IST active through 23:30 IST, then archives it", () => {
+    for (const savedUtc of ["2026-11-24T10:30:00.000Z", "2026-11-24T14:30:00.000Z"]) { // 16:00 and 20:00 IST
+      clearAllTrackedPicks();
+      const saved = new Date(savedUtc);
+      const pick = addTrackedPick({ underlying: "GOLDM", strike: 150000, optionType: "CE", entry: 800, stop: 600, target1: 1000 }, saved);
+      assert.equal(listTrackedPicks(true).find((p) => p.id === pick.id)?.status, "ACTIVE");
+      assert.equal(evaluateRiskAdvice(pick, 800, saved).advice, "HOLD", "no 15:15 square-off advice on an MCX pick");
+      assert.equal(archiveIntradayPicks(new Date("2026-11-24T09:45:00.000Z")), 0, "the 15:15 sweep leaves it alone"); // 15:15 IST
+      assert.equal(listTrackedPicks(true).length, 1);
+    }
+    assert.equal(archiveIntradayPicks(new Date("2026-11-24T18:00:00.000Z")), 1, "archived at 23:30 IST");
+    assert.equal(listTrackedPicks(true).length, 0);
+  });
+
+  it("holds an NSE pick saved after 15:15 IST to the next session close", () => {
+    addTrackedPick({ underlying: "NIFTY", strike: 24200, optionType: "CE", entry: 100, stop: 80, target1: 130 }, new Date("2026-11-24T09:50:00.000Z")); // 15:20 IST
+    assert.equal(archiveIntradayPicks(new Date("2026-11-24T09:55:00.000Z")), 0, "not archived on the same afternoon");
+    assert.equal(archiveIntradayPicks(new Date("2026-11-25T10:00:00.000Z")), 1, "archived after the next session's close");
+  });
+
+  it("never archives a lab-options-runner or Swing-V1 pick on the intraday sweep", () => {
+    const morning = new Date("2026-11-24T04:30:00.000Z");
+    addTrackedPick({ underlying: "NIFTY", strike: 24200, optionType: "CE", entry: 100, stop: 80, target1: 130, strategyType: "Lab Options Runner" }, morning);
+    addTrackedPick({ underlying: "NIFTY", strike: 24300, optionType: "CE", entry: 100, stop: 80, target1: 130, strategyType: "Swing-V1" }, morning);
+    assert.equal(archiveIntradayPicks(new Date("2026-11-24T09:46:00.000Z")), 0);
+    assert.equal(listTrackedPicks(true).length, 2);
   });
 });

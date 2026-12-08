@@ -73,6 +73,8 @@ export interface LabCollectDeps {
   candles(index: UnderlyingId, barMinutes: number): Promise<Candle[]>; // completed bars, volume where available, oldest first
   snapshot(index: UnderlyingId): Promise<Snapshot>;
   provenanceOk(snapshot: Snapshot): boolean;
+  // The chain for the expiry after currentExpiry; null when none is listed. Used only by the runner's expiry-day roll.
+  nextExpirySnapshot?(index: UnderlyingId, currentExpiry: string): Promise<Snapshot | null>;
   existing(): Pick<PaperOpportunity, "strategyProfile" | "underlying" | "direction" | "createdAt" | "labMeta">[];
   save(opportunity: PaperOpportunity): void;
   // Receives one compact quote per opportunity recorded in this run: the contract the lab signal would trade.
@@ -98,6 +100,8 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
   for (const index of LAB_LIVE_INDEXES) {
     const underlying = index.toUpperCase();
     let snapshot: Snapshot | null = null;
+    // Next-expiry chain for the runner's expiry-day roll: undefined = not fetched yet this cycle, null = unavailable.
+    let rolled: Snapshot | null | undefined;
     for (const profile of LAB_PROFILES) {
       const timeframe = LAB_RULES[profile].timeframe;
       // Last write wins per index and timeframe: the bar state the scan ended with.
@@ -157,14 +161,27 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
               o.labMeta?.signalTime === signal.signalTime,
           );
           if (duplicate) continue;
-          // The runner does not open on expiry day after its cutoff: there is no time value left to carry overnight.
+          // Runner on expiry day after the 14:30 cutoff: the nearest contract has no time value left to carry overnight,
+          // so the runner trades the next expiry instead.
           const runnerRules = rules.runner;
+          let chain = snapshot;
           if (runnerRules && snapshot.expiry === istToday(now) && istMinutes(now).minutes >= runnerRules.zeroDteAfterMinute) {
-            blocked.push(`${index} ${profile}: expiry is today after the 14:30 cutoff, no overnight carry`);
-            continue;
+            if (rolled === undefined) {
+              try {
+                rolled = deps.nextExpirySnapshot ? await deps.nextExpirySnapshot(index, snapshot.expiry) : null;
+              } catch (err) {
+                errors.push(`${index} ${profile}: next-expiry chain failed: ${err instanceof Error ? err.message : String(err)}`);
+                rolled = null;
+              }
+            }
+            if (!rolled || !deps.provenanceOk(rolled)) {
+              blocked.push(`${index} ${profile}: expiry is today after the 14:30 cutoff and no next-expiry chain is available`);
+              continue;
+            }
+            chain = withFallbackLot(index, rolled);
           }
 
-          const row = pickLabStrike(snapshot, profile, signal.direction, now);
+          const row = pickLabStrike(chain, profile, signal.direction, now);
           if (!row) {
             errors.push(`${index} ${profile}: no ATM strike in the chain`);
             continue;

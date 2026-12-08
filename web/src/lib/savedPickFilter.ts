@@ -111,6 +111,17 @@ export function isSessionCompleted(savedAtIso: string, now = new Date()): boolea
   }
 }
 
+const MCX_INSTRUMENT = /\b(GOLDM|GOLD|GOLDMINI|SILVERM|SILVER|SILVERMIC|CRUDEOIL|CRUDEOILM|NATURALGAS|NATGASMINI)\b/i;
+
+/** An MCX pick is completed on a later IST day, or on its own day from 23:30 IST. */
+export function isMcxSessionCompleted(savedAtIso: string, now = new Date()): boolean {
+  if (Number.isNaN(Date.parse(savedAtIso))) return false;
+  const savedDay = istDay(new Date(savedAtIso));
+  const currentDay = istDay(now);
+  if (currentDay > savedDay) return true;
+  return currentDay === savedDay && now.getTime() >= new Date(`${savedDay}T23:30:00+05:30`).getTime();
+}
+
 /**
  * Checks if an option contract has expired based on contract expiry in the instrument string (e.g. YYYY-MM-DD).
  */
@@ -131,6 +142,10 @@ export function isOptionExpired(instrument: string, now = new Date()): boolean {
  * Checks if a pick is completed / expired (intraday session completed or option contract expired).
  */
 export function isPickCompleted(p: { instrument: string; instrumentType: string; savedAt: string; note?: string }, now = new Date()): boolean {
+  // MCX picks run to the evening close (23:30 IST), not the NSE 15:30 cutoff.
+  if (MCX_INSTRUMENT.test(p.instrument)) {
+    return isMcxSessionCompleted(p.savedAt, now);
+  }
   if (isIntradayPick(p) && isSessionCompleted(p.savedAt, now)) {
     return true;
   }

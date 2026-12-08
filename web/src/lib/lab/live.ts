@@ -1,7 +1,7 @@
 // Live wiring for the lab collector: index bars with futures volume, snapshots and the paper store. Runs only in Upstox
 // mode during market hours; anything else returns no signals (fail closed).
 import type { Candle, UnderlyingId } from "../types.ts";
-import { getSnapshot, providerMode } from "../services/market.ts";
+import { buildSnapshot, getSnapshot, providerMode } from "../services/market.ts";
 import { upstoxProvider } from "../services/upstoxMarket.ts";
 import { getUnderlyingInstrument } from "../services/instrumentRegistry.ts";
 import { resolveCredential } from "../services/upstoxAuth.ts";
@@ -26,6 +26,12 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
       return laneBars(provider, index, barMinutes, now.getTime());
     },
     snapshot: (index) => getSnapshot(index),
+    nextExpirySnapshot: async (index, currentExpiry) => {
+      if (!provider) return null;
+      const { expiries } = await provider.getExpiries(index);
+      const next = expiries.find((e) => e > currentExpiry);
+      return next ? buildSnapshot(provider, index, now, next) : null;
+    },
     provenanceOk: (snapshot) =>
       serverProvenance({ ...snapshot.sources, breadth: { status: snapshot.breadth?.status ?? null, source: snapshot.sources.breadth } } as never).ok,
     existing: () => listPaperOpportunities(),

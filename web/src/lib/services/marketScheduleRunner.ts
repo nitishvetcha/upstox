@@ -257,47 +257,21 @@ export class MarketScheduleRunner {
    * Evaluates all actively tracked picks and sends live risk guidance updates.
    */
   public async monitorTrackedPicks(now = new Date()): Promise<{ monitoredCount: number }> {
+    // Each pick closes at its own session end (NSE 15:15 IST, MCX 23:30 IST). Positional picks are not archived here.
+    const archived = archiveIntradayPicks(now);
+    if (archived > 0) {
+      await sendTelegramMessage(
+        [
+          `⏰ <b>SESSION CLOSE: ${archived} TRACKED PICK(S) ARCHIVED</b>`,
+          ``,
+          `NSE picks close at 15:15 IST, MCX picks at 23:30 IST.`,
+          `Do not carry naked intraday options overnight.`,
+        ].join("\n")
+      );
+    }
+
     const active = listTrackedPicks(true);
     if (active.length === 0) return { monitoredCount: 0 };
-
-    // Check if session intraday cutoff (15 minutes prior to close)
-    const istStr = now.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false });
-    const [hStr, mStr] = istStr.split(":");
-    const h = parseInt(hStr, 10);
-    const m = parseInt(mStr, 10);
-    const currentMinutes = h * 60 + m;
-
-    const ymd = istToday(now);
-    const win = sessionWindow(ymd);
-    const commWin = commoditySessionWindow(ymd);
-
-    const hasOnlyCommodities = active.every((p) =>
-      p.underlying.toUpperCase().includes("CRUDE") || p.underlying.toUpperCase().includes("NATURAL")
-    );
-
-    // If tracking only commodities, cutoff is MCX close - 15m (23:15 IST)
-    const cutoffMinutes = hasOnlyCommodities
-      ? (commWin ? commWin.close - 15 : 23 * 60 + 15)
-      : (win ? win.close - 15 : 15 * 60 + 15);
-
-    if (currentMinutes >= cutoffMinutes) {
-      // Intraday Square-Off alert
-      const archived = archiveIntradayPicks();
-      if (archived > 0) {
-        const hh = String(Math.floor(cutoffMinutes / 60)).padStart(2, "0");
-        const mm = String(cutoffMinutes % 60).padStart(2, "0");
-        const cutoffLabel = `${hh}:${mm} IST`;
-        await sendTelegramMessage(
-          [
-            `⏰ <b>${cutoffLabel} INTRADAY CLOSE — SQUARE OFF ALL POSITIONS</b>`,
-            ``,
-            `The institutional intraday options window is now closed.`,
-            `Archived ${archived} active tracked pick(s). Do not carry naked intraday options overnight.`,
-          ].join("\n")
-        );
-      }
-      return { monitoredCount: active.length };
-    }
 
     // Monitor each tracked pick using streaming or snapshot quote
     for (const pick of active) {

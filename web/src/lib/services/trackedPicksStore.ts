@@ -10,6 +10,17 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fetchById, mirrorById } from "./durableState.ts";
+import { istMinutes, istToday } from "../time.ts";
+
+// Session ends per asset. MCX picks run to the evening close; NSE index options close intraday at 15:15.
+const MCX_UNDERLYINGS = new Set(["GOLDM", "GOLD", "GOLDMINI", "GOLDPETAL", "SILVERM", "SILVER", "SILVERMIC", "CRUDEOIL", "CRUDEOILM", "NATURALGAS", "NATGASMINI"]);
+const NSE_INTRADAY_CUTOFF_MIN = 15 * 60 + 15;
+const NSE_CLOSE_MIN = 15 * 60 + 30;
+const MCX_CLOSE_MIN = 23 * 60 + 30;
+
+export const isMcxUnderlying = (underlying: string) => MCX_UNDERLYINGS.has(underlying.trim().toUpperCase());
+// Lab runner and Swing-V1 picks span sessions: they stay active until expiry, exit or manual archive.
+const isPositionalStrategy = (strategyType?: string) => /runner|swing|positional/i.test(strategyType ?? "");
 
 export type RiskAdvice = "HOLD" | "TRAIL_STOP" | "WARNING" | "CUT" | "SQUARE_OFF";
 
@@ -97,22 +108,39 @@ export function buildPickKey(underlying: string, strike: number, optType: "CE" |
 }
 
 /**
+ * True once a pick's own session has closed. Without addedAt the pick is treated as opened before the cutoff.
+ * An NSE pick saved after 15:15 is held to the next session's 15:30 close; an MCX pick runs to 23:30 the same day.
+ */
+export function isTrackedPickSessionOver(
+  pick: { underlying: string; strategyType?: string; addedAt?: string },
+  now: Date = new Date(),
+): boolean {
+  if (isPositionalStrategy(pick.strategyType)) return false;
+  const mcx = isMcxUnderlying(pick.underlying);
+  const mins = istMinutes(now).minutes;
+  if (!pick.addedAt || Number.isNaN(Date.parse(pick.addedAt))) return mins >= (mcx ? MCX_CLOSE_MIN : NSE_INTRADAY_CUTOFF_MIN);
+  const added = new Date(pick.addedAt);
+  const dayAfter = istToday(now) > istToday(added);
+  if (mcx) return dayAfter || mins >= MCX_CLOSE_MIN;
+  if (istMinutes(added).minutes < NSE_INTRADAY_CUTOFF_MIN) return dayAfter || mins >= NSE_INTRADAY_CUTOFF_MIN;
+  return dayAfter && mins >= NSE_CLOSE_MIN;
+}
+
+/**
  * Evaluates intelligent risk advice for an option pick given its current premium.
  */
 export function evaluateRiskAdvice(
-  pick: Pick<TrackedPick, "entry" | "stop" | "target1" | "target2" | "optionType" | "strike" | "underlying">,
+  pick: Pick<TrackedPick, "entry" | "stop" | "target1" | "target2" | "optionType" | "strike" | "underlying"> &
+    Partial<Pick<TrackedPick, "strategyType" | "addedAt">>,
   currentPrice: number,
   now: Date = new Date(),
 ): { advice: RiskAdvice; reason: string } {
-  // 1. Check 15:15 IST Intraday Cutoff
-  const istHours = (now.getUTCHours() + 5 + Math.floor((now.getUTCMinutes() + 30) / 60)) % 24;
-  const istMinutes = (now.getUTCMinutes() + 30) % 60;
-  const isAfterSquareOff = istHours > 15 || (istHours === 15 && istMinutes >= 15);
-
-  if (isAfterSquareOff) {
+  // 1. Session close for this asset (NSE 15:15 intraday, MCX 23:30)
+  if (isTrackedPickSessionOver({ underlying: pick.underlying, strategyType: pick.strategyType, addedAt: pick.addedAt }, now)) {
+    const label = isMcxUnderlying(pick.underlying) ? "23:30" : "15:15";
     return {
       advice: "SQUARE_OFF",
-      reason: "⏰ 15:15 IST INTRADAY CLOSE: Market entering square-off window. Close all open option positions.",
+      reason: `⏰ ${label} IST INTRADAY CLOSE: Session closing. Close all open option positions.`,
     };
   }
 
@@ -180,6 +208,8 @@ export function addTrackedPick(input: TrackedPickInput, now = new Date()): Track
       optionType: input.optionType,
       strike: input.strike,
       underlying: input.underlying,
+      strategyType: input.strategyType,
+      addedAt: now.toISOString(),
     },
     input.entry,
     now,
@@ -312,16 +342,16 @@ export function updateTrackedPickQuote(
 }
 
 /**
- * Clears active intraday picks at 15:15 IST.
+ * Archives active picks whose own session has closed (NSE 15:15, MCX 23:30; positional picks never).
  */
-export function archiveIntradayPicks(): number {
+export function archiveIntradayPicks(now: Date = new Date()): number {
   const all = loadTrackedPicks();
   let count = 0;
   for (const p of all) {
-    if (p.status === "ACTIVE") {
+    if (p.status === "ACTIVE" && isTrackedPickSessionOver(p, now)) {
       p.status = "COMPLETED";
       p.riskAdvice = "SQUARE_OFF";
-      p.adviceReason = "15:15 IST Intraday close reached. Contract archived.";
+      p.adviceReason = "Session close reached. Contract archived.";
       count++;
     }
   }

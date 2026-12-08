@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, after } from "node:test";
+import { describe, it, beforeEach, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -8,7 +8,7 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tracked-listener-test-"))
 process.env.TRACKED_PICKS_DIR = tempDir;
 
 import { telegramBotListener } from "./telegramBotListener.ts";
-import { listTrackedPicks, clearAllTrackedPicks } from "./trackedPicksStore.ts";
+import { listTrackedPicks, clearAllTrackedPicks, archiveIntradayPicks } from "./trackedPicksStore.ts";
 
 describe("telegramBotListener", () => {
   beforeEach(() => {
@@ -182,5 +182,25 @@ describe("telegramBotListener", () => {
     });
 
     assert.equal(listTrackedPicks(true).length, 0);
+  });
+
+  it("saves a GOLDM pick clicked after 15:15 IST, even after the 15:15 sweep, and keeps it active to 23:30 IST", async () => {
+    for (const [clicked, label] of [["2026-11-24T10:30:00.000Z", "16:00"], ["2026-11-24T14:30:00.000Z", "20:00"]] as const) {
+      clearAllTrackedPicks();
+      mock.timers.enable({ apis: ["Date"], now: new Date(clicked) });
+      try {
+        await telegramBotListener.processUpdate({
+          update_id: 200,
+          callback_query: { id: "cq_goldm", from: { id: 42 }, data: "track:GOLDM:150000:CE:800:600:1000:1200" },
+        });
+        assert.equal(listTrackedPicks(true).length, 1, `saved at ${label} IST`);
+        assert.equal(listTrackedPicks(true)[0].underlying, "GOLDM");
+        // The 15:15 IST sweep runs after the save and must not archive the MCX pick.
+        archiveIntradayPicks(new Date("2026-11-24T09:45:00.000Z"));
+        assert.equal(listTrackedPicks(true).length, 1, `still active after the 15:15 sweep, saved at ${label} IST`);
+      } finally {
+        mock.timers.reset();
+      }
+    }
   });
 });

@@ -96,10 +96,11 @@ async function newsFeed(p: MarketDataProvider, index: UnderlyingId, now: Date): 
   };
 }
 
-export async function buildSnapshot(p: MarketDataProvider, index: UnderlyingId, now = new Date()): Promise<Snapshot> {
+// `expiry` picks a specific contract (the lab runner's next expiry); omitted, the provider uses the nearest one.
+export async function buildSnapshot(p: MarketDataProvider, index: UnderlyingId, now = new Date(), expiry?: string): Promise<Snapshot> {
   const safeOptionChain = async () => {
     try {
-      return await p.getOptionChain(index);
+      return await p.getOptionChain(index, expiry);
     } catch (e) {
       if (index === "goldm" || index === "silverm") {
         const resolvedExpiry = getCachedMcxContract(index, now)?.expiry ?? "";

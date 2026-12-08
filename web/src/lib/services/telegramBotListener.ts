@@ -8,6 +8,7 @@ import {
   removeTrackedPick,
   clearAllTrackedPicks,
   listTrackedPicks,
+  isMcxUnderlying,
   type TrackedPick,
 } from "./trackedPicksStore.ts";
 import { getNotificationConfig, sendTelegramMessage } from "./notificationService.ts";
@@ -148,7 +149,7 @@ export class TelegramBotListener {
           `• <b>Target 2:</b> ₹${createdPick.target2.toFixed(1)}`,
           `• <b>Chart:</b> <a href="${tvUrl}">TradingView Live ${createdPick.underlying}</a>`,
           ``,
-          `<i>Live price & risk updates (Hold / Trail / Cut) will post directly here in your private chat. Tracking ends at 15:15 IST.</i>`,
+          `<i>Live price & risk updates (Hold / Trail / Cut) will post directly here in your private chat. Tracking ends at ${isMcxUnderlying(createdPick.underlying) ? "23:30" : "15:15"} IST.</i>`,
         ].join("\n");
 
         // Send confirmation and card DIRECTLY to the clicking user in private DM (never in the group)
@@ -170,8 +171,8 @@ export class TelegramBotListener {
 
         if (sendResult.success) {
           const toastMsg = isGroup
-            ? "✅ Saved! Details sent to your private chat with @Upstox_analyzer_bot."
-            : "✅ Option added to active tracking!";
+            ? `✅ Saved ${createdPick.underlying} to Active Picks. Details sent to your private chat with @Upstox_analyzer_bot.`
+            : `✅ Saved ${createdPick.underlying} to Active Picks.`;
           await this.answerCallbackQuery(cb.id, toastMsg, false);
         } else {
           // If Telegram rejected DM because user hasn't clicked /start on bot yet, show modal alert
@@ -247,7 +248,7 @@ export class TelegramBotListener {
       );
     }
 
-    lines.push(`<i>All intraday option tracking automatically closes at 15:15 IST.</i>`);
+    lines.push(`<i>Each pick closes at its session end: NSE 15:15 IST, MCX 23:30 IST.</i>`);
 
     await sendTelegramMessage(lines.join("\n"), { telegramChatId: String(targetChatId) });
   }

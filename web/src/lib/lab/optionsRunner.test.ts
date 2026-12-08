@@ -112,28 +112,48 @@ describe("afternoon entry", () => {
   });
 });
 
-describe("expiry-day cutoff at entry", () => {
-  it("does not open a runner on expiry day after 14:30 IST", async () => {
+describe("expiry-day roll at entry", () => {
+  // A LONG runner signal on expiry day (2026-12-08) after 14:30 IST, clocked just after its own signal bar.
+  function expiryDayRun(nextExpirySnapshot?: (index: string, current: string, now: Date) => Snapshot | null) {
     const tape = runnerTape("2026-12-08T13:30:00", 19);
-    // The collector takes only a fresh signal (within a bar of its close). Clock the cycle just after the runner's own signal bar.
     const signal = scanAfternoonRunner(tape, RUNNER).find((s) => s.direction === "LONG")!;
     const now = new Date(Date.parse(signal.signalTime) + 6 * 60_000);
     assert.ok(istMinutesOf(now) >= 14 * 60 + 30, `the signal falls after the 14:30 cutoff, got ${istMinutesOf(now)}`);
-    const day = "2026-12-08";
-    const snap = { ...mockSnapshot("nifty", now), expiry: day } as unknown as Snapshot;
+    const snap = { ...mockSnapshot("nifty", now), expiry: "2026-12-08" } as unknown as Snapshot;
+    const saved: { expiry: string | null | undefined; strategyProfile: string | undefined }[] = [];
+    const requested: string[] = [];
     const deps: LabCollectDeps = {
       now: () => now,
       candles: async () => tape,
       snapshot: async () => snap,
       provenanceOk: () => true,
+      nextExpirySnapshot: async (index, current) => { requested.push(`${index}:${current}`); return nextExpirySnapshot?.(index, current, now) ?? null; },
       existing: () => [],
-      save: () => {},
+      save: (o) => { saved.push({ expiry: o.expiry, strategyProfile: o.strategyProfile }); },
     };
-    const result = await collectLabOpportunities(deps);
+    return collectLabOpportunities(deps).then((result) => ({ result, saved, requested }));
+  }
+
+  it("trades the next expiry for a runner after 14:30 IST on expiry day, instead of refusing it", async () => {
+    const { result, saved, requested } = await expiryDayRun((index, current, now) => {
+      assert.equal(current, "2026-12-08");
+      return { ...mockSnapshot(index as "nifty", now), expiry: "2026-12-15" } as unknown as Snapshot;
+    });
+    assert.ok(requested.includes("nifty:2026-12-08"), `the next expiry is requested for the expiry being rolled: ${requested.join(",")}`);
+    assert.equal(new Set(requested).size, requested.length, "each index requests its next expiry at most once per cycle");
+    assert.ok(!result.blocked.some((b) => b.includes("14:30")), `no 14:30 refusal: ${result.blocked.join(" | ")}`);
+    const runner = saved.filter((o) => o.strategyProfile === "lab-options-runner");
+    assert.ok(runner.length > 0 || result.blocked.some((b) => b.includes("lab-options-runner")), "the runner reaches the normal plan path");
+    assert.ok(runner.every((o) => o.expiry === "2026-12-15"), `runner expiry rolled to 2026-12-15: ${JSON.stringify(runner)}`);
+  });
+
+  it("blocks with a clear reason when no next-expiry chain is listed", async () => {
+    const { result, saved } = await expiryDayRun(undefined);
     assert.ok(
-      result.blocked.some((b) => b.includes("lab-options-runner") && b.includes("14:30 cutoff")),
-      `runner blocked on expiry day: ${result.blocked.join(" | ")}`,
+      result.blocked.some((b) => b.includes("lab-options-runner") && b.includes("no next-expiry chain")),
+      `blocked when no next expiry: ${result.blocked.join(" | ")}`,
     );
+    assert.equal(saved.filter((o) => o.strategyProfile === "lab-options-runner").length, 0);
   });
 });
 
