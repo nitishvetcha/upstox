@@ -9,6 +9,7 @@ import {
   clearAllTrackedPicks,
   listTrackedPicks,
   isMcxUnderlying,
+  defaultLotSize,
   type TrackedPick,
 } from "./trackedPicksStore.ts";
 import { getNotificationConfig, sendTelegramMessage } from "./notificationService.ts";
@@ -84,6 +85,8 @@ export class TelegramBotListener {
         const stop = Number(colonParts[4]) || 80;
         const target1 = Number(colonParts[5]) || 130;
         const target2 = Number(colonParts[6]) || 160;
+        // 8th field POS: the alert came from a multi-session lab runner or Swing-V1 pick (see notificationService).
+        const holdMode = colonParts[7]?.toUpperCase() === "POS" ? "POSITIONAL" : undefined;
 
         createdPick = addTrackedPick({
           underlying,
@@ -93,7 +96,8 @@ export class TelegramBotListener {
           stop,
           target1,
           target2,
-          lotSize: underlying.includes("BANK") ? 30 : 65,
+          lotSize: defaultLotSize(underlying),
+          holdMode,
           savedByChatId: userId,
         });
       } else {
@@ -109,7 +113,7 @@ export class TelegramBotListener {
             stop: opp.stop,
             target1: opp.target1,
             target2: opp.target2,
-            lotSize: opp.underlying.includes("BANK") ? 30 : 65,
+            lotSize: defaultLotSize(opp.underlying),
             instrumentKey: opp.instrumentKey,
             savedByChatId: userId,
           });
@@ -132,7 +136,7 @@ export class TelegramBotListener {
               stop,
               target1,
               target2,
-              lotSize: underlying.includes("BANK") ? 30 : 65,
+              lotSize: defaultLotSize(underlying),
               savedByChatId: userId,
             });
           }

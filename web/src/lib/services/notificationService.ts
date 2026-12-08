@@ -10,6 +10,7 @@ import { evaluateAlertGuard } from "./alertGuard.ts";
 import { logEvent } from "../ops/structuredLog.ts";
 import { istToday } from "../time.ts";
 import { durableIo, type DurableIo } from "./durableState.ts";
+import { isPositionalStrategy } from "./trackedPicksStore.ts";
 
 export interface NotificationConfig {
   enabled: boolean;
@@ -469,7 +470,9 @@ export async function notifyOpportunitySignal(
   }
 
   // Interactive Telegram Inline Keyboard (self-contained tracking data < 45 bytes, well within 64-byte Telegram limit)
-  const selfContainedTrackData = `track:${underlying}:${strike}:${optType}:${Math.round(entry)}:${Math.round(stop)}:${Math.round(t1)}:${Math.round(t2)}`;
+  // POS marks a multi-session pick (lab runner, Swing-V1) so the intraday sweep never archives it.
+  const posSuffix = isPositionalStrategy(strategy) ? ":POS" : "";
+  const selfContainedTrackData = `track:${underlying}:${strike}:${optType}:${Math.round(entry)}:${Math.round(stop)}:${Math.round(t1)}:${Math.round(t2)}${posSuffix}`;
   const tvUrl = getTradingViewChartUrl(underlying, "15");
 
   const inlineKeyboard = {

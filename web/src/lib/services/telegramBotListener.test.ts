@@ -8,7 +8,7 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tracked-listener-test-"))
 process.env.TRACKED_PICKS_DIR = tempDir;
 
 import { telegramBotListener } from "./telegramBotListener.ts";
-import { listTrackedPicks, clearAllTrackedPicks, archiveIntradayPicks } from "./trackedPicksStore.ts";
+import { listTrackedPicks, clearAllTrackedPicks, archiveIntradayPicks, updateTrackedPickQuote } from "./trackedPicksStore.ts";
 
 describe("telegramBotListener", () => {
   beforeEach(() => {
@@ -202,5 +202,36 @@ describe("telegramBotListener", () => {
         mock.timers.reset();
       }
     }
+  });
+
+  it("sizes MCX Telegram saves in quote units: GOLDM 10, SILVERM 5", async () => {
+    clearAllTrackedPicks();
+    await telegramBotListener.processUpdate({
+      update_id: 300,
+      callback_query: { id: "cq_gold_lot", from: { id: 42 }, data: "track:GOLDM:150000:CE:800:600:1000:1200" },
+    });
+    await telegramBotListener.processUpdate({
+      update_id: 301,
+      callback_query: { id: "cq_silver_lot", from: { id: 42 }, data: "track:SILVERM:250000:PE:900:700:1100:1300" },
+    });
+    const picks = listTrackedPicks(true);
+    assert.equal(picks.find((p) => p.underlying === "GOLDM")?.lotSize, 10);
+    assert.equal(picks.find((p) => p.underlying === "SILVERM")?.lotSize, 5);
+    // A ₹10 move on GOLDM is ₹100 per lot, not ₹650.
+    const gold = picks.find((p) => p.underlying === "GOLDM")!;
+    updateTrackedPickQuote(gold.id, 810);
+    assert.equal(listTrackedPicks(true).find((p) => p.underlying === "GOLDM")?.lastPnl, 100);
+  });
+
+  it("keeps a lab-options-runner alert (POS marker) active through the 15:15 IST sweep", async () => {
+    clearAllTrackedPicks();
+    await telegramBotListener.processUpdate({
+      update_id: 302,
+      callback_query: { id: "cq_pos", from: { id: 42 }, data: "track:NIFTY:24200:CE:100:80:130:160:POS" },
+    });
+    const pick = listTrackedPicks(true)[0];
+    assert.equal(pick.holdMode, "POSITIONAL");
+    assert.equal(archiveIntradayPicks(new Date("2026-11-24T09:45:00.000Z")), 0, "15:15 IST sweep");
+    assert.equal(listTrackedPicks(true).length, 1);
   });
 });

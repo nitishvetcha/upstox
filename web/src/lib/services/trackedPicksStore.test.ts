@@ -15,7 +15,27 @@ import {
   evaluateRiskAdvice,
   archiveIntradayPicks,
   clearAllTrackedPicks,
+  defaultLotSize,
 } from "./trackedPicksStore.ts";
+
+describe("defaultLotSize", () => {
+  it("uses quote units for MCX and listed multipliers for indices", () => {
+    const d = new Date("2026-12-08T04:30:00.000Z");
+    assert.equal(defaultLotSize("GOLDM", d), 10);
+    assert.equal(defaultLotSize("SILVERM", d), 5);
+    assert.equal(defaultLotSize("CRUDEOIL", d), 100);
+    assert.equal(defaultLotSize("NATURALGAS", d), 1250);
+    assert.equal(defaultLotSize("NIFTY", d), 65);
+    assert.equal(defaultLotSize("BANKNIFTY", d), 30);
+    assert.equal(defaultLotSize("FINNIFTY", d), 60);
+    assert.equal(defaultLotSize("MIDCPNIFTY", d), 120);
+  });
+
+  it("SENSEX is 20 in Dec-2026 and 25 from Jan-2027", () => {
+    assert.equal(defaultLotSize("SENSEX", new Date("2026-12-08T04:30:00.000Z")), 20);
+    assert.equal(defaultLotSize("SENSEX", new Date("2027-01-04T04:30:00.000Z")), 25);
+  });
+});
 
 describe("trackedPicksStore", () => {
   beforeEach(() => {

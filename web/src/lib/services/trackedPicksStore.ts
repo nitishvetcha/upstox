@@ -20,7 +20,21 @@ const MCX_CLOSE_MIN = 23 * 60 + 30;
 
 export const isMcxUnderlying = (underlying: string) => MCX_UNDERLYINGS.has(underlying.trim().toUpperCase());
 // Lab runner and Swing-V1 picks span sessions: they stay active until expiry, exit or manual archive.
-const isPositionalStrategy = (strategyType?: string) => /runner|swing|positional/i.test(strategyType ?? "");
+export const isPositionalStrategy = (strategyType?: string) => /runner|swing|positional/i.test(strategyType ?? "");
+
+// Contract multiplier when the alert carries no lot size. MCX values are quote units per contract (GOLDM 100g quoted per 10g).
+export function defaultLotSize(underlying: string, now: Date = new Date()): number {
+  const u = underlying.trim().toUpperCase();
+  if (u === "GOLDM") return 10;
+  if (u === "SILVERM") return 5;
+  if (u === "CRUDEOIL") return 100;
+  if (u === "NATURALGAS") return 1250;
+  if (u === "BANKNIFTY") return 30;
+  if (u === "FINNIFTY") return 60;
+  if (u === "MIDCPNIFTY") return 120;
+  if (u === "SENSEX") return istToday(now) >= "2027-01-01" ? 25 : 20;
+  return 65; // NIFTY and any other underlying without a listed multiplier
+}
 
 export type RiskAdvice = "HOLD" | "TRAIL_STOP" | "WARNING" | "CUT" | "SQUARE_OFF";
 
@@ -37,6 +51,7 @@ export interface TrackedPick {
   lotSize: number;
   instrumentKey?: string | null;
   savedByChatId?: string | number;
+  holdMode?: HoldMode; // absent on picks saved before the marker existed
   addedAt: string; // ISO
   lastLtp: number | null;
   lastPnl: number | null;
@@ -46,6 +61,8 @@ export interface TrackedPick {
   lastAlertedAdvice?: RiskAdvice;
   status: "ACTIVE" | "REMOVED" | "COMPLETED";
 }
+
+export type HoldMode = "INTRADAY" | "POSITIONAL";
 
 export interface TrackedPickInput {
   underlying: string;
@@ -59,6 +76,7 @@ export interface TrackedPickInput {
   lotSize?: number;
   instrumentKey?: string | null;
   savedByChatId?: string | number;
+  holdMode?: HoldMode;
 }
 
 const trackedPicksDir = () => process.env.TRACKED_PICKS_DIR ?? path.join(process.cwd(), ".data");
@@ -112,10 +130,10 @@ export function buildPickKey(underlying: string, strike: number, optType: "CE" |
  * An NSE pick saved after 15:15 is held to the next session's 15:30 close; an MCX pick runs to 23:30 the same day.
  */
 export function isTrackedPickSessionOver(
-  pick: { underlying: string; strategyType?: string; addedAt?: string },
+  pick: { underlying: string; strategyType?: string; addedAt?: string; holdMode?: HoldMode },
   now: Date = new Date(),
 ): boolean {
-  if (isPositionalStrategy(pick.strategyType)) return false;
+  if (pick.holdMode === "POSITIONAL" || isPositionalStrategy(pick.strategyType)) return false;
   const mcx = isMcxUnderlying(pick.underlying);
   const mins = istMinutes(now).minutes;
   if (!pick.addedAt || Number.isNaN(Date.parse(pick.addedAt))) return mins >= (mcx ? MCX_CLOSE_MIN : NSE_INTRADAY_CUTOFF_MIN);
@@ -131,12 +149,12 @@ export function isTrackedPickSessionOver(
  */
 export function evaluateRiskAdvice(
   pick: Pick<TrackedPick, "entry" | "stop" | "target1" | "target2" | "optionType" | "strike" | "underlying"> &
-    Partial<Pick<TrackedPick, "strategyType" | "addedAt">>,
+    Partial<Pick<TrackedPick, "strategyType" | "addedAt" | "holdMode">>,
   currentPrice: number,
   now: Date = new Date(),
 ): { advice: RiskAdvice; reason: string } {
   // 1. Session close for this asset (NSE 15:15 intraday, MCX 23:30)
-  if (isTrackedPickSessionOver({ underlying: pick.underlying, strategyType: pick.strategyType, addedAt: pick.addedAt }, now)) {
+  if (isTrackedPickSessionOver(pick, now)) {
     const label = isMcxUnderlying(pick.underlying) ? "23:30" : "15:15";
     return {
       advice: "SQUARE_OFF",
@@ -209,6 +227,7 @@ export function addTrackedPick(input: TrackedPickInput, now = new Date()): Track
       strike: input.strike,
       underlying: input.underlying,
       strategyType: input.strategyType,
+      holdMode: input.holdMode,
       addedAt: now.toISOString(),
     },
     input.entry,
@@ -225,9 +244,10 @@ export function addTrackedPick(input: TrackedPickInput, now = new Date()): Track
     stop: input.stop,
     target1: input.target1,
     target2: input.target2 ?? Math.round(input.entry * 1.5),
-    lotSize: input.lotSize || (input.underlying.includes("BANK") ? 30 : 65),
+    lotSize: input.lotSize || defaultLotSize(input.underlying, now),
     instrumentKey: input.instrumentKey ?? null,
     savedByChatId: input.savedByChatId,
+    holdMode: input.holdMode ?? (isPositionalStrategy(input.strategyType) ? "POSITIONAL" : "INTRADAY"),
     addedAt: now.toISOString(),
     lastLtp: input.entry,
     lastPnl: 0,
