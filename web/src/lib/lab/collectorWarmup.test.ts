@@ -51,9 +51,18 @@ describe("collector warmup and bar readiness", () => {
     assert.match(barReadinessLine(lastLabBarReadiness()), /NIFTY 5m ✗ bars start 09:40/);
   });
 
-  it("an empty feed is reported as no bars yet", async () => {
+  it("an empty feed is reported as no completed bar yet", async () => {
     await collectLabOpportunities(deps(async () => []));
     const row = lastLabBarReadiness().find((r) => r.index === "BANKNIFTY" && r.timeframe === "2m");
-    assert.equal(row?.blocker, "no bars yet from Upstox");
+    assert.equal(row?.blocker, "no completed bar yet");
+  });
+
+  it("a bar still forming at 10:10 is never scanned: the last evaluated 5m bar is 10:05", async () => {
+    // 09:15 to 10:10 inclusive: the 10:10 five-minute bar runs to 10:15, so it is still forming at 10:10 and carries partial volume.
+    const feed = bars("09:15", 5, 12).map((c, i) => (i === 11 ? { ...c, volume: 1 } : c));
+    await collectLabOpportunities(deps(async () => feed));
+    const row = lastLabBarReadiness().find((r) => r.index === "NIFTY" && r.timeframe === "5m");
+    assert.equal(row?.bars, 11, "eleven completed five-minute bars, the forming one excluded");
+    assert.equal(row?.latest?.barTime, "10:05");
   });
 });

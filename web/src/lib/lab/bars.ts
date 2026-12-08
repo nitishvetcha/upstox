@@ -57,6 +57,11 @@ export function withVolume(bars: Candle[], volumeBars: Candle[]): Candle[] {
   return bars.map((c) => ({ ...c, volume: volumeAt.get(c.timestamp) ?? null }));
 }
 
+// Bars whose interval has fully ended by nowMs. A bar still forming carries partial volume and must not be scanned.
+export function completedBars(bars: Candle[], barMinutes: number, nowMs: number): Candle[] {
+  return bars.filter((c) => Date.parse(c.timestamp) + barMinutes * 60_000 <= nowMs);
+}
+
 // Session VWAP through bar `index`, from the bars that carry volume. Null until the first volume bar.
 export function runningVwap(session: Candle[], index: number): number | null {
   let typicalVolume = 0;

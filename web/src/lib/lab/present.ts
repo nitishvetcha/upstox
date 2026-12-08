@@ -24,6 +24,20 @@ export function isLabSessionActivity(opp: PaperOpportunity, today: string): bool
   return istToday(new Date(opp.createdAt)) === today && !isWorkingLabSetup(opp, today);
 }
 
+// The last completed bar per lane and what it showed: "Latest check: NIFTY 5m 10:40 bar no breakout (vol 0.8x, RSI 51, EMA9<EMA21) · ..."
+export function latestCheckLine(rows: LabBarReadiness[]): string {
+  if (rows.length === 0) return "Latest check: no lab scan yet in this process";
+  const parts = rows.map((r) => {
+    if (!r.latest) return r.blocker ? `${r.index} ${r.timeframe} ✗ ${r.blocker}` : `${r.index} ${r.timeframe} no completed bar yet`;
+    const { barTime, outcome, volRatio, rsi, trend } = r.latest;
+    const detail = [volRatio === null ? "vol n/a" : `vol ${volRatio.toFixed(1)}x`, rsi === null ? null : `RSI ${Math.round(rsi)}`, trend]
+      .filter((d): d is string => d !== null)
+      .join(", ");
+    return `${r.index} ${r.timeframe} ${barTime} bar ${outcome} (${detail})`;
+  });
+  return `Latest check: ${parts.join(" · ")}`;
+}
+
 // Header line for the lanes: "Bars ready: NIFTY 5m ✓ 2m ✓ · BANKNIFTY 5m ✓ 2m ✓", or the blocker that held one lane back.
 export function barReadinessLine(rows: LabBarReadiness[]): string {
   if (rows.length === 0) return "Bars: no live lab scan yet in this process";

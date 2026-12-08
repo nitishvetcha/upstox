@@ -5,7 +5,7 @@ import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { createPaperOpportunity } from "../services/paperOpportunityMonitor.ts";
 import { midSpreadPct } from "../services/executionFilters.ts";
 import { r2 } from "../paperMath.ts";
-import { istDate, SESSION_OPEN_MIN } from "./bars.ts";
+import { averageVolume, completedBars, istDate, SESSION_OPEN_MIN, sessionIndicators } from "./bars.ts";
 import { istMinutes } from "../time.ts";
 import { scoreAtCreation } from "./scoring.ts";
 import { scanCandle5m } from "./candle5m.ts";
@@ -17,7 +17,7 @@ import {
   LAB_PER_TRADE_RISK, LAB_PROFILES, LAB_RULES, LAB_SINGLE_LOT_RISK, labRiskOverride, labSignalMaxAgeMs, targetRFor,
   type LabOpportunityMeta, type LabProfile, type LabSignal,
 } from "./profiles.ts";
-import { recordLabBarReadiness, recordLabScan, type LabBarReadiness } from "./scanStatus.ts";
+import { recordLabBarReadiness, recordLabScan, type LabBarReadiness, type LabLatestCheck } from "./scanStatus.ts";
 
 export const LAB_LIVE_INDEXES: UnderlyingId[] = ["nifty", "banknifty"];
 
@@ -50,6 +50,10 @@ export function pickLabStrike(snapshot: Snapshot, profile: LabProfile, direction
 export const LAB_STRATEGY_VERSION = "lab/v2 (2026-12-05)";
 // Bars kept on each opportunity for the journal chart: one full session of 5-minute bars is 75.
 const CHART_BARS = 80;
+
+// Same windows as the scanners: candle5m.ts averages 20 bars of volume, scalp2m.ts 10. Used only for the latest-check line.
+const VOLUME_LOOKBACK: Record<LabProfile, number> = { "lab-candle-5m": 20, "lab-scalp-2m": 10 };
+const NO_SIGNAL: Record<LabProfile, string> = { "lab-candle-5m": "no breakout", "lab-scalp-2m": "no swing break" };
 
 const SCANNERS: Record<LabProfile, (session: Candle[]) => LabSignal[]> = {
   "lab-candle-5m": scanCandle5m,
@@ -89,13 +93,15 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
     for (const profile of LAB_PROFILES) {
       const timeframe = LAB_RULES[profile].timeframe;
       // Last write wins per index and timeframe: the bar state the scan ended with.
-      const note = (bars: number, firstBar: string | null, blocker: string | null) =>
-        readiness.set(`${underlying}|${timeframe}`, { index: underlying, timeframe, bars, firstBar, blocker });
+      const key = `${underlying}|${timeframe}`;
+      const note = (bars: number, firstBar: string | null, blocker: string | null, latest = readiness.get(key)?.latest ?? null) =>
+        readiness.set(key, { index: underlying, timeframe, bars, firstBar, blocker, latest });
       try {
         const rules = LAB_RULES[profile];
-        const bars = await deps.candles(index, rules.barMinutes);
+        // Completed bars only: a bar still forming has partial volume. The check is repeated here so every feed is covered.
+        const bars = completedBars(await deps.candles(index, rules.barMinutes), rules.barMinutes, now.getTime());
         if (!bars.length) {
-          note(0, null, "no bars yet from Upstox");
+          note(0, null, "no completed bar yet");
           continue;
         }
         // The session is the IST date of the newest completed bar.
@@ -104,9 +110,24 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
         const firstBar = session[0] ? istHHMM(session[0].timestamp) : null;
         // Bars that start after the open leave the opening range (and its volume history) incomplete for the day.
         const lateStart = session[0] !== undefined && istMinutes(new Date(session[0].timestamp)).minutes > SESSION_OPEN_MIN;
-        note(session.length, firstBar, lateStart ? `bars start ${firstBar}, not 09:15: opening range incomplete` : null);
+        const signals = SCANNERS[profile](session);
+        const lastIndex = session.length - 1;
+        const last = session[lastIndex]!;
+        const indicators = sessionIndicators(session);
+        const avgVolume = averageVolume(session, lastIndex, VOLUME_LOOKBACK[profile], 1);
+        const ema9 = indicators.ema9[lastIndex] ?? null;
+        const ema21 = indicators.ema21[lastIndex] ?? null;
+        const atLast = signals.find((s) => s.signalTime === last.timestamp);
+        const latest: LabLatestCheck = {
+          barTime: istHHMM(last.timestamp),
+          outcome: atLast ? `${atLast.patternName} signal` : NO_SIGNAL[profile],
+          volRatio: last.volume !== null && avgVolume ? r2(last.volume / avgVolume) : null,
+          rsi: indicators.rsi[lastIndex] ?? null,
+          trend: ema9 === null || ema21 === null ? null : ema9 >= ema21 ? "EMA9>EMA21" : "EMA9<EMA21",
+        };
+        note(session.length, firstBar, lateStart ? `bars start ${firstBar}, not 09:15: opening range incomplete` : null, latest);
         const maxAge = labSignalMaxAgeMs(profile);
-        const fresh = SCANNERS[profile](session).filter((s) => {
+        const fresh = signals.filter((s) => {
           const age = now.getTime() - (Date.parse(s.signalTime) + rules.barMinutes * 60_000);
           return age >= 0 && age <= maxAge;
         });
@@ -138,7 +159,12 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
           const analysis = buildLabAnalysis(snapshot, { profile, direction: signal.direction, strike: row.strike, optionType }, now);
           const plan = analysis.plan;
           if (!plan) {
-            blocked.push(`${index} ${profile} ${row.strike} ${optionType}: ${analysis.blockers[0] ?? "no plan"}`);
+            const reason = analysis.blockers[0] ?? "no plan";
+            blocked.push(`${index} ${profile} ${row.strike} ${optionType}: ${reason}`);
+            const entry = readiness.get(key);
+            if (entry?.latest && entry.latest.barTime === istHHMM(signal.signalTime)) {
+              entry.latest = { ...entry.latest, outcome: `${signal.patternName} blocked: ${reason}` };
+            }
             continue;
           }
           const quote = optionType === "CE" ? row.call : row.put;

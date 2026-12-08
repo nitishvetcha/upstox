@@ -1,7 +1,7 @@
 import { listPaperOpportunities, isFixture, type PaperOpportunity } from "@/lib/services/paperOpportunityStore";
 import { isLabProfile, labRuleSummary, profileOf } from "@/lib/lab/profiles";
 import {
-  barReadinessLine, breakdownText, candleCutoffNote, chartModel, gradeText, isLabSessionActivity, isWorkingLabSetup, recordBadge,
+  barReadinessLine, breakdownText, latestCheckLine, candleCutoffNote, chartModel, gradeText, isLabSessionActivity, isWorkingLabSetup, recordBadge,
   scanStatusText, sizingText, type ProfileFilter,
 } from "@/lib/lab/present";
 import { lastLabBarReadiness, lastLabScan } from "@/lib/lab/scanStatus";
@@ -31,6 +31,7 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
       </h2>
       <p className="text-xs text-zinc-500">{scanStatusText(lastLabScan())}</p>
       <p className="text-xs text-zinc-400">{barReadinessLine(lastLabBarReadiness())}</p>
+      <p className="text-xs text-zinc-400">{latestCheckLine(lastLabBarReadiness())}</p>
       {cutoffNote && <p role="status" className="rounded-lg border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-sm text-amber-200">{cutoffNote}</p>}
       {newest.length === 0 ? (
         <p className="text-sm text-zinc-500">No active working lab trades right now · Scanning live until 13:30 IST (5m) / 15:00 IST (2m)</p>
