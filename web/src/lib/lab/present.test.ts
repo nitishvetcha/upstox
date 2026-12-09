@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Candle } from "../types.ts";
-import { breakdownText, candleCutoffNote, chartModel, gradeText, instrumentDetail, LAB_PER_TRADE_RISK, matchesProfileFilter, parseProfileFilter, PATTERN_LABEL, recordBadge, scanStatusText, sizingText } from "./present.ts";
+import { ALL_ACTIVE_LANES, breakdownText, candleCutoffNote, chartModel, gradeText, instrumentDetail, LAB_PER_TRADE_RISK, matchesProfileFilter, parseProfileFilter, PATTERN_LABEL, PRIMARY_PROFILE_FILTERS, PROFILE_FILTERS, RESEARCH_PROFILE_FILTERS, recordBadge, scanStatusText, sizingText, whyNoSetupLines } from "./present.ts";
 
 const ts = (hhmm: string) => `2026-10-05T${hhmm}:00+05:30`;
 const bar = (hhmm: string, o: number, h: number, l: number, c: number, volume: number | null): Candle => ({ timestamp: ts(hhmm), open: o, high: h, low: l, close: c, volume });
@@ -10,11 +10,35 @@ const meta = (bars: Candle[]) => ({ bars, signalTime: ts("09:30"), orbHigh: 101,
 describe("parseProfileFilter", () => {
   it("defaults to exec-v1 for a missing or unknown value, and takes the first of a repeated param", () => {
     assert.equal(parseProfileFilter(undefined), "exec-v1");
+    assert.equal(parseProfileFilter(undefined, "all"), "all", "/opportunities passes its own fallback");
+    assert.equal(parseProfileFilter("bogus", "all"), "all");
     assert.equal(parseProfileFilter("bogus"), "exec-v1");
     assert.equal(parseProfileFilter(["all", "lab-scalp-2m"]), "all");
   });
   it("accepts every filter value", () => {
-    for (const v of ["all", "exec-v1", "lab-candle-5m", "lab-scalp-2m"]) assert.equal(parseProfileFilter(v), v);
+    for (const v of ["all", "exec-v1", "lab-candle-5m", "lab-scalp-2m", "lab-options-runner", "lab-stocks-intraday"]) assert.equal(parseProfileFilter(v), v);
+  });
+  it("shows the disabled and negative-expectancy lanes only in the research group, and labels the default All Active", () => {
+    assert.deepEqual(PRIMARY_PROFILE_FILTERS, ["all", "exec-v1", "lab-candle-5m", "lab-options-runner"]);
+    assert.deepEqual(RESEARCH_PROFILE_FILTERS, ["lab-scalp-2m", "lab-stocks-intraday"]);
+    assert.equal(PROFILE_FILTERS.find((f) => f.value === "all")?.label, "All Active");
+    assert.deepEqual([...ALL_ACTIVE_LANES], ["lab-candle-5m", "lab-options-runner"]);
+  });
+});
+
+describe("whyNoSetupLines", () => {
+  const row = (lane: "lab-candle-5m" | "lab-options-runner", gates: Record<string, number> | null, blocker: string | null = null) => ({
+    index: "NIFTY", timeframe: "5m", lane, bars: 40, firstBar: "09:15", blocker,
+    latest: gates === null ? null : { barTime: "10:35", outcome: "no breakout", volRatio: 0.8, rsi: 51, trend: "EMA9<EMA21", gates },
+  });
+  it("lists each lane's gate counts in order, zeros included, under the last scan time", () => {
+    const lines = whyNoSetupLines([row("lab-candle-5m", { no_daily_ctx: 0, or_width: 1, htf_15m: 4, rvol_gate: 2, score_gate: 0, no_pullback: 0 })], "2026-12-09T05:10:00.000Z", ["lab-candle-5m"]);
+    assert.equal(lines[0], "Why 0 setups right now · last scan 10:40 IST");
+    assert.equal(lines[1], "5m Candle NIFTY: Daily Context 0 · OR Width 1 · 15m Trend 4 · RVOL 2 · Score 0 · Pullback 0");
+  });
+  it("names the blocker or a missing scan instead of counts, and skips lanes outside the view", () => {
+    const lines = whyNoSetupLines([row("lab-candle-5m", null, "bars start 09:20"), row("lab-options-runner", null)], null, ["lab-candle-5m"]);
+    assert.deepEqual(lines, ["Why 0 setups right now · last scan not yet on this server", "5m Candle NIFTY: ✗ bars start 09:20"]);
   });
 });
 

@@ -1,8 +1,8 @@
 import { listPaperOpportunities, isFixture, type PaperOpportunity } from "@/lib/services/paperOpportunityStore";
-import { isLabProfile, isLiveLabProfile, labRuleSummary, profileOf } from "@/lib/lab/profiles";
+import { isLabProfile, labRuleSummary, profileOf, type StrategyProfile } from "@/lib/lab/profiles";
 import {
   barReadinessLine, breakdownText, latestCheckLine, candleCutoffNote, gradeText, isLabSessionActivity, isWorkingLabSetup, recordBadge,
-  scanStatusText, sizingText, type ProfileFilter,
+  scanStatusText, sizingText, whyNoSetupLines, ALL_ACTIVE_LANES, type ProfileFilter,
 } from "@/lib/lab/present";
 import { dailyContextText, lastDailyContextRows, lastLabBarReadiness, lastLabScan } from "@/lib/lab/scanStatus";
 import type { OptionLevels } from "@/lib/lab/chartSeries";
@@ -25,10 +25,10 @@ const MAX_CARDS = 20;
 // prior-day and exec-v1 records stay out of this list.
 export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
   const today = istToday(new Date());
-  // The All view leaves out live-disabled lanes (lab-scalp-2m); they show only when their own filter is selected.
+  // The All Active view shows only its lanes (candle 5m, options runner); disabled and research lanes show under their own filter.
   const inView = (o: PaperOpportunity) => {
     const p = profileOf(o);
-    return !isFixture(o) && isLabProfile(p) && (filter === "all" ? isLiveLabProfile(p) : p === filter);
+    return !isFixture(o) && isLabProfile(p) && (filter === "all" ? ALL_ACTIVE_LANES.includes(p) : p === filter);
   };
   const newestFirst = (list: PaperOpportunity[]) => [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const all = listPaperOpportunities();
@@ -36,6 +36,8 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
   const newest = newestFirst(records).slice(0, MAX_CARDS);
   const activity = newestFirst(all.filter((o) => inView(o) && isLabSessionActivity(o, today))).slice(0, MAX_CARDS);
   const count = records.length > MAX_CARDS ? `newest ${MAX_CARDS} of ${records.length}` : String(records.length);
+  const lanes = filter === "all" ? ALL_ACTIVE_LANES : [filter as StrategyProfile];
+  const whyNone = whyNoSetupLines(lastLabBarReadiness(), lastLabScan(), lanes);
   // The 5m section says why it is quiet after its 13:30 IST entry cutoff; active trades are still managed.
   const cutoffNote = filter === "all" || filter === "lab-candle-5m" ? candleCutoffNote(new Date()) : null;
   return (
@@ -49,7 +51,10 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
       <p className="text-xs text-zinc-400">{dailyContextText(lastDailyContextRows())}</p>
       {cutoffNote && <p role="status" className="rounded-lg border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-sm text-amber-200">{cutoffNote}</p>}
       {newest.length === 0 ? (
-        <p className="text-sm text-zinc-500">No active working lab trades right now · Scanning live until 13:30 IST (5m) / 15:00 IST (2m)</p>
+        <div className="space-y-1 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-xs text-zinc-400">
+          <p className="text-sm text-zinc-500">No active working lab trades right now · Scanning live until 13:30 IST (5m) / 15:00 IST (2m)</p>
+          {whyNone.map((line) => <p key={line}>{line}</p>)}
+        </div>
       ) : (
         newest.map((o) => <LabCard key={o.id} opp={o} />)
       )}

@@ -1289,7 +1289,8 @@ function OutcomeRow({ r }: { r: OpportunityRecord }) {
 
 export default async function OpportunitiesPage({ searchParams }: { searchParams: Promise<{ alt?: string; refresh?: string; profile?: string | string[] }> }) {
   const { alt, refresh, profile } = await searchParams;
-  const filter = parseProfileFilter(profile);
+  // /opportunities opens on All Active (candle 5m + options runner + Exec-V1 + TodaySwingPickCard); the global default stays exec-v1.
+  const filter = parseProfileFilter(profile, "all");
   // A lab-only view skips the exec scanner and its market data load.
   if (filter === "lab-candle-5m" || filter === "lab-scalp-2m" || filter === "lab-options-runner" || filter === "lab-stocks-intraday") {
     return (

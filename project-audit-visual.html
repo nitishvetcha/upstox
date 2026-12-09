@@ -290,6 +290,43 @@
   </div>
 </section>
 
+<section>
+  <h2>9. Phase 1: /opportunities live visibility and options validation (2026-12-09)</h2>
+  <p class="note">Scope: <code>web/</code>. Verified by <code>npm run typecheck</code>, <code>npm test</code> (4268/4268) and <code>npm run build</code> (exit 0, <code>.next-verify</code> not present). Browser rendering was not checked.</p>
+  <div class="panel">
+    <h3>Filter default and pills (done)</h3>
+    <ul>
+      <li><b>/opportunities</b> opens on <b>All Active</b> (<code>parseProfileFilter(profile, "all")</code>). The global <code>DEFAULT_PROFILE_FILTER</code> stays <code>exec-v1</code>, because the paper APIs and journal depend on it.</li>
+      <li><b>All Active</b> shows Exec-V1, 5m Candle Lab, Option Runner Lab and TodaySwingPickCard. It no longer includes Stocks Intraday (negative after costs on OOS).</li>
+      <li>The primary bar has four pills. <code>5m Trend Pullback Lab</code> (live-disabled) and <code>Stocks Intraday Lab</code> sit in a collapsed <b>Research / Shadow Scanners</b> group. The group opens when one of them is the active view. The URLs still work.</li>
+    </ul>
+  </div>
+  <div class="panel">
+    <h3>"Why 0 setups right now" bar (done)</h3>
+    <ul>
+      <li>Shown on /opportunities when no working lab trade exists in the view. Gate counts come from the latest scan, which runs over today's bars, so each count is rejections so far today, not per-bar.</li>
+      <li>5m Candle gates: Daily Context, OR Width, 15m Trend, RVOL, Score, Pullback (<code>candle5m.ts</code> <code>CandleGates</code>).</li>
+      <li>Option Runner gates: Trend, RSI, Volume, Close, Prior High/Low, Day Range, 15m Trend (<code>runner.ts</code> <code>RunnerGates</code>). These counters already existed and feed <code>latest.gates</code> in the collector.</li>
+      <li>Header shows the last scan time. A lane with no completed bar shows its blocker, or "no bar scanned yet".</li>
+    </ul>
+  </div>
+  <div class="panel">
+    <h3>Options validation (Part 2): not possible on stored data</h3>
+    <ul>
+      <li><b>Stored chains cannot support a 5%-spread replay.</b> <code>web/.data/options-audit/rounds.jsonl</code> has 180 rounds for 2026-10-26, 27 and 28. It stores no bid or ask (0 matches), so spread cannot be measured or filtered on it.</li>
+      <li>All 18 audit verdicts (<code>report_*.json</code> and <code>options-audit-research/</code>) are <code>INSUFFICIENT</code>. Win rate and profit factor from stored chains are therefore not available.</li>
+      <li><b>Fallback: lab options-runner modelled replay</b> (table in section 8). IS PF 1.30 and OOS PF 1.18 at 0.35% spread; net R 23.19 IS and 7.82 OOS. These use modelled premium, not stored quotes, and OOS was used for tuning.</li>
+      <li><b>No change to <code>recommend.ts</code> or <code>strategy.ts</code>.</b> Frozen hashes are untouched. Recommended before any refinement: record bid and ask per sample in the audit, then re-run this replay on at least 20 sessions.</li>
+    </ul>
+  </div>
+  <div class="panel">
+    <h3>Finding: stocks-intraday label</h3>
+    <ul>
+      <li>The "negative expectancy" label holds for OOS only. IS PF is 1.24 (net R +7.49). OOS PF is 0.98 (net R -0.39). The research group keeps it out of All Active.</li>
+    </ul>
+  </div>
+</section>
+
 <script>
 const READINESS = [
   { area: "Stocks", items: [["Intraday stock lane (lab)", 0.5], ["NIFTY-missing fallback", 0.5], ["Costs and charges", 1], ["Swing (stockV2)", 0.5]] },

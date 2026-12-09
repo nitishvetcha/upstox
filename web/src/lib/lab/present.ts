@@ -53,6 +53,34 @@ export function barReadinessLine(rows: LabBarReadiness[]): string {
   return `Bars ready: ${[...byIndex].map(([index, parts]) => `${index} ${parts.join(" ")}`).join(" · ")}`;
 }
 
+// Gate keys each lab lane counts (candle5m.ts CandleGates, runner.ts RunnerGates) in the order the bar shows them.
+const LANE_GATES: Partial<Record<StrategyProfile, string[]>> = {
+  "lab-candle-5m": ["no_daily_ctx", "or_width", "htf_15m", "rvol_gate", "score_gate", "no_pullback"],
+  "lab-options-runner": ["trend", "rsi", "volume", "strong_close", "prior_break", "day_range", "htf_15m"],
+};
+const GATE_LABEL: Record<string, string> = {
+  no_daily_ctx: "Daily Context", or_width: "OR Width", htf_15m: "15m Trend", rvol_gate: "RVOL", score_gate: "Score", no_pullback: "Pullback",
+  trend: "Trend", rsi: "RSI", volume: "Volume", strong_close: "Close", prior_break: "Prior High/Low", day_range: "Day Range",
+};
+
+// "Why 0 setups right now": the last scan time, then one line per lane and index with each gate's rejections so far today.
+export function whyNoSetupLines(rows: LabBarReadiness[], lastScanAt: string | null, lanes: ReadonlyArray<StrategyProfile>): string[] {
+  const last = lastScanAt ? `${hhmm(istMinute(lastScanAt))} IST` : "not yet on this server";
+  const lines = [`Why 0 setups right now · last scan ${last}`];
+  for (const r of rows) {
+    if (!r.lane || !lanes.includes(r.lane as StrategyProfile)) continue;
+    const keys = LANE_GATES[r.lane as StrategyProfile] ?? [];
+    const head = `${SHORT_PROFILE[r.lane as LabProfile]} ${r.index}`;
+    if (!r.latest?.gates) {
+      lines.push(r.blocker ? `${head}: ✗ ${r.blocker}` : `${head}: no bar scanned yet`);
+      continue;
+    }
+    const counts = keys.map((k) => `${GATE_LABEL[k] ?? k} ${r.latest?.gates?.[k] ?? 0}`);
+    lines.push(`${head}: ${counts.join(" · ")}`);
+  }
+  return lines;
+}
+
 export const PATTERN_LABEL: Record<LabPatternName, string> = {
   ORB_5M_BREAKOUT: "ORB Breakout",
   VWAP_ENGULFING_5M: "VWAP Engulfing",
@@ -69,21 +97,26 @@ const SHORT_PROFILE: Record<LabProfile, string> = {
 
 export type ProfileFilter = "all" | StrategyProfile;
 
+// Every value the filter accepts. The bar shows PRIMARY_PROFILE_FILTERS; the research lanes sit in a collapsed section.
 export const PROFILE_FILTERS: ReadonlyArray<{ value: ProfileFilter; label: string }> = [
-  { value: "all", label: "All" },
+  { value: "all", label: "All Active" },
   { value: "exec-v1", label: "Exec-V1" },
   { value: "lab-candle-5m", label: LAB_RULES["lab-candle-5m"].label },
   { value: "lab-scalp-2m", label: LAB_RULES["lab-scalp-2m"].label },
   { value: "lab-options-runner", label: LAB_RULES["lab-options-runner"].label },
   { value: "lab-stocks-intraday", label: LAB_RULES["lab-stocks-intraday"].label },
 ];
+export const PRIMARY_PROFILE_FILTERS: ReadonlyArray<ProfileFilter> = ["all", "exec-v1", "lab-candle-5m", "lab-options-runner"];
+export const RESEARCH_PROFILE_FILTERS: ReadonlyArray<ProfileFilter> = ["lab-scalp-2m", "lab-stocks-intraday"];
+// The lanes the All Active view shows: live-enabled and not negative-expectancy.
+export const ALL_ACTIVE_LANES: ReadonlyArray<StrategyProfile> = ["lab-candle-5m", "lab-options-runner"];
 
-// exec-v1 is the default view: lab records appear only when asked for. Any unknown value falls back to it.
+// exec-v1 is the global default (paper APIs and the journal depend on it). /opportunities passes its own fallback of "all".
 export const DEFAULT_PROFILE_FILTER: ProfileFilter = "exec-v1";
 
-export function parseProfileFilter(raw: string | string[] | undefined): ProfileFilter {
+export function parseProfileFilter(raw: string | string[] | undefined, fallback: ProfileFilter = DEFAULT_PROFILE_FILTER): ProfileFilter {
   const value = Array.isArray(raw) ? raw[0] : raw;
-  return PROFILE_FILTERS.some((f) => f.value === value) ? (value as ProfileFilter) : DEFAULT_PROFILE_FILTER;
+  return PROFILE_FILTERS.some((f) => f.value === value) ? (value as ProfileFilter) : fallback;
 }
 
 export function matchesProfileFilter(record: { strategyProfile?: StrategyProfile | null }, filter: ProfileFilter): boolean {
