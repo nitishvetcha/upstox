@@ -51,10 +51,13 @@ describe("heartbeat slot markers: durable, fail open", () => {
     tokenStatus: async () => "CONFIGURED_UNVERIFIED",
     readiness: async () => [],
     openSwing: async () => [],
+    ledger: async () => ({ closedTrades: 0, winRate: null, grossPnL: 0, totalCosts: 0, netPnL: 0 }),
+    breakers: async () => [],
+    persistence: () => ({ tone: "ok", text: "Cloud persistence on" }),
     send: async () => ({ success: true }),
   });
   // 2099 dates keep these markers apart from any real run in the same process.
-  const at1540 = new Date("2099-01-05T10:10:00.000Z"); // 15:40 IST, Monday
+  const at1540 = new Date("2099-01-05T10:17:00.000Z"); // 15:47 IST, Monday: inside the 15:45 summary window
 
   it("a slot recorded durably is not sent again after a restart", async () => {
     const s = store({ [HEARTBEAT_DURABLE]: { "DAILY_SUMMARY|2099-01-05": new Date().toISOString() } });
@@ -67,7 +70,7 @@ describe("heartbeat slot markers: durable, fail open", () => {
 
   it("an unreadable store does not block the heartbeat", async () => {
     Object.assign(durableIo, store("unreadable").io);
-    const r = await runDailyHeartbeat(new Date("2099-01-06T10:10:00.000Z"), deps());
+    const r = await runDailyHeartbeat(new Date("2099-01-06T10:17:00.000Z"), deps());
     assert.equal(r.reason, "SUMMARY_SENT");
   });
 

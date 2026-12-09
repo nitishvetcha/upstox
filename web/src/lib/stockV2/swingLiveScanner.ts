@@ -10,6 +10,7 @@ import { getAccessToken } from "../services/upstoxAuth.ts";
 import { istToday } from "../time.ts";
 import { atrPctOf, closeStrength, isAfterSessionClose, MAX_ATR_PCT, MIN_CLOSE_STRENGTH, niftyRegime, qualityLine, synthesizeTodayBar, type NiftyRegime } from "./swingQuality.ts";
 import { stockQuote } from "../services/stockService.ts";
+import { firstUnadjustedGap, quoteFreshness, type SwingCheckLiveQuote } from "./swingCheck.ts";
 import {
   emaSeries,
   highestHigh,
@@ -39,6 +40,22 @@ export interface SwingLivePick {
   atrPct?: number;        // 14-day ATR as percent of close
   regime?: string;        // NIFTY 50 regime at the scan
   qualityLine?: string;   // one-line "why this pick" for the card
+  quoteStatus?: "LIVE" | "STALE" | "UNAVAILABLE"; // today's bar came from a live exchange quote (set by annotatePickQuality)
+  priceGapGuard?: "PASS" | "FAILED"; // no unadjusted price gap in the pick's bars (set by annotatePickQuality)
+}
+
+// Attaches the Telegram/UI data-quality status to the pick. Pure, so the rule is testable without the network.
+export function annotatePickQuality(
+  result: SwingScanResult,
+  bars: Map<string, DailyBar[]>,
+  quotes: Map<string, SwingCheckLiveQuote | null>,
+  now: Date,
+): SwingScanResult {
+  if (!result.pick) return result;
+  const symbol = result.pick.symbol;
+  const quoteStatus = quoteFreshness(quotes.get(symbol) ?? null, now, false).status;
+  const priceGapGuard = firstUnadjustedGap(bars.get(symbol) ?? []) ? "FAILED" : "PASS";
+  return { ...result, pick: { ...result.pick, quoteStatus, priceGapGuard } };
 }
 
 export interface SwingScanResult {
@@ -289,6 +306,7 @@ export async function runLiveSwingScan(now = new Date()): Promise<SwingScanResul
   // After the 15:30 close the historical series can still end on yesterday. Append today's finalized bar from the live
   // session quote (NIFTY first, then only the names that could still pass the uptrend pre-screen).
   let marketChangePct: number | null = null;
+  const liveQuotes = new Map<string, SwingCheckLiveQuote | null>();
   if (isAfterSessionClose(now)) {
     const niftyQuote = await stockQuote(NIFTY_QUOTE_INSTRUMENT, now).catch(() => null);
     niftyBars = synthesizeTodayBar(niftyBars, niftyQuote, toDate).bars;
@@ -299,6 +317,7 @@ export async function runLiveSwingScan(now = new Date()): Promise<SwingScanResul
       const key = keyOf.get(symbol);
       if (!key) continue;
       const q = await stockQuote({ symbol, name: symbol, exchange: "NSE", instrumentKey: key, kind: "EQUITY" }, now).catch(() => null);
+      liveQuotes.set(symbol, q);
       const synth = synthesizeTodayBar(bars, q, toDate);
       if (synth.synthesized) stockData.set(symbol, synth.bars);
       await new Promise((r) => setTimeout(r, 120));
@@ -311,7 +330,7 @@ export async function runLiveSwingScan(now = new Date()): Promise<SwingScanResul
     }
   }
 
-  const result = evaluateSwingModeB(stockData, niftyBars, now, undefined, marketChangePct);
+  const result = annotatePickQuality(evaluateSwingModeB(stockData, niftyBars, now, undefined, marketChangePct), stockData, liveQuotes, now);
   saveTodaySwingScan(result);
   return result;
 }

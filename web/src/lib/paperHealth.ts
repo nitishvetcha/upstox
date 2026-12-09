@@ -15,7 +15,7 @@ export interface PersistenceInputs {
 
 export function persistenceLine(p: PersistenceInputs): HealthLine {
   if (!p.cloudConfigured) {
-    return { tone: "bad", text: "Ephemeral disk only: DATABASE_URL is not set, so the paper ledger is lost on a redeploy." };
+    return { tone: "bad", text: "Ephemeral disk warning: DATABASE_URL is not set, so the paper ledger is lost on a redeploy." };
   }
   if (p.restoreBlock) return { tone: "bad", text: p.restoreBlock };
   if (p.issue) return { tone: "bad", text: `Cloud checkpoint problem: ${p.issue.replace(/_/g, " ").toLowerCase()}. Trades are kept locally until it clears.` };

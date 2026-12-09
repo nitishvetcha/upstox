@@ -6,7 +6,7 @@ describe("persistenceLine", () => {
   it("warns about an ephemeral disk when DATABASE_URL is not set", () => {
     const line = persistenceLine({ cloudConfigured: false, issue: null, restoreBlock: null });
     assert.equal(line.tone, "bad");
-    assert.match(line.text, /Ephemeral disk only/);
+    assert.match(line.text, /Ephemeral disk warning/);
     assert.match(line.text, /DATABASE_URL is not set/);
   });
 

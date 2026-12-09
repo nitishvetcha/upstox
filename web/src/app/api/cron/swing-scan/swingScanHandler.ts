@@ -82,10 +82,6 @@ export async function handleSwingScan(
     // A verdict counts as done: a pick, a completed scan with no setup, or a market-regime no-trade.
     // Infrastructure gaps (token outage, NIFTY bar not yet available) are not marked, so the 15:45 backup retries them.
     const infrastructureGap = Boolean(result.reason) && !/^(NO_TRADE|No stocks met)/.test(result.reason ?? "");
-    const verdictReached = result.status === "PICK" || !infrastructureGap;
-    if (verdictReached) {
-      await markers.markRun(day);
-    }
 
     let alertSent = false;
     // The scan never writes to Saved Picks: a pick is saved only when the user clicks Save.
@@ -100,13 +96,15 @@ export async function handleSwingScan(
         day: "2-digit",
         month: "short",
       }).format(now);
-      const wrapRes = await wrap({
-        dateIst,
-        swingStatus: "NO_SETUP",
-        paperOptionsCount: 0,
-        runnerStatus: "Bot Healthy",
-      }).catch(() => ({ ok: false }));
+      const wrapRes = await wrap({ dateIst, swingStatus: "NO_SETUP" }).catch(() => ({ ok: false }));
       alertSent = Boolean(wrapRes?.ok);
+    }
+
+    // A pick counts as done only once it is delivered, so an undelivered pick is retried by the 15:45 backup.
+    // A verdict counts as done: a no-trade or a completed scan with no setup. Infrastructure gaps are retried too.
+    const verdictDone = result.status === "PICK" ? alertSent : !infrastructureGap;
+    if (verdictDone) {
+      await markers.markRun(day);
     }
 
     return Response.json({

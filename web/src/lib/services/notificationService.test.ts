@@ -17,6 +17,8 @@ import {
   persistAlertKeys,
   hydrateAlertKeys,
   sendTelegramMessage,
+  spreadTier,
+  swingPostTax,
 } from "./notificationService.ts";
 import type { PaperOpportunity } from "./paperOpportunityStore.ts";
 import type { DurableIo } from "./durableState.ts";
@@ -141,21 +143,21 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
 
   it("notifyOpportunitySignal suppresses candidates failing the min grade threshold", async () => {
     const oppGradeB = createDummyOpportunity({ grade: "B" });
-    const res = await notifyOpportunitySignal(oppGradeB);
+    const res = await notifyOpportunitySignal(oppGradeB, { verifiedChain: true });
     assert.equal(res.alerted, false);
     assert.ok(res.reason?.includes("below min"));
   });
 
   it("notifyOpportunitySignal dedupes strictly by pick id, with no global time throttle", async () => {
     const opp = createDummyOpportunity({ grade: "A+", id: "dedup-pick-1" });
-    await notifyOpportunitySignal(opp);
+    await notifyOpportunitySignal(opp, { verifiedChain: true });
     // Same pick id: suppressed as already alerted
-    const res2 = await notifyOpportunitySignal(opp);
+    const res2 = await notifyOpportunitySignal(opp, { verifiedChain: true });
     assert.equal(res2.alerted, false);
     assert.equal(res2.reason, "Already alerted for this pick");
     // A different pick on the same contract is not blocked by a time window
     const other = createDummyOpportunity({ grade: "A+", id: "dedup-pick-2" });
-    const res3 = await notifyOpportunitySignal(other);
+    const res3 = await notifyOpportunitySignal(other, { verifiedChain: true });
     assert.notEqual(res3.reason, "Already alerted for this pick");
   });
 
@@ -203,7 +205,7 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
   it("suppresses BANKNIFTY alerts when only NIFTY is allowed", async () => {
     process.env.NOTIFICATION_ALLOWED_UNDERLYINGS = "NIFTY"; // explicit allowlist overrides the all-instrument default
     const bankOpp = createDummyOpportunity({ underlying: "BANKNIFTY", grade: "A" });
-    const res = await notifyOpportunitySignal(bankOpp);
+    const res = await notifyOpportunitySignal(bankOpp, { verifiedChain: true });
     assert.equal(res.alerted, false);
     assert.ok(res.reason?.includes("not in allowed list"));
   });
@@ -221,11 +223,19 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
 
     try {
       const opp = createDummyOpportunity({ grade: "A" });
-      const res = await notifyOpportunitySignal(opp);
+      const res = await notifyOpportunitySignal(opp, { verifiedChain: true, lotSize: 75, signalAt: new Date().toISOString() });
       assert.equal(res.telegram, true);
       assert.ok(sentBody.includes("PAPER VALIDATION"));
       assert.ok(sentBody.includes("45m Theta Stop:</b> Exit by"));
       assert.ok(sentBody.includes("IST if T1 not reached"));
+      // Lane, max entry, post-tax nets for one lot, spread band and quote age.
+      assert.ok(sentBody.includes("<b>Lane:</b> Exec-V1"));
+      assert.ok(sentBody.includes("<b>Max entry (do not chase):</b> ₹"));
+      assert.match(sentBody, /Net ₹ at Target 1:<\/b> \+₹[\d,]+ <i>\(after 2026 charges\)<\/i>/);
+      assert.match(sentBody, /Net ₹ at Stop:<\/b> −₹[\d,]+ <i>\(after 2026 charges\)<\/i>/);
+      assert.ok(sentBody.includes("Spread:</b> Tight ≤ 2%"), "spread 0.8% is the tight band");
+      assert.match(sentBody, /Quote:<\/b> Live: \d+s ago/);
+      assert.ok(!sentBody.includes("Risk per lot"), "the pre-cost risk line is gone");
     } finally {
       globalThis.fetch = originalFetch;
       delete process.env.TELEGRAM_BOT_TOKEN;
@@ -233,7 +243,7 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
     }
   });
 
-  it("prefixes sendSwingPickAlert with ACTIONABLE ₹10K SWING — MODE B", async () => {
+  it("prefixes sendSwingPickAlert as research only, with post-tax nets, quote status and the gap guard", async () => {
     process.env.TELEGRAM_BOT_TOKEN = "mock_bot_token";
     process.env.TELEGRAM_CHAT_ID = "123456";
 
@@ -258,9 +268,15 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
         maxExitDate: "2026-12-17",
         rsVsNiftyPct: 4.2,
         volumeRatio: 1.8,
+        quoteStatus: "LIVE",
+        priceGapGuard: "PASS",
       });
       assert.equal(res.ok, true);
-      assert.ok(sentBody.includes("ACTIONABLE ₹10K SWING — MODE B"));
+      assert.ok(sentBody.includes("[RESEARCH ONLY · 2021–2026 PF 0.58 — DO NOT TRADE LIVE]"));
+      assert.ok(!sentBody.includes("ACTIONABLE"), "a research pick never reads as actionable");
+      assert.match(sentBody, /Net ₹ at Target:<\/b> \+₹[\d,]+/);
+      assert.match(sentBody, /Net ₹ at Stop:<\/b> −₹[\d,]+/);
+      assert.ok(sentBody.includes("Quote:</b> LIVE | <b>Price-gap guard:</b> PASS"));
     } finally {
       globalThis.fetch = originalFetch;
       delete process.env.TELEGRAM_BOT_TOKEN;
@@ -289,7 +305,7 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
       assert.ok(sentBody.includes("Daily Wrap (26 Nov IST)"));
       assert.ok(sentBody.includes("Swing-V1: NO_SETUP"));
       assert.ok(sentBody.includes("Options Paper Trades Today: 3"));
-      assert.ok(sentBody.includes("Bot Healthy"));
+      assert.ok(!sentBody.includes("Bot Healthy"), "the wrap does not claim a runner status it did not check");
     } finally {
       globalThis.fetch = originalFetch;
       delete process.env.TELEGRAM_BOT_TOKEN;
@@ -349,6 +365,7 @@ describe("notificationService — formatting, delivery retries and restart dedup
   it("escapes HTML-significant characters in the reasons, so Telegram accepts the alert", async () => {
     const res = await notifyOpportunitySignal(
       createDummyOpportunity({ id: "fmt-1", grade: "A+", reasons: ["IV < 20th pct & OI rising", "RVOL > 2x"] }),
+      { verifiedChain: true },
     );
     assert.equal(res.telegram, true, res.error);
     const text = String(posts[0]!.text);
@@ -367,19 +384,19 @@ describe("notificationService — formatting, delivery retries and restart dedup
   it("a configured channel that fails releases the pick, so the next scan retries it", async () => {
     respond = () => new Response("{}", { status: 400 });
     const pick = createDummyOpportunity({ id: "retry-1", grade: "A+" });
-    const first = await notifyOpportunitySignal(pick);
+    const first = await notifyOpportunitySignal(pick, { verifiedChain: true });
     assert.equal(first.alerted, false);
     assert.equal(wasAlertRemembered("PICK|retry-1"), false, "a failed send must not block the pick");
     respond = () => new Response("{}", { status: 200 });
-    const second = await notifyOpportunitySignal(pick);
+    const second = await notifyOpportunitySignal(pick, { verifiedChain: true });
     assert.equal(second.alerted, true);
     assert.equal(wasAlertRemembered("PICK|retry-1"), true);
   });
 
   it("a delivered pick stays claimed, so a repeat scan sends nothing", async () => {
     const pick = createDummyOpportunity({ id: "claim-1", grade: "A+" });
-    assert.equal((await notifyOpportunitySignal(pick)).alerted, true);
-    const again = await notifyOpportunitySignal(pick);
+    assert.equal((await notifyOpportunitySignal(pick, { verifiedChain: true })).alerted, true);
+    const again = await notifyOpportunitySignal(pick, { verifiedChain: true });
     assert.equal(again.reason, "Already alerted for this pick");
     assert.equal(posts.length, 1);
   });
@@ -437,7 +454,7 @@ describe("notificationService — formatting, delivery retries and restart dedup
     clearAlertCache(); // the process restarts: the in-memory cache is empty
     assert.equal(wasAlertRemembered("PICK|restart-1"), false);
     assert.equal(await hydrateAlertKeys(memoryIo(store)), 1);
-    const res = await notifyOpportunitySignal(createDummyOpportunity({ id: "restart-1", grade: "A+" }));
+    const res = await notifyOpportunitySignal(createDummyOpportunity({ id: "restart-1", grade: "A+" }), { verifiedChain: true });
     assert.equal(res.reason, "Already alerted for this pick");
     assert.equal(posts.length, 0, "nothing is resent after the restart");
   });
@@ -447,5 +464,102 @@ describe("notificationService — formatting, delivery retries and restart dedup
     const store = new Map<string, unknown>([["telegram_alert_keys", { "PICK|old": stale }]]);
     assert.equal(await hydrateAlertKeys(memoryIo(store)), 0);
     assert.equal(wasAlertRemembered("PICK|old"), false);
+  });
+});
+
+describe("Telegram formatters: gates, lanes and claim release", () => {
+  beforeEach(() => {
+    clearAlertCache();
+    process.env.NOTIFICATION_ENABLED = "true";
+    process.env.NOTIFICATION_MIN_GRADE = "A";
+    process.env.TELEGRAM_BOT_TOKEN = "mock_bot_token";
+    process.env.TELEGRAM_CHAT_ID = "123456";
+  });
+
+  afterEach(() => {
+    delete process.env.NOTIFICATION_ENABLED;
+    delete process.env.NOTIFICATION_MIN_GRADE;
+    delete process.env.TELEGRAM_BOT_TOKEN;
+    delete process.env.TELEGRAM_CHAT_ID;
+  });
+
+  // Records every Telegram request body and answers with ok or a failure.
+  function captureFetch(ok = true) {
+    const bodies: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(String(init?.body ?? ""));
+      return { ok, status: ok ? 200 : 500, json: async () => ({ ok }), text: async () => "refused" } as Response;
+    }) as typeof fetch;
+    return { bodies, restore: () => { globalThis.fetch = original; } };
+  }
+
+  it("never alerts an option chain that did not pass the verified-chain check", async () => {
+    const cap = captureFetch();
+    try {
+      const res = await notifyOpportunitySignal(createDummyOpportunity({ grade: "A+" }));
+      assert.equal(res.alerted, false);
+      assert.match(res.reason ?? "", /not verified/);
+      assert.equal(cap.bodies.length, 0);
+    } finally {
+      cap.restore();
+    }
+  });
+
+  it("never alerts a disabled lab lane", async () => {
+    const cap = captureFetch();
+    try {
+      const res = await notifyOpportunitySignal(createDummyOpportunity({ grade: "A+" }), { verifiedChain: true, labProfile: "lab-scalp-2m" });
+      assert.equal(res.alerted, false);
+      assert.match(res.reason ?? "", /disabled or unknown/);
+      assert.equal(cap.bodies.length, 0);
+    } finally {
+      cap.restore();
+    }
+  });
+
+  it("names a live lab lane in the alert", async () => {
+    const cap = captureFetch();
+    try {
+      await notifyOpportunitySignal(createDummyOpportunity({ grade: "A+" }), { verifiedChain: true, labProfile: "lab-candle-5m", lotSize: 75 });
+      assert.ok(cap.bodies[0].includes("<b>Lane:</b> lab-candle-5m"));
+    } finally {
+      cap.restore();
+    }
+  });
+
+  it("releases the swing claim when Telegram refuses, so the 15:45 backup can deliver the pick, then never twice", async () => {
+    const pick = {
+      symbol: "RETRYCO", setupType: "BREAKOUT" as const, signalDate: "2026-11-27", referenceEntry: 100, qty: 100,
+      stopLoss: 95, stopPct: 5, target: 110, breakevenTrigger: 105, maxExitDate: "2026-12-18", rsVsNiftyPct: 2, volumeRatio: 1.4,
+    };
+    const refused = captureFetch(false);
+    try {
+      assert.equal((await sendSwingPickAlert(pick)).ok, false);
+    } finally {
+      refused.restore();
+    }
+    const accepted = captureFetch(true);
+    try {
+      assert.equal((await sendSwingPickAlert(pick)).ok, true, "the failed claim was released");
+      assert.equal((await sendSwingPickAlert(pick)).error, "Already alerted for this pick", "a delivered pick is not sent twice");
+      assert.equal(accepted.bodies.length, 1);
+    } finally {
+      accepted.restore();
+    }
+  });
+
+  it("spreadTier bands the bid-ask spread and says so when it is unknown", () => {
+    assert.equal(spreadTier(0.8), "Tight ≤ 2%");
+    assert.equal(spreadTier(2), "Tight ≤ 2%");
+    assert.equal(spreadTier(3.5), "Moderate 2–5%");
+    assert.match(spreadTier(7.25), /^Wide > 5%/);
+    assert.equal(spreadTier(null), "UNAVAILABLE");
+  });
+
+  it("swingPostTax nets the delivery charges against the target and the stop", () => {
+    const { netAtTarget, netAtStop } = swingPostTax({ entry: 850, stop: 820, target: 925, qty: 11 });
+    assert.ok(netAtTarget > 0 && netAtTarget < 75 * 11, "net is the gross move less charges");
+    assert.ok(netAtStop < -30 * 11, "a stop costs more than the gross move");
   });
 });

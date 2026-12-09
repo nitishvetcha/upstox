@@ -11,6 +11,9 @@ import { logEvent } from "../ops/structuredLog.ts";
 import { istToday } from "../time.ts";
 import { durableIo, type DurableIo } from "./durableState.ts";
 import { isPositionalStrategy } from "./trackedPicksStore.ts";
+import { labCardMoney } from "../lab/cardMoney.ts";
+import { isLabProfile, isLiveLabProfile } from "../lab/profiles.ts";
+import { roundTripDeliveryCharges } from "../stockV2/risk.ts";
 
 export interface NotificationConfig {
   enabled: boolean;
@@ -185,6 +188,30 @@ export function splitTelegramText(text: string, max = 4000): string[] {
   return chunks.length > 0 ? chunks : [text];
 }
 
+// Every Swing-V1 Mode B message carries this prefix: the pick is research evidence, not a live-validated signal.
+export const SWING_RESEARCH_PREFIX = "[RESEARCH ONLY · 2021–2026 PF 0.58 — DO NOT TRADE LIVE]";
+
+// Bid-ask spread bands for an option alert. spreadPct is percent of mid, as the collector stores it.
+export function spreadTier(spreadPct: number | null | undefined): string {
+  if (spreadPct == null || !Number.isFinite(spreadPct)) return "UNAVAILABLE";
+  if (spreadPct <= 2) return "Tight ≤ 2%";
+  if (spreadPct <= 5) return "Moderate 2–5%";
+  return `Wide > 5% (${spreadPct.toFixed(1)}%)`;
+}
+
+// Net rupees for a delivery swing pick after the 2026 delivery schedule, for the whole quantity.
+export function swingPostTax(p: { entry: number; stop: number; target: number; qty: number }): { netAtTarget: number; netAtStop: number } {
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const atTarget = (p.target - p.entry) * p.qty - roundTripDeliveryCharges("LONG", p.entry, p.target, p.qty).total;
+  const atStop = (p.stop - p.entry) * p.qty - roundTripDeliveryCharges("LONG", p.entry, p.stop, p.qty).total;
+  return { netAtTarget: r2(atTarget), netAtStop: r2(atStop) };
+}
+
+// Signed rupees for a Telegram line: "+₹1,234" or "−₹567".
+export function signedRupees(n: number): string {
+  return `${n < 0 ? "−" : "+"}₹${Math.abs(Math.round(n)).toLocaleString("en-IN")}`;
+}
+
 // One Bot API call. Telegram answers 429 with the seconds to wait: pause that long (at most 5 s) and retry once.
 async function postTelegram(token: string, payload: Record<string, unknown>): Promise<{ ok: true } | { ok: false; error: string }> {
   const send = () => fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
@@ -329,11 +356,28 @@ export async function sendDiscordWebhook(
 /** Formats and broadcasts a new high-conviction opportunity signal. */
 export async function notifyOpportunitySignal(
   item: PaperOpportunity | ContractOpportunity,
-  context?: { underlying?: string; lotSize?: number; accountCapital?: number; signalAt?: string | null; liveLtp?: number | null },
+  context?: {
+    underlying?: string;
+    lotSize?: number;
+    accountCapital?: number;
+    signalAt?: string | null;
+    liveLtp?: number | null;
+    // Set only by callers whose option chain passed evaluateVerifiedOptions. Anything else is never alerted.
+    verifiedChain?: boolean;
+    // Lab lane that produced the signal, when it is one. Disabled lanes never alert.
+    labProfile?: string;
+  },
 ): Promise<DispatchResult> {
   const cfg = getNotificationConfig();
   if (!cfg.enabled) {
     return { alerted: false, telegram: false, discord: false, reason: "Notifications disabled" };
+  }
+  if (context?.verifiedChain !== true) {
+    return { alerted: false, telegram: false, discord: false, reason: "Option chain not verified: no alert" };
+  }
+  const lab = context.labProfile;
+  if (lab !== undefined && (!isLabProfile(lab) || !isLiveLabProfile(lab))) {
+    return { alerted: false, telegram: false, discord: false, reason: `Lane ${lab} is disabled or unknown for live alerts` };
   }
 
   const underlying = context?.underlying || item.underlying || "NIFTY";
@@ -414,24 +458,34 @@ export async function notifyOpportunitySignal(
   const tgStrategy = escapeTelegramHtml(String(strategy));
   const tgChartUrl = escapeTelegramHtml(getTradingViewChartUrl(underlying, "15"));
 
-  // 1. Telegram HTML format
+  // 1. Telegram HTML format. Money is per 1 lot after the charge schedule. An unknown lot size shows a dash, never a guess.
+  const knownLot = context?.lotSize && context.lotSize > 0 ? context.lotSize : null;
+  const money = labCardMoney({ entry, stop, target1: t1, lotSize: knownLot });
+  const fmtRs = (n: number | null) => (n === null ? "—" : signedRupees(n));
+  const maxEntryText = money.maxEntry === null ? "—" : `₹${money.maxEntry.toFixed(1)}`;
+  const capitalText = knownLot ? `₹${Math.round(entry * knownLot).toLocaleString("en-IN")}` : "—";
+  const signalMs = context?.signalAt ? Date.parse(context.signalAt) : NaN;
+  const quoteAge = Number.isFinite(signalMs) ? `Live: ${Math.max(0, Math.round((now - signalMs) / 1000))}s ago` : "UNAVAILABLE";
+  const spread = "spread" in item ? item.spread : null;
   const tgHtml = [
     `🧪 <b>[PAPER VALIDATION — DO NOT TRADE LIVE]</b>`,
     `<b>${emoji} ${gradeBadge} SIGNAL · ${tgUnderlying}</b>`,
+    `<b>Lane:</b> ${escapeTelegramHtml(context?.labProfile ?? "Exec-V1")} (<code>${tgStrategy}</code>)`,
     `<b>Segment:</b> ${MCX_SYMBOLS.has(underlying.toUpperCase()) ? "MCX Commodity" : "NSE Index F&amp;O"}`,
+    `<b>Contract:</b> ${tgUnderlying} ${strike} ${escapeTelegramHtml(String(optType))}`,
     `<b>Signal Time:</b> ${signalTimeIst} | <b>Alert Sent:</b> ${alertSentIst}`,
-    `<b>Contract:</b> ${tgUnderlying} ${strike} ${escapeTelegramHtml(String(optType))} (<code>${tgStrategy}</code>)`,
+    `<b>Quote:</b> ${quoteAge} | <b>Spread:</b> ${spreadTier(spread)}`,
     `<b>Score:</b> ${score}/100 | <b>Confidence:</b> ${item.confidence}%`,
     ``,
-    `📊 <b>Trade Plan:</b>`,
+    `📊 <b>Trade plan (${knownLot ? `1 lot = ${knownLot} qty` : "lot size unknown"}):</b>`,
     `• <b>Entry:</b> ₹${entry.toFixed(1)} <i>(LIMIT ONLY)</i>`,
+    `• <b>Max entry (do not chase):</b> ${maxEntryText}`,
     `• <b>Stop Loss:</b> ₹${stop.toFixed(1)}`,
     `• <b>Target 1:</b> ₹${t1.toFixed(1)} (R:R ${rr.toFixed(2)}x)`,
     `• <b>Target 2:</b> ₹${t2.toFixed(1)}`,
-    ``,
-    `⚖ <b>Sizing (1 Lot = ${lotSize} qty):</b>`,
-    `• Risk per lot: ₹${riskPerLot.toLocaleString("en-IN")}`,
-    `• Capital per lot: ₹${capitalPerLot.toLocaleString("en-IN")}`,
+    `• <b>Net ₹ at Target 1:</b> ${fmtRs(money.netAtTarget1)} <i>(after 2026 charges)</i>`,
+    `• <b>Net ₹ at Stop:</b> ${fmtRs(money.netAtStop)} <i>(after 2026 charges)</i>`,
+    `• <b>Capital per lot:</b> ${capitalText}`,
     ``,
     `🛡 <b>Rules:</b>`,
     `• Place LIMIT order at ₹${entry.toFixed(1)}. No market orders.`,
@@ -636,6 +690,8 @@ export async function sendSwingPickAlert(pick: {
   maxExitDate: string;
   rsVsNiftyPct: number;
   volumeRatio: number;
+  quoteStatus?: "LIVE" | "STALE" | "UNAVAILABLE";
+  priceGapGuard?: "PASS" | "FAILED";
 }): Promise<{ ok: boolean; error?: string }> {
   const cfg = getNotificationConfig();
   if (!cfg.telegramBotToken || !cfg.telegramChatId) {
@@ -651,22 +707,27 @@ export async function sendSwingPickAlert(pick: {
   rememberAlert(swingKey, sentAt);
   const alertSentIst = new Date(sentAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) + " IST";
 
+  const { netAtTarget, netAtStop } = swingPostTax({ entry: pick.referenceEntry, stop: pick.stopLoss, target: pick.target, qty: pick.qty });
   const text = [
-    `✅ <b>[ACTIONABLE ₹10K SWING — MODE B]</b>`,
-    `📈 <b>Swing-V1 Mode B (₹10k Delivery Pick)</b>`,
-    `<b>Symbol:</b> <code>${pick.symbol}</code> (${pick.setupType})`,
+    `🔬 <b>${escapeTelegramHtml(SWING_RESEARCH_PREFIX)}</b>`,
+    `📈 <b>Swing-V1 Mode B · ${escapeTelegramHtml(pick.symbol)}</b> (${pick.setupType}) · ₹10k delivery`,
+    `<b>Signal date:</b> ${pick.signalDate} | <b>Alert sent:</b> ${alertSentIst}`,
     `<b>Segment:</b> NSE Equity (Delivery)`,
-    `<b>Signal Date:</b> ${pick.signalDate} | <b>Alert Sent:</b> ${alertSentIst}`,
-    `<b>Next-Day Open Entry Ref:</b> ₹${pick.referenceEntry.toFixed(2)}`,
-    `<b>Exact Qty (₹10,000):</b> ${pick.qty} shares (₹${Math.round(pick.qty * pick.referenceEntry).toLocaleString("en-IN")})`,
-    `<b>Structural SL:</b> ₹${pick.stopLoss.toFixed(2)} (-${pick.stopPct.toFixed(2)}%)`,
-    `<b>2.5x Target:</b> ₹${pick.target.toFixed(2)}`,
-    `<b>Breakeven Trigger (+1.5R):</b> ₹${pick.breakevenTrigger.toFixed(2)}`,
-    `<b>15-Trading-Day Max Exit:</b> ${pick.maxExitDate}`,
+    `<b>Entry ref (next-day open):</b> ₹${pick.referenceEntry.toFixed(2)}`,
+    `<b>Qty:</b> ${pick.qty} shares (₹${Math.round(pick.qty * pick.referenceEntry).toLocaleString("en-IN")})`,
+    `<b>Stop:</b> ₹${pick.stopLoss.toFixed(2)} (−${pick.stopPct.toFixed(2)}%)`,
+    `<b>Target:</b> ₹${pick.target.toFixed(2)}`,
+    `<b>Net ₹ at Target:</b> ${signedRupees(netAtTarget)} <i>(after 2026 delivery charges)</i>`,
+    `<b>Net ₹ at Stop:</b> ${signedRupees(netAtStop)} <i>(after 2026 delivery charges)</i>`,
+    `<b>Breakeven trigger (+1.5R):</b> ₹${pick.breakevenTrigger.toFixed(2)}`,
+    `<b>15-trading-day max exit:</b> ${pick.maxExitDate}`,
+    `<b>Quote:</b> ${pick.quoteStatus ?? "UNAVAILABLE"} | <b>Price-gap guard:</b> ${pick.priceGapGuard ?? "NOT CHECKED"}`,
     `<b>Conviction:</b> RS vs NIFTY +${pick.rsVsNiftyPct.toFixed(2)}% | Vol ${pick.volumeRatio.toFixed(2)}x`,
   ].join("\n");
 
   const res = await sendTelegramMessage(text, cfg);
+  // A failed send releases the claim, so the 15:45 backup can deliver the same pick.
+  await settleAlert(swingKey, cfg, res.success, res.error);
   return { ok: res.success, error: res.error };
 }
 
@@ -674,15 +735,15 @@ export async function sendSwingPickAlert(pick: {
 export async function sendDailyWrapHeartbeat(params: {
   dateIst: string;
   swingStatus: string;
-  paperOptionsCount: number;
-  runnerStatus?: string;
+  // Omitted unless the caller counted them: a guessed count would read as a fact.
+  paperOptionsCount?: number;
 }): Promise<{ ok: boolean; error?: string }> {
   const cfg = getNotificationConfig();
   if (!cfg.telegramBotToken || !cfg.telegramChatId) {
     return { ok: false, error: "Telegram not configured" };
   }
-  const runner = params.runnerStatus ?? "Bot Healthy";
-  const text = `📊 Daily Wrap (${params.dateIst} IST) | Swing-V1: ${params.swingStatus} | Options Paper Trades Today: ${params.paperOptionsCount} | ${runner}`;
+  const options = params.paperOptionsCount === undefined ? "" : ` | Options Paper Trades Today: ${params.paperOptionsCount}`;
+  const text = `📊 Daily Wrap (${params.dateIst} IST) | Swing-V1: ${params.swingStatus}${options}`;
   const res = await sendTelegramMessage(text, cfg);
   return { ok: res.success, error: res.error };
 }

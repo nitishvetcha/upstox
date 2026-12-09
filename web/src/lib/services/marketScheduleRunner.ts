@@ -219,7 +219,7 @@ export class MarketScheduleRunner {
               if (top.grade === "A" || top.grade === "B") {
                 totalCreated++;
                 requestImmediateCheckpoint();
-                await notifyOpportunitySignal(top, { underlying: COMMODITIES[commId].symbol, lotSize: COMMODITIES[commId].lotSize });
+                await notifyOpportunitySignal(top, { underlying: COMMODITIES[commId].symbol, lotSize: COMMODITIES[commId].lotSize, verifiedChain: true });
               }
             }
           } catch (err) {

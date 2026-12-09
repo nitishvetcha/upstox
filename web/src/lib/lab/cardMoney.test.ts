@@ -33,6 +33,6 @@ describe("labCardMoney matches the Exec-V1 single-leg card", () => {
   }
 
   it("returns no figures when the lot size is unknown, rather than a guessed one", () => {
-    assert.deepEqual(labCardMoney({ entry: 100, stop: 50, target1: 160, lotSize: null }), { maxEntry: null, netAtStop: null });
+    assert.deepEqual(labCardMoney({ entry: 100, stop: 50, target1: 160, lotSize: null }), { maxEntry: null, netAtStop: null, netAtTarget1: null });
   });
 });

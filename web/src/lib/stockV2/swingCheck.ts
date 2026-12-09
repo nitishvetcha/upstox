@@ -128,7 +128,7 @@ const gapReason = (g: { date: string; movePct: number }) =>
 
 const QUOTE_STALE_MINUTES = 10;
 // Market open: the quote must carry an exchange timestamp no older than QUOTE_STALE_MINUTES. Market closed: last traded price.
-function quoteFreshness(q: SwingCheckLiveQuote | null | undefined, now: Date, marketOpen: boolean): SwingDataQuality["quote"] {
+export function quoteFreshness(q: SwingCheckLiveQuote | null | undefined, now: Date, marketOpen: boolean): SwingDataQuality["quote"] {
   if (!q || q.ltp == null || !Number.isFinite(q.ltp) || q.ltp <= 0) {
     return { status: "UNAVAILABLE", ageMinutes: null, detail: "No live quote returned. The check ran on the last completed daily bar." };
   }

@@ -616,6 +616,80 @@
   </div>
 </section>
 
+<section>
+  <h2>14. Telegram formatters and the 15:45 IST pipeline (2026-12-09)</h2>
+  <p class="note">Scope: <code>web/src/lib/services/notificationService.ts</code>, <code>dailyHeartbeat.ts</code>, <code>api/cron/daily-heartbeat/route.ts</code>, <code>api/cron/swing-scan/swingScanHandler.ts</code>, <code>stockV2/swingLiveScanner.ts</code>, <code>lab/cardMoney.ts</code>. Verified: <code>npm run typecheck</code> (no errors), <code>npm test</code> (4339/4339), <code>npm run test:dom</code> (63/63), <code>rm -rf .next-verify &amp;&amp; npm run build</code> (exit 0). The Telegram send itself was not run against a live bot; the tests stub the Bot API.</p>
+
+  <div class="panel">
+    <h3>1. 15:45 swing alert (done)</h3>
+    <ul>
+      <li><b>Prefix:</b> every Swing-V1 Mode B pick opens with <code>[RESEARCH ONLY · 2021–2026 PF 0.58 — DO NOT TRADE LIVE]</code>. The old "ACTIONABLE" header is gone.</li>
+      <li><b>Money:</b> Net ₹ at Target and Net ₹ at Stop, after the 2026 delivery schedule (<code>swingPostTax</code>, the same charge function the card uses).</li>
+      <li><b>Quote and gap guard:</b> shown as LIVE / STALE / UNAVAILABLE and PASS / FAILED. The scanner now sets both on the pick. A pick that was never quote-checked shows UNAVAILABLE, not LIVE. The gap guard shows FAILED but does not block the alert (see decisions).</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>2. Option signal alert (done)</h3>
+    <ul>
+      <li><b>Shows:</b> lane (Exec-V1 or the lab profile), grade, entry, max entry (do not chase), stop, target 1 and 2, net ₹ at target 1 and net ₹ at stop after 2026 charges, spread band (Tight ≤ 2%, Moderate 2–5%, Wide &gt; 5%), and quote age (<code>Live: Xs ago</code>).</li>
+      <li><b>Unknown lot size:</b> money lines show a dash. The old fallback to a lot of 65 is no longer used in the Telegram text.</li>
+      <li><b>Gate:</b> the alert is refused unless the caller passes <code>verifiedChain: true</code>. The two live callers (the collector and the MCX loop) both pass it, since both come from <code>evaluateVerifiedOptions</code>. A disabled or unknown lab lane (<code>lab-scalp-2m</code>) is refused with a reason.</li>
+      <li><b>Removed:</b> the pre-cost "Risk per lot" line.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>3. 09:10 IST pre-market check (changed behaviour)</h3>
+    <ul>
+      <li><b>Before:</b> sent only when the Upstox token was not usable.</li>
+      <li><b>Now:</b> sent every trading morning. It says whether the token is VALID or NOT VALID, gives the reconnect link when it is not, and states the cloud persistence line: <code>Cloud persistence on</code> or <code>Ephemeral disk warning</code>.</li>
+      <li><b>Decision:</b> this is a daily message even when all is well. If you want silence on a good day, it is a one-line change.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>4. 15:45 IST EOD summary (done)</h3>
+    <ul>
+      <li><b>Money:</b> <code>Gross ₹x − charges ₹y = net ₹z</code>, the same text as <code>/paper-trading</code>, from the Exec-V1 ledger report that <code>/readiness</code> reads.</li>
+      <li><b>Also shows:</b> resolved trade count, win rate, every circuit breaker (Exec-V1 and each lab profile) with its state and reasons, and the persistence line.</li>
+      <li><b>Window:</b> now 15:45 to 15:49 IST, matching the scheduler's slot. It was 15:35 to 15:49, and the header comment still said 15:35.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>5. 15:40 and 15:45 duplicate control (verified in code and tests)</h3>
+    <ul>
+      <li><b>Two triggers:</b> the in-process runner in <code>start-render.mjs</code> fires at 15:40 IST, and the GitHub backup in <code>paper-validation.yml</code> fires at 15:45 IST. Both POST to <code>/api/cron/swing-scan</code>.</li>
+      <li><b>Day marker:</b> <code>swing_scan_days</code> is written only once a pick is delivered (or a no-trade or no-setup verdict is reached). A later run that day returns <code>ALREADY_RAN_TODAY</code>. The marker survives a restart.</li>
+      <li><b>Alert key:</b> <code>PICK|SWING|symbol|date</code> is claimed before the send, so a second send in the same process is refused even under concurrency. The key is persisted to <code>telegram_alert_keys</code>.</li>
+      <li><b>Fixed:</b> a pick that Telegram refused used to be marked done, so the 15:45 backup never retried it. It is now left unmarked and the claim is released, so the backup delivers it once.</li>
+      <li><b>Not checked live:</b> both triggers hitting one Render instance is assumed, not observed. If the service ever runs two instances, the durable marker is still shared, but the in-memory claim is not.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>Not changed in this phase</h3>
+    <ul>
+      <li><b>Lab lanes send no Telegram alerts today.</b> The 5m Candle and Option Runner labs have no alert flow. This phase only made the formatter lane-aware and gated. Adding lab alerts is a feature, not a fix.</li>
+      <li><b>Trade exit alerts</b> (<code>notifyTradeExit</code>) still show gross per-unit P&amp;L, not net rupees after charges.</li>
+      <li><b>Discord embed</b> still shows the pre-cost risk per lot.</li>
+      <li><b>Bot listener and tracked-pick messages</b> (<code>telegramBotListener.ts</code>, <code>marketScheduleRunner.ts</code>) keep their wording.</li>
+      <li><b>scripts/send-test-signal.ts</b> is refused now, because a synthetic signal is not a verified chain. That is intended.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>Decisions for you</h3>
+    <ul>
+      <li><b>Lab alerts:</b> should the 5m Candle and Option Runner labs send Telegram alerts? Recommendation: not until their paper record is validated.</li>
+      <li><b>Gap guard FAILED:</b> should a FAILED price-gap guard block the swing alert, or only label it? Recommendation: block, since the guard exists to fail closed.</li>
+      <li><b>Daily pre-market message:</b> keep it every day, or send only when something needs attention?</li>
+      <li><b>Option charges:</b> the lab and option alerts use the ₹30 default, as in Section 13. The ₹20 Basic plan is still unconfirmed.</li>
+    </ul>
+  </div>
+</section>
+
 <script>
 const READINESS = [
   { area: "Stocks", items: [["Intraday stock lane (lab)", 0.5], ["NIFTY-missing fallback", 0.5], ["Costs and charges", 1], ["Swing (stockV2)", 0.5]] },

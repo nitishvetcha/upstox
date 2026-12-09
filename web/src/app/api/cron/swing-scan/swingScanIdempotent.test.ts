@@ -82,6 +82,25 @@ describe("swing scan runs once per IST date", () => {
     assert.equal((await again.json()).status, "ALREADY_RAN_TODAY");
   });
 
+  it("a pick Telegram did not deliver is not marked, so the 15:45 backup retries it", async () => {
+    const d = durable({});
+    const alerts: string[] = [];
+    const markers = createDurableSwingMarkers(d.io);
+    const refused = await handleSwingScan(req(), {
+      token: TOKEN,
+      now: new Date("2026-11-30T10:10:00.000Z"),
+      markers,
+      scanFn: async () => pick,
+      notifyFn: async () => ({ ok: false }),
+      wrapFn: async () => ({ ok: true }),
+    } as never);
+    assert.equal((await refused.json()).alertSent, false);
+    assert.equal(d.state.writes, 0, "nothing is marked for an undelivered pick");
+    const retry = await run(markers, pick, "2026-11-30T10:45:00.000Z", alerts);
+    assert.notEqual((await retry.json()).status, "ALREADY_RAN_TODAY");
+    assert.deepEqual(alerts, ["BEL"]);
+  });
+
   it("an unreadable durable store never writes a marker blind and does not stop the scan", async () => {
     const d = durable("unreadable");
     const alerts: string[] = [];

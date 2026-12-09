@@ -69,7 +69,7 @@ function pick(id: string, overrides: Record<string, unknown> = {}) {
 describe("Telegram pick alerts: instant, per-pick, guarded", () => {
   it("dispatches a new pick immediately, with signal and sent times in the message", async () => {
     sent.length = 0;
-    const r = await notify(pick("pick-instant-1"), { underlying: "NIFTY", signalAt: new Date().toISOString(), liveLtp: 110 });
+    const r = await notify(pick("pick-instant-1"), { verifiedChain: true, underlying: "NIFTY", signalAt: new Date().toISOString(), liveLtp: 110 });
     assert.equal(r.telegram, true, r.error ?? r.reason);
     assert.equal(sent.length, 1);
     assert.match(sent[0], /Signal Time:/);
@@ -78,8 +78,8 @@ describe("Telegram pick alerts: instant, per-pick, guarded", () => {
 
   it("deduplicates strictly by pick id: the same pick is not sent twice", async () => {
     sent.length = 0;
-    await notify(pick("pick-dup-1"), { underlying: "NIFTY", liveLtp: 110 });
-    const again = await notify(pick("pick-dup-1"), { underlying: "NIFTY", liveLtp: 110 });
+    await notify(pick("pick-dup-1"), { verifiedChain: true, underlying: "NIFTY", liveLtp: 110 });
+    const again = await notify(pick("pick-dup-1"), { verifiedChain: true, underlying: "NIFTY", liveLtp: 110 });
     assert.equal(again.alerted, false);
     assert.match(again.reason ?? "", /Already alerted/);
     assert.equal(sent.length, 1);
@@ -87,8 +87,8 @@ describe("Telegram pick alerts: instant, per-pick, guarded", () => {
 
   it("sends back-to-back picks with the same strike and grade without a global throttle", async () => {
     sent.length = 0;
-    const a = await notify(pick("pick-b2b-a"), { underlying: "NIFTY", liveLtp: 110 });
-    const b = await notify(pick("pick-b2b-b"), { underlying: "NIFTY", liveLtp: 110 });
+    const a = await notify(pick("pick-b2b-a"), { verifiedChain: true, underlying: "NIFTY", liveLtp: 110 });
+    const b = await notify(pick("pick-b2b-b"), { verifiedChain: true, underlying: "NIFTY", liveLtp: 110 });
     assert.equal(a.telegram, true);
     assert.equal(b.telegram, true);
     assert.equal(sent.length, 2);
@@ -97,7 +97,7 @@ describe("Telegram pick alerts: instant, per-pick, guarded", () => {
   it("suppresses a stale signal and sends nothing", async () => {
     sent.length = 0;
     const old = new Date(Date.now() - 4 * 60_000).toISOString();
-    const r = await notify(pick("pick-stale-1"), { underlying: "NIFTY", signalAt: old, liveLtp: 110 });
+    const r = await notify(pick("pick-stale-1"), { verifiedChain: true, underlying: "NIFTY", signalAt: old, liveLtp: 110 });
     assert.equal(r.alerted, false);
     assert.match(r.reason ?? "", /STALE_SIGNAL/);
     assert.equal(sent.length, 0);
@@ -105,7 +105,7 @@ describe("Telegram pick alerts: instant, per-pick, guarded", () => {
 
   it("suppresses a pick whose premium has already reached Target 1", async () => {
     sent.length = 0;
-    const r = await notify(pick("pick-moved-1"), { underlying: "NIFTY", signalAt: new Date().toISOString(), liveLtp: 170 });
+    const r = await notify(pick("pick-moved-1"), { verifiedChain: true, underlying: "NIFTY", signalAt: new Date().toISOString(), liveLtp: 170 });
     assert.equal(r.alerted, false);
     assert.match(r.reason ?? "", /ALREADY_MOVED/);
     assert.equal(sent.length, 0);
@@ -116,7 +116,7 @@ describe("Telegram alerts across segments", () => {
   it("dispatches MCX GOLDM picks immediately and labels the MCX segment", async () => {
     sent.length = 0;
     const r = await notify(pick("pick-goldm-1", { underlying: "GOLDM", strike: 150000 }), {
-      underlying: "GOLDM", signalAt: new Date().toISOString(), liveLtp: 110,
+      verifiedChain: true, underlying: "GOLDM", signalAt: new Date().toISOString(), liveLtp: 110,
     });
     assert.equal(r.telegram, true, r.error ?? r.reason);
     assert.match(sent[0], /MCX Commodity/);
@@ -127,8 +127,8 @@ describe("Telegram alerts across segments", () => {
 
   it("dispatches back-to-back NIFTY and GOLDM picks without blocking each other", async () => {
     sent.length = 0;
-    const a = await notify(pick("pick-mix-nifty"), { underlying: "NIFTY", liveLtp: 110 });
-    const b = await notify(pick("pick-mix-goldm", { underlying: "GOLDM" }), { underlying: "GOLDM", liveLtp: 110 });
+    const a = await notify(pick("pick-mix-nifty"), { verifiedChain: true, underlying: "NIFTY", liveLtp: 110 });
+    const b = await notify(pick("pick-mix-goldm", { underlying: "GOLDM" }), { verifiedChain: true, underlying: "GOLDM", liveLtp: 110 });
     assert.equal(a.telegram, true);
     assert.equal(b.telegram, true);
   });

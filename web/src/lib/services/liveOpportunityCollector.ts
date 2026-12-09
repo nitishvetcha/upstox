@@ -551,6 +551,7 @@ export async function runLiveOpportunityCollection(
           lotSize: lotSizeForLabel(label, r.lotSize),
           signalAt: c.lastTradeTime ?? null,
           liveLtp: c.ltp ?? null,
+          verifiedChain: true, // this chain came through evaluateVerifiedOptions (see the collector's inputs)
         });
       }
     } catch (e) {

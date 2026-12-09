@@ -1,8 +1,9 @@
-// Daily Telegram heartbeat: a 09:10 IST Upstox token check and a 15:35 IST evidence summary.
+// Daily Telegram heartbeat: a 09:10 IST pre-market check (Upstox token and cloud persistence) and a 15:45 IST EOD summary.
 // Pure logic with injected dependencies, so the window and idempotency rules are testable offline.
 import { istMinutes, istToday, isTradingDay } from "../time.ts";
 import { isUsableTokenStatus, RECONNECT_PATH } from "./upstoxTokenWarning.ts";
 import { durableIo, type DurableIo } from "./durableState.ts";
+import { breakerLine, grossToNetText, type HealthLine } from "../paperHealth.ts";
 
 // Slot markers are also kept durably, so a redeploy inside a window does not send the same heartbeat twice.
 export const HEARTBEAT_DURABLE = "heartbeat_markers";
@@ -47,7 +48,7 @@ export async function hydrateHeartbeatMarkers(io: DurableIo = durableIo): Promis
 export type HeartbeatSlot = "TOKEN_CHECK" | "DAILY_SUMMARY";
 
 const TOKEN_WINDOW: [number, number] = [9 * 60 + 10, 9 * 60 + 20]; // 09:10 to 09:19 IST
-const SUMMARY_WINDOW: [number, number] = [15 * 60 + 35, 15 * 60 + 50]; // 15:35 to 15:49 IST
+const SUMMARY_WINDOW: [number, number] = [15 * 60 + 45, 15 * 60 + 50]; // 15:45 to 15:49 IST, after the 15:40 swing scan
 
 // Returns the slot whose window contains `now` on an NSE trading day, else null.
 export function heartbeatSlot(now: Date): HeartbeatSlot | null {
@@ -76,10 +77,29 @@ export interface OpenSwingLine {
   status: string;
 }
 
+// Exec-V1 ledger money, from the same report /readiness and /paper-trading read.
+export interface LedgerLine {
+  closedTrades: number;
+  winRate: number | null; // percent of closed trades with a positive net
+  grossPnL: number;
+  totalCosts: number;
+  netPnL: number;
+}
+
+export interface BreakerState {
+  scope: string; // "Exec-V1" or a lab profile id
+  status: string;
+  isTradeAllowed: boolean;
+  activeReasons: string[];
+}
+
 export interface HeartbeatDeps {
   tokenStatus: () => Promise<string>;
   readiness: () => Promise<ReadinessLine[]>;
   openSwing: () => Promise<OpenSwingLine[]>;
+  ledger: () => Promise<LedgerLine>;
+  breakers: () => Promise<BreakerState[]>;
+  persistence: () => HealthLine;
   send: (text: string) => Promise<{ success: boolean; error?: string }>;
   appBaseUrl?: string;
 }
@@ -91,17 +111,31 @@ export function resetHeartbeatMarkers(): void {
   sentMarkers.clear();
 }
 
-export function buildTokenReminder(status: string, appBaseUrl?: string): string {
+const healthIcon = (tone: HealthLine["tone"]) => (tone === "ok" ? "✅" : "⚠️");
+
+// Sent every trading morning, whatever the state: it says whether the token and cloud persistence are usable today.
+export function buildPreMarketCheck(status: string, persistence: HealthLine, appBaseUrl?: string): string {
   const link = appBaseUrl ? `${appBaseUrl.replace(/\/+$/, "")}${RECONNECT_PATH}` : RECONNECT_PATH;
-  return [
-    `⚠️ <b>Upstox connection needs attention before the market opens</b>`,
-    `Token status: <code>${status}</code>`,
-    `The paper cycle cannot collect live data until you reconnect.`,
-    `🔗 Reconnect: ${link}`,
-  ].join("\n");
+  const usable = isUsableTokenStatus(status);
+  const lines = [
+    `🌅 <b>Pre-market check · 09:10 IST</b>`,
+    usable
+      ? `✅ <b>Upstox token:</b> VALID (status <code>${status}</code>)`
+      : `⚠️ <b>Upstox token:</b> NOT VALID (status <code>${status}</code>)`,
+  ];
+  if (!usable) {
+    lines.push(`The paper cycle cannot collect live data until you reconnect.`, `🔗 Reconnect: ${link}`);
+  }
+  lines.push(`${healthIcon(persistence.tone)} ${persistence.text}`);
+  return lines.join("\n");
 }
 
-export function buildDailySummary(date: string, readiness: ReadinessLine[], openSwing: OpenSwingLine[]): string {
+export function buildDailySummary(
+  date: string,
+  readiness: ReadinessLine[],
+  openSwing: OpenSwingLine[],
+  ops: { ledger: LedgerLine; breakers: BreakerState[]; persistence: HealthLine },
+): string {
   const rows = readiness.map((r) => {
     const decided = r.wins + r.losses;
     const winRate = decided > 0 ? `${Math.round((r.wins / decided) * 100)}%` : "n/a";
@@ -112,9 +146,21 @@ export function buildDailySummary(date: string, readiness: ReadinessLine[], open
     openSwing.length === 0
       ? ["• No open swing-v1 positions."]
       : openSwing.map((s) => `• ${s.symbol}: entry ₹${s.entry.toFixed(2)}, SL ₹${s.stop.toFixed(2)}, T ₹${s.target.toFixed(2)} (${s.status})`);
+  const breakers = ops.breakers.map((b) => `• ${breakerLine(b, b.scope).text}`);
+  const { ledger, persistence } = ops;
   return [
     `📊 <b>Daily paper summary · ${date}</b>`,
     `<i>Paper validation only. Not a trading instruction.</i>`,
+    ``,
+    `<b>Money (Exec-V1 ledger, after charges)</b>`,
+    grossToNetText(ledger),
+    `Resolved trades: ${ledger.closedTrades} · win rate ${ledger.winRate === null ? "n/a" : `${ledger.winRate}%`}`,
+    ``,
+    `<b>Circuit breakers</b>`,
+    ...breakers,
+    ``,
+    `<b>Persistence</b>`,
+    `${healthIcon(persistence.tone)} ${persistence.text}`,
     ``,
     `<b>Readiness (live-paper)</b>`,
     ...rows,
@@ -139,12 +185,13 @@ export async function runDailyHeartbeat(
 
   if (slot === "TOKEN_CHECK") {
     const status = await deps.tokenStatus();
-    if (isUsableTokenStatus(status)) return { slot, sent: false, reason: "TOKEN_OK" };
-    const res = await deps.send(buildTokenReminder(status, deps.appBaseUrl));
-    return { slot, sent: res.success, reason: res.success ? "REMINDER_SENT" : `SEND_FAILED: ${res.error ?? "unknown"}` };
+    const res = await deps.send(buildPreMarketCheck(status, deps.persistence(), deps.appBaseUrl));
+    if (!res.success) return { slot, sent: false, reason: `SEND_FAILED: ${res.error ?? "unknown"}` };
+    return { slot, sent: true, reason: isUsableTokenStatus(status) ? "CHECK_SENT" : "REMINDER_SENT" };
   }
 
-  const [readiness, openSwing] = await Promise.all([deps.readiness(), deps.openSwing()]);
-  const res = await deps.send(buildDailySummary(istToday(now), readiness, openSwing));
+  const [readiness, openSwing, ledger, breakers] = await Promise.all([deps.readiness(), deps.openSwing(), deps.ledger(), deps.breakers()]);
+  const text = buildDailySummary(istToday(now), readiness, openSwing, { ledger, breakers, persistence: deps.persistence() });
+  const res = await deps.send(text);
   return { slot, sent: res.success, reason: res.success ? "SUMMARY_SENT" : `SEND_FAILED: ${res.error ?? "unknown"}` };
 }
