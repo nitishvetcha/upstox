@@ -13,22 +13,29 @@ import { OpsPanel } from "@/components/OpsPanel";
 import { BookOpen, Target } from "lucide-react";
 import { getAuthoritativeRecommendation } from "@/lib/services/authoritativeOpportunity";
 import { AuthoritativeRecommendationHero } from "@/components/AuthoritativeRecommendationHero";
-import { TodaySwingPickCard } from "@/components/research/TodaySwingPickCard";
 import { SwingCheckCard } from "@/components/research/SwingCheckCard";
 import { MarketPulseTable } from "@/components/MarketPulseTable";
 import { AccordionSection } from "@/components/ui/AccordionSection";
 import { TradingViewQuickBar } from "@/components/ui/TradingViewQuickBar";
 import { LongTermOverviewCard } from "@/components/LongTermOverviewCard";
+import { LabStatusCard } from "@/components/home/LabStatusCard";
+import { MarketStatusStrip } from "@/components/home/MarketStatusStrip";
+import { ResearchShadowSection } from "@/components/home/ResearchShadowSection";
+import { labHomeStatus } from "@/lib/lab/homeStatus";
+import { lastLabBarReadiness, lastLabScan } from "@/lib/lab/scanStatus";
+import { listPaperOpportunities } from "@/lib/services/paperOpportunityStore";
 
 export default async function Dashboard() {
   const [{ analyses, today, generatedAt, warming }, authoritativeBest] = await Promise.all([
     getDashboard(),
     getAuthoritativeRecommendation(),
   ]);
+  const now = new Date();
+  const labStatus = labHomeStatus(listPaperOpportunities(), now, lastLabBarReadiness(), lastLabScan());
 
   return (
     <div className="mx-auto max-w-360 space-y-4">
-      {/* 1. Compact Status Strip (Always Open) */}
+      {/* 1. Top status strip: header, regime and index pulse, quote freshness, data state (always open) */}
       <section className="app-surface rounded-2xl p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -53,30 +60,38 @@ export default async function Dashboard() {
           </div>
         </div>
         <div className="mt-3 border-t border-zinc-800 pt-3">
+          <MarketStatusStrip analyses={analyses} now={now} />
+        </div>
+        <div className="mt-3">
           <DataStatus snaps={analyses.map((a) => a.snapshot)} refreshedAt={generatedAt} isWarming={Boolean(warming)} />
         </div>
       </section>
 
-      {/* 2. Hero Command Row (2-Column Grid, Always Open) */}
+      {/* 2. Primary actionable row: verified options recommendation beside the live 5m lab status */}
       <div className="grid gap-4 lg:grid-cols-2">
         <AuthoritativeRecommendationHero best={authoritativeBest} />
-        <TodaySwingPickCard />
+        <LabStatusCard status={labStatus} />
       </div>
 
-      {/* 2a. Long-Term Investing summary (separate from intraday and swing picks) */}
-      <LongTermOverviewCard />
-
-      {/* 2b. On-Demand Swing v1 (Mode B) Quick Checker */}
-      <SwingCheckCard />
+      {/* 3. On-demand checks: manual stock lookups and the long-term summary, kept apart from the actionable row */}
+      <section aria-label="On-demand checks" className="space-y-3">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">On-demand checks</h2>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <SwingCheckCard />
+          <LongTermOverviewCard />
+        </div>
+      </section>
 
       {/* TradingView Quick-Link Bar */}
       <TradingViewQuickBar />
 
-      {/* 3. Market Pulse Accordion Table (Always Open, Compact) */}
+      {/* 4. Market Pulse Accordion Table (Always Open, Compact) */}
       <MarketPulseTable analyses={analyses} />
 
-      {/* 4. Collapsible Accordions (All Collapsed by Default) */}
+      {/* 5. Collapsible Accordions (All Collapsed by Default) */}
       <div className="space-y-3">
+        <ResearchShadowSection />
+
         <AccordionSection
           title="System Diagnostics, Source Matrix & Data Audit"
           summary={<span>8 underlyings · Risk &amp; Data Quality</span>}

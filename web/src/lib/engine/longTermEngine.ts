@@ -5,6 +5,10 @@
 import { STOCK_OPPORTUNITY_VERSION } from "./stockOpportunityEngine.ts";
 import { cached } from "../services/cache.ts";
 
+/**
+ * @deprecated No runtime code imports this module; only its own tests do. The live long-term
+ * summary (LongTermOverviewCard) does not use it. Kept, not deleted, until the tests are retired.
+ */
 export const LONG_TERM_ENGINE_VERSION = STOCK_OPPORTUNITY_VERSION; // "20.2"
 
 // ── Fundamental provider interface ───────────────────────────────────────────

@@ -471,6 +471,68 @@
   </div>
 </section>
 
+<section>
+  <h2>12. Phase 4: Dashboard Home streamlined and aligned with /opportunities (2026-12-09)</h2>
+  <p class="note">Scope: <code>web/src/app/(dashboard)/page.tsx</code>, <code>web/src/app/(dashboard)/opportunities/page.tsx</code>, <code>web/src/components/home/*</code>, <code>web/src/lib/lab/homeStatus.ts</code>, <code>web/src/lib/engine/longTermEngine.ts</code>. Verified by <code>npm run typecheck</code> (0 errors), <code>npm test</code> (4312/4312), <code>npm run test:dom</code> (62/62) and <code>rm -rf .next-verify &amp;&amp; npm run build</code> (exit 0). Browser rendering was not checked. The DOM tests cover the new components, not the full page, because the page loads live market data.</p>
+
+  <div class="panel">
+    <h3>1. Top status strip (done)</h3>
+    <ul>
+      <li><b>Index pulse:</b> each index's spot, change on the day and regime, from the loaded analyses.</li>
+      <li><b>Quote freshness:</b> the oldest market fetch time sets the warning. Under 30 s reads "Live", under 120 s "Aging", and beyond that "Stale" with a refresh warning. A missing quote time is shown as stale, never as live.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>2. Live 5m lab status beside the hero (done, with a limit)</h3>
+    <ul>
+      <li><b>Shows</b> working A or A+ setups on the 5m candle and options-runner lanes: label, badge, grade, premium entry, stop and T1, and net rupees at stop for one lot.</li>
+      <li><b>When none is working,</b> it shows the gate counts and the last scan time (the "Why 0 setups" lines), not an empty box.</li>
+      <li><b>Limit:</b> Max entry shows "not recorded". The lab record does not reliably carry per-lot costs, so no entry is derived. Net at stop is the negative one-lot risk from the lab's sizing. The sizing code adds <code>fixedCostsInr</code> to that figure, and its meaning is not verified. The number is shown as the lab stores it.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>3. Swing pick quarantined (done)</h3>
+    <ul>
+      <li><b>Home:</b> <code>TodaySwingPickCard</code> left the primary row. It now sits in a collapsed "Research / Shadow" section badged <code>RESEARCH ONLY · 2021–2026 PF 0.58</code>. The card does not mount or fetch until that section is opened.</li>
+      <li><b>/opportunities:</b> the card moved inside the existing <code>sec-research</code> details, behind a second collapsed section with the same badge. A native details element renders its children while closed, so the inner collapse is what stops the fetch on page load. The comment that listed the card under All Active is updated.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>4. Grouping and the long-term card gap (grouped, not repaired)</h3>
+    <ul>
+      <li><b>On-demand checks:</b> <code>SwingCheckCard</code> and <code>LongTermOverviewCard</code> sit together below the primary row.</li>
+      <li><b>Gap:</b> the request described <code>LongTermOverviewCard</code> as showing live repriced P/E and P/B, Net ₹ target and stop, and "Fundamentals As-Of". It does not. It shows the top-recommendation count, saved holdings, the week key and an as-of date. Those fields were not invented. Adding P/E, P/B and Net ₹ levels needs a data source that the card does not use today.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>5. Collapsed by default (kept)</h3>
+    <ul>
+      <li>System diagnostics, the strategy map, the research-lab summary, the on-demand analysis and journal, news, and the Legacy Benchmark (Strategy 11.4) all still start collapsed.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>6. longTermEngine.ts (deprecated, not deleted)</h3>
+    <ul>
+      <li>No runtime code imports <code>web/src/lib/engine/longTermEngine.ts</code>. Only <code>phase20.test.ts</code> and <code>longTermEngine.test.ts</code> do. It is marked <code>@deprecated</code>, and the file stays until those tests are retired.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>Open items</h3>
+    <ul>
+      <li>Browser check of the Home strip, the lab card in both states, and the collapsed sections on both pages.</li>
+      <li>Max entry needs per-lot costs recorded on the lab record, or a verified cost source.</li>
+      <li>Confirm what <code>fixedCostsInr</code> covers before the net-at-stop figure is treated as a cost-inclusive number.</li>
+      <li>Long-term card: decide whether to add P/E, P/B and Net ₹ levels, and which source supplies them.</li>
+    </ul>
+  </div>
+</section>
+
 <script>
 const READINESS = [
   { area: "Stocks", items: [["Intraday stock lane (lab)", 0.5], ["NIFTY-missing fallback", 0.5], ["Costs and charges", 1], ["Swing (stockV2)", 0.5]] },

@@ -30,7 +30,7 @@ import { summarizeSources } from "@/lib/provenanceDisplay";
 import { pickFromStock, pickFromContract } from "@/lib/savedPickMapping";
 import { selectBestRecommendation, type RecommendationCandidate } from "@/lib/bestRecommendation";
 import { TradingViewQuickBar } from "@/components/ui/TradingViewQuickBar";
-import { TodaySwingPickCard } from "@/components/research/TodaySwingPickCard";
+import { ResearchOnlyBadge, ResearchShadowSection } from "@/components/home/ResearchShadowSection";
 import { ProfileFilterBar } from "@/components/lab/ProfileFilterBar";
 import { LabOpportunitySection } from "@/components/lab/LabOpportunitySection";
 import { parseProfileFilter, stockLaneStatusText } from "@/lib/lab/present";
@@ -1290,7 +1290,7 @@ function OutcomeRow({ r }: { r: OpportunityRecord }) {
 
 export default async function OpportunitiesPage({ searchParams }: { searchParams: Promise<{ alt?: string; refresh?: string; profile?: string | string[] }> }) {
   const { alt, refresh, profile } = await searchParams;
-  // /opportunities opens on All Active (candle 5m + options runner + Exec-V1 + TodaySwingPickCard); the global default stays exec-v1.
+  // /opportunities opens on All Active (candle 5m + options runner + Exec-V1); the global default stays exec-v1.
   const filter = parseProfileFilter(profile, "all");
   // A lab-only view skips the exec scanner and its market data load.
   if (filter === "lab-candle-5m" || filter === "lab-scalp-2m" || filter === "lab-options-runner" || filter === "lab-stocks-intraday") {
@@ -1455,18 +1455,18 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
       {/* ── A. STOCK RECOMMENDATIONS ───────────────────────────────────── */}
       <Section id="sec-stocks" title="A. Stock Recommendations" tone="text-zinc-100">
 
-        <div className="mb-4">
-          <TodaySwingPickCard />
-        </div>
-
         <details id="sec-research" className="mt-4 rounded-xl border border-zinc-800 bg-zinc-950/40 p-3">
           <summary className="cursor-pointer text-sm font-semibold text-zinc-300 hover:text-white">
             Research / Shadow Scanners
+            <span className="ml-2"><ResearchOnlyBadge /></span>
             <span className="ml-2 text-xs font-normal text-zinc-500">not actionable: negative after costs or unvalidated</span>
           </summary>
           <p className="mb-3 mt-2 text-xs text-zinc-500">
             Shown for research only. The intraday scanner is negative after trading costs (historical PF 0.69), and the legacy swing scanner is not the swing engine. Neither list feeds the actionable picks above.
           </p>
+          <div className="mb-3">
+            <ResearchShadowSection />
+          </div>
           <p className="mb-3 text-xs text-zinc-400">{stockLaneStatusText(lastStockLaneScan())}</p>
           <SubSection title="Intraday Stocks" tone="text-zinc-300">
             <p className="mb-2 text-xs text-zinc-500">
