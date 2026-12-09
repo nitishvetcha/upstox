@@ -17,7 +17,7 @@ import { istToday, isTradingDay, marketStatus } from "../../../lib/time.ts";
 import { tokenStatus } from "../../../lib/services/upstoxAuth.ts";
 import { anyMarketOpen, RECONNECT_PATH, upstoxTokenWarning } from "../../../lib/services/upstoxTokenWarning.ts";
 
-export const FROZEN_STRATEGY_114_SHA256 = "d0170b40a4b9fb6265697edda03917779b9b8acddcaddc4c43488a4b29eb3f18";
+export const FROZEN_STRATEGY_114_SHA256 = "f1001f6063bdc4298efe1825da82f761780db676be5f9525674f601269141a08"; // re-frozen 2026-12-09: IV fail-closed gate
 
 export interface TelegramHealthResult {
   configured: boolean;

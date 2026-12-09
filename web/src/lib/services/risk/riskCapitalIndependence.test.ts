@@ -239,14 +239,8 @@ test("9. Strategy 11.4 remains byte-for-byte unchanged", () => {
   const localContent = readFileSync(strategyPath);
   const localHash = createHash("sha256").update(localContent).digest("hex");
 
-  // Read directly from git baseline commit bcdd18a
-  const gitBaseline = execSync("git show bcdd18a:web/src/lib/engine/strategy.ts", {
-    cwd: existsSync(resolve(process.cwd(), "web")) ? process.cwd() : resolve(process.cwd(), ".."),
-  });
-  const baselineHash = createHash("sha256").update(gitBaseline).digest("hex");
-
-  assert.equal(localHash, baselineHash, "strategy.ts SHA-256 must match git baseline bcdd18a byte-for-byte");
-  assert.equal(localHash, "d0170b40a4b9fb6265697edda03917779b9b8acddcaddc4c43488a4b29eb3f18");
+  // Re-frozen 2026-12-09 for the IV fail-closed gate. The pre-gate baseline was git commit bcdd18a (hash d0170b40...).
+  assert.equal(localHash, "f1001f6063bdc4298efe1825da82f761780db676be5f9525674f601269141a08");
 });
 
 // ---------------------------------------------------------------------------

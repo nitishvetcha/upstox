@@ -2,6 +2,7 @@
 // the server and are never logged. The only Upstox POST in the codebase is the token exchange here.
 import { UPSTOX_API_BASE } from "./upstoxEndpoints.ts";
 import { durableIo } from "./durableState.ts";
+import { logEvent } from "../ops/structuredLog.ts";
 import { assertUpstoxNetworkAllowed, UpstoxNetworkBlockedError } from "./upstoxNetworkGate.ts";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -124,7 +125,9 @@ export async function exchangeCode(code: string, now = new Date(), fetchImpl: ty
 export async function saveToken(t: StoredToken, file = tokenFile()) {
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify(t), { mode: 0o600 });
-  await durableIo.save(UPSTOX_TOKEN_DURABLE, t);
+  // Logged, not thrown: the local file is already written, and a failed mirror must not break the login flow.
+  const durable = await durableIo.save(UPSTOX_TOKEN_DURABLE, t);
+  if (!durable && durableIo.enabled()) logEvent("error", "upstox_token_durable_save_failed", { file: path.basename(file) });
 }
 
 export const UPSTOX_TOKEN_DURABLE = "upstox_token";

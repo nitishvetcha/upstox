@@ -36,3 +36,5 @@ web/test-results/
 web/playwright-report/
 web/tests/browser/screenshots/
 web/*.png
+# Source archives are never committed
+*.zip

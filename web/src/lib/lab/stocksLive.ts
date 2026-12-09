@@ -8,7 +8,7 @@ import type { Candle } from "../types.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 import { LAB_STOCK_LIVE } from "./stockUniverse.ts";
-import { NO_PRIOR, scanStockBar, sessionVwap, STOCK_MAX_OPEN, type StockBar, type StockPrior, type StockSetup } from "./stocks.ts";
+import { emptyStockGates, NO_PRIOR, scanStockBar, sessionVwap, STOCK_MAX_OPEN, type StockBar, type StockPrior, type StockSetup } from "./stocks.ts";
 import { htfPasses, htfSeries } from "./htf.ts";
 import { logEvent } from "../ops/structuredLog.ts";
 
@@ -148,6 +148,7 @@ export async function runLabStocksCycle(deps: LabStocksDeps): Promise<LabStocksC
   const aligned = (dir: "LONG" | "SHORT") => niftySide === dir;
 
   const candidates: { symbol: string; instrumentKey: string; setup: StockSetup }[] = [];
+  const gates = emptyStockGates();
   for (let start = 0; start < universe.length && !result.rateLimited; start += FETCH_CONCURRENCY) {
     const batch = universe.slice(start, start + FETCH_CONCURRENCY);
     await Promise.all(batch.map(async ({ symbol, instrumentKey }) => {
@@ -170,10 +171,11 @@ export async function runLabStocksCycle(deps: LabStocksDeps): Promise<LabStocksC
         note(symbol, err);
         return;
       }
-      const setup = scanStockBar(bars, i, aligned, prior);
+      const setup = scanStockBar(bars, i, aligned, prior, gates);
       if (setup) candidates.push({ symbol, instrumentKey, setup });
     }));
   }
+  logEvent("info", "lab_stocks_gates", { candidates: candidates.length, ...gates });
   candidates.sort((a, b) => b.setup.score - a.setup.score);
 
   for (const c of candidates) {

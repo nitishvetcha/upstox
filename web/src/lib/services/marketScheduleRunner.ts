@@ -20,6 +20,19 @@ import { sendTelegramMessage, notifyOpportunitySignal } from "./notificationServ
 import { sessionWindow, istToday, commoditySessionWindow, commodityMarketStatus } from "../time.ts";
 import { COMMODITY_IDS, COMMODITIES, isCommodityId } from "./instrumentRegistry.ts";
 
+// The bot child cannot persist paper state itself (the Next process owns it), so ask the Next process to checkpoint now.
+// Fire-and-forget: a failed request only falls back to the 60 s checkpoint in the supervisor.
+function requestImmediateCheckpoint(): void {
+  const token = process.env.SCHEDULER_TOKEN;
+  if (!token) return;
+  const port = process.env.PORT || "10000";
+  void fetch(`http://127.0.0.1:${port}/api/automation/checkpoint`, {
+    method: "POST",
+    headers: { "x-scheduler-token": token },
+    signal: AbortSignal.timeout(30_000),
+  }).catch(() => {});
+}
+
 export interface ScheduleSlot {
   hour: number;
   minute: number;
@@ -185,6 +198,7 @@ export class MarketScheduleRunner {
         );
         totalGenerated += run.generated;
         totalCreated += run.created;
+        if (run.created > 0) requestImmediateCheckpoint();
         errors.push(...run.errors);
       } catch (e) {
         errors.push((e as Error).message);
@@ -204,6 +218,7 @@ export class MarketScheduleRunner {
             for (const top of opp.topOpportunities) {
               if (top.grade === "A" || top.grade === "B") {
                 totalCreated++;
+                requestImmediateCheckpoint();
                 await notifyOpportunitySignal(top, { underlying: COMMODITIES[commId].symbol, lotSize: COMMODITIES[commId].lotSize });
               }
             }

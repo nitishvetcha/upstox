@@ -8,10 +8,10 @@ import { r2 } from "../paperMath.ts";
 import { averageVolume, completedBars, istDate, SESSION_OPEN_MIN, sessionIndicators, type DailyContext } from "./bars.ts";
 import { istMinutes, istToday } from "../time.ts";
 import { scoreAtCreation } from "./scoring.ts";
-import { emptyCandleGates, scanCandle5m, type CandleGates } from "./candle5m.ts";
+import { emptyCandleGates, scanCandle5m } from "./candle5m.ts";
 import { scanPullback5m } from "./pullback5m.ts";
 import { atmRow, buildLabAnalysis } from "./premium.ts";
-import { scanAfternoonRunner } from "./runner.ts";
+import { emptyRunnerGates, scanAfternoonRunner } from "./runner.ts";
 import { contractObservation, type PremiumObservation } from "./premiumObservations.ts";
 import { evaluateTradeRisk } from "../services/risk/riskService.ts";
 import {
@@ -70,12 +70,19 @@ const NO_SIGNAL: Record<LabProfile, string> = {
 };
 
 // The daily context (prior 3 sessions, ATR14) gates the candle and runner scanners. Null blocks them: see deps.dailyContext.
-const SCANNERS: Record<LabProfile, (session: Candle[], daily: DailyContext | null, gates: CandleGates) => LabSignal[]> = {
-  "lab-candle-5m": (session, daily, gates) => scanCandle5m(session, daily, gates),
-  "lab-scalp-2m": (session) => scanPullback5m(session),
-  "lab-options-runner": (session, daily) => scanAfternoonRunner(session, LAB_RULES["lab-options-runner"], daily),
+// `gates` is the per-gate rejection count for the latest scan, only for lanes that keep one.
+const SCANNERS: Record<LabProfile, (session: Candle[], daily: DailyContext | null) => { signals: LabSignal[]; gates?: Record<string, number> }> = {
+  "lab-candle-5m": (session, daily) => {
+    const gates = emptyCandleGates();
+    return { signals: scanCandle5m(session, daily, gates), gates: { ...gates } };
+  },
+  "lab-scalp-2m": (session) => ({ signals: scanPullback5m(session) }),
+  "lab-options-runner": (session, daily) => {
+    const gates = emptyRunnerGates();
+    return { signals: scanAfternoonRunner(session, LAB_RULES["lab-options-runner"], daily, gates), gates: { ...gates } };
+  },
   // Equities are scanned and paper-traded by stocksLive.ts, never as index options.
-  "lab-stocks-intraday": () => [],
+  "lab-stocks-intraday": () => ({ signals: [] }),
 };
 
 export interface LabCollectDeps {
@@ -138,8 +145,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
         // Bars that start after the open leave the opening range (and its volume history) incomplete for the day.
         const lateStart = session[0] !== undefined && istMinutes(new Date(session[0].timestamp)).minutes > SESSION_OPEN_MIN;
         const daily = deps.dailyContext?.(index) ?? null;
-        const gates = emptyCandleGates();
-        const signals = SCANNERS[profile](session, daily, gates);
+        const { signals, gates } = SCANNERS[profile](session, daily);
         const lastIndex = session.length - 1;
         const last = session[lastIndex]!;
         const indicators = sessionIndicators(session);
@@ -151,7 +157,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
           barTime: istHHMM(last.timestamp),
           // A missing daily context is reported as such, never as a quiet market (both scanners return nothing without it).
           outcome: atLast ? `${atLast.patternName} signal` : daily === null && NEEDS_DAILY_CONTEXT.has(profile) ? "no daily context" : NO_SIGNAL[profile],
-          gates: profile === "lab-candle-5m" ? { ...gates } : undefined,
+          gates,
           volRatio: last.volume !== null && avgVolume ? r2(last.volume / avgVolume) : null,
           rsi: indicators.rsi[lastIndex] ?? null,
           trend: ema9 === null || ema21 === null ? null : ema9 >= ema21 ? "EMA9>EMA21" : "EMA9<EMA21",

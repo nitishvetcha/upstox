@@ -6,7 +6,10 @@ import { evaluateTradeRisk } from "../services/risk/riskService.ts";
 export const MIN_STRATEGY_SCORE = 65;
 const MIN_RR_DEBIT = 1.2;
 const MIN_RR_CREDIT = 0.4; // credit spreads trade reward/risk for win rate
-const MAX_BID_ASK_PCT = 5;
+const MAX_BID_ASK_PCT = 5;          // (ask - bid) / mid, percent: the same basis as options/recommend.ts
+const IV_LONG_OPTION_MAX = 55;      // naked single-leg long options: skipped when IV percentile is above this (premium is the whole risk)
+const IV_DEBIT_SPREAD_MAX = 75;     // vertical debit spreads: skipped when IV percentile is above this
+const IV_CREDIT_MIN = 40;           // credit structures (iron condor) need rich premium: IV percentile at least this
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -156,8 +159,8 @@ function legRejection(s: Snapshot, p: TradePlan): string | null {
     const r = row(s, leg.strike);
     if (!r) return `${leg.strike} ${leg.type} not in option chain`;
     const q = quote(r, leg.type);
-    if (!q.ltp || q.bid === null || q.ask === null) return `No two-sided quote on ${leg.strike} ${leg.type}`;
-    const pct = ((q.ask - q.bid) / q.ltp) * 100;
+    if (!q.ltp || q.bid === null || q.ask === null || !(q.bid > 0) || !(q.ask >= q.bid)) return `No two-sided quote on ${leg.strike} ${leg.type}`;
+    const pct = ((q.ask - q.bid) / ((q.bid + q.ask) / 2)) * 100;
     if (pct > MAX_BID_ASK_PCT) return `Bid-ask spread too wide on ${leg.strike} ${leg.type} (${pct.toFixed(1)}%)`;
   }
   const minRr = p.credit ? MIN_RR_CREDIT : MIN_RR_DEBIT;
@@ -196,8 +199,12 @@ export function analyze(
 ): Analysis {
   const m = analyzeMarket(s, now);
   // Every factor must be scored from the same kind of data; otherwise no strategy is built at all.
-  const missing = m.factors.filter((f) => !f.available).map((f) => f.label);
-  const ivp = s.ivPercentile ?? 50;
+  // Fail closed: without an IV percentile no strategy is built (missing_iv_data). NaN is never compared as a value below.
+  const ivp = typeof s.ivPercentile === "number" ? s.ivPercentile : NaN;
+  const missing = [
+    ...m.factors.filter((f) => !f.available).map((f) => f.label),
+    ...(Number.isNaN(ivp) ? ["missing_iv_data"] : []),
+  ];
   const dirScore = m.total;
   // Range strategies need evidence of a range, not just conflicting signals.
   const i = s.indicators!;
@@ -215,14 +222,14 @@ export function analyze(
     case "BULLISH":
     case "STRONG BEARISH":
     case "BEARISH":
-      build.push([() => longOption(s, bull ? "CE" : "PE"), dirScore - (ivp > 60 ? 10 : 0)]);
-      build.push([() => debitSpread(s, bull ? "CE" : "PE"), dirScore + (ivp > 50 ? 5 : -3)]);
+      if (ivp <= IV_LONG_OPTION_MAX) build.push([() => longOption(s, bull ? "CE" : "PE"), dirScore]);
+      if (ivp <= IV_DEBIT_SPREAD_MAX) build.push([() => debitSpread(s, bull ? "CE" : "PE"), dirScore + (ivp > 50 ? 5 : -3)]);
       break;
     case "HIGH VOLATILITY":
-      build.push([() => debitSpread(s, bull ? "CE" : "PE"), dirScore]);
+      if (ivp <= IV_DEBIT_SPREAD_MAX) build.push([() => debitSpread(s, bull ? "CE" : "PE"), dirScore]);
       break;
     case "RANGE":
-      if (ivp >= 40) build.push([() => ironCondor(s, m.chain.support, m.chain.resistance), rangeScore]);
+      if (ivp >= IV_CREDIT_MIN) build.push([() => ironCondor(s, m.chain.support, m.chain.resistance), rangeScore]);
       break;
     case "EVENT RISK": {
       // Straddle only when past comparable events moved more than the premium paid.
@@ -255,6 +262,11 @@ export function analyze(
   if (missing.includes("News sentiment") && s.sources.news.source !== s.sources.market.source)
     blockers.push("Full confirmation requires live news data");
   if (missing.length) blockers.push(`Not enough comparable data to trade: ${missing.join(", ")} unavailable`);
+  const directional = m.regime === "HIGH VOLATILITY" || m.regime.includes("BULLISH") || m.regime.includes("BEARISH");
+  if (!missing.length && directional && ivp > IV_DEBIT_SPREAD_MAX)
+    blockers.push(`IV percentile ${ivp} is above ${IV_DEBIT_SPREAD_MAX}: debit strategies skipped`);
+  else if (!missing.length && (m.regime.includes("BULLISH") || m.regime.includes("BEARISH")) && ivp > IV_LONG_OPTION_MAX)
+    blockers.push(`IV percentile ${ivp} is above ${IV_LONG_OPTION_MAX}: single-leg long options skipped`);
   if (openingWindow) blockers.push("Opening 15 minutes: waiting for market confirmation");
   if (!best && !missing.length) {
     if (m.regime === "EVENT RISK") blockers.push(`Event risk: ${s.news.eventRisk}`);

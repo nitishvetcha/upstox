@@ -184,7 +184,7 @@ describe("sizing, reward-to-risk and costs", () => {
 describe("strategy immutability and safety", () => {
   it("Strategy 11.4 matches its frozen SHA-256", () => {
     const hash = crypto.createHash("sha256").update(fs.readFileSync(path.join(WEB, "src/lib/engine/strategy.ts"))).digest("hex");
-    assert.equal(hash, "d0170b40a4b9fb6265697edda03917779b9b8acddcaddc4c43488a4b29eb3f18");
+    assert.equal(hash, "f1001f6063bdc4298efe1825da82f761780db676be5f9525674f601269141a08"); // re-frozen 2026-12-09: IV fail-closed gate
   });
 
   it("the successor engine contains no order-placement code", () => {

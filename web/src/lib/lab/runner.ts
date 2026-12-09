@@ -17,6 +17,11 @@ const SHORT_RSI: [number, number] = [26, 45];
 const STRONG_CLOSE_SHARE = 0.75; // LONG closes in the top 25% of the day's range so far; SHORT in the bottom 25%
 const DAY_RANGE_ATR = 1.1;     // today's range so far must be at least 1.1x the daily ATR(14)
 
+// Breakout bars rejected at each gate, counted at the first gate that fails (the same idea as CandleGates in candle5m.ts).
+export type RunnerReject = "trend" | "rsi" | "volume" | "strong_close" | "prior_break" | "day_range" | "htf_15m";
+export type RunnerGates = Record<RunnerReject, number>;
+export const emptyRunnerGates = (): RunnerGates => ({ trend: 0, rsi: 0, volume: 0, strong_close: 0, prior_break: 0, day_range: 0, htf_15m: 0 });
+
 // The runner's three-stage premium stop, in R multiples of the initial stop (30% = 1R). Null: the initial stop applies.
 //   +1R   (+30%):  stop to entry
 //   +2.5R (+75%):  stop to entry x 1.35 or 22% below the peak mark, whichever is higher
@@ -98,7 +103,7 @@ function nextDay(ymd: string): string {
 // 9/21 EMAs, with RSI in the momentum band and enough volume. One signal per direction per session. Selective daily gates
 // on top: the close breaks the prior 3 sessions' high (LONG) or low (SHORT), today's range is at least 1.1x daily ATR(14),
 // and the 15m close sits on its EMA 20 trend side. Without `daily` context the gates cannot be checked, so no signal.
-export function scanAfternoonRunner(session: Candle[], rules: LabRules, daily: DailyContext | null = null): LabSignal[] {
+export function scanAfternoonRunner(session: Candle[], rules: LabRules, daily: DailyContext | null = null, gates: RunnerGates = emptyRunnerGates()): LabSignal[] {
   const u = rules.runner;
   if (!u || session.length === 0 || !daily) return [];
   const date = istDate(session[0]!.timestamp);
@@ -156,15 +161,20 @@ export function scanAfternoonRunner(session: Candle[], rules: LabRules, daily: D
 
     const wideDay = dayRange >= DAY_RANGE_ATR * daily.atr14;
     const longTrend = e9 > e21 && (vwap === null || bar.close > vwap);
-    if (!fired.LONG && longTrend && rsi >= LONG_RSI[0] && rsi <= LONG_RSI[1] && volumeOk && bar.close > high &&
-        closeShare !== null && closeShare >= STRONG_CLOSE_SHARE && bar.close > daily.priorHigh && wideDay && htfPasses(htf[i] ?? null, "LONG")) {
-      fire("LONG", low, (bar.close - high) / atr);
-    }
     const shortTrend = e9 < e21 && (vwap === null || bar.close < vwap);
-    if (!fired.SHORT && shortTrend && rsi >= SHORT_RSI[0] && rsi <= SHORT_RSI[1] && volumeOk && bar.close < low &&
-        closeShare !== null && closeShare <= 1 - STRONG_CLOSE_SHARE && bar.close < daily.priorLow && wideDay && htfPasses(htf[i] ?? null, "SHORT")) {
-      fire("SHORT", high, (low - bar.close) / atr);
-    }
+    // Each breakout bar gets one verdict: "pass" fires, any other value is the first gate that failed.
+    const longVerdict = fired.LONG || bar.close <= high ? null
+      : !longTrend ? "trend" : !(rsi >= LONG_RSI[0] && rsi <= LONG_RSI[1]) ? "rsi" : !volumeOk ? "volume"
+      : closeShare === null || closeShare < STRONG_CLOSE_SHARE ? "strong_close" : bar.close <= daily.priorHigh ? "prior_break"
+      : !wideDay ? "day_range" : !htfPasses(htf[i] ?? null, "LONG") ? "htf_15m" : "pass";
+    if (longVerdict === "pass") fire("LONG", low, (bar.close - high) / atr);
+    else if (longVerdict) gates[longVerdict] += 1;
+    const shortVerdict = fired.SHORT || bar.close >= low ? null
+      : !shortTrend ? "trend" : !(rsi >= SHORT_RSI[0] && rsi <= SHORT_RSI[1]) ? "rsi" : !volumeOk ? "volume"
+      : closeShare === null || closeShare > 1 - STRONG_CLOSE_SHARE ? "strong_close" : bar.close >= daily.priorLow ? "prior_break"
+      : !wideDay ? "day_range" : !htfPasses(htf[i] ?? null, "SHORT") ? "htf_15m" : "pass";
+    if (shortVerdict === "pass") fire("SHORT", high, (low - bar.close) / atr);
+    else if (shortVerdict) gates[shortVerdict] += 1;
   }
   return out;
 }

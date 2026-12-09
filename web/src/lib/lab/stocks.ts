@@ -143,16 +143,23 @@ const ramp = (v: number, lo: number, hi: number) => Math.max(0, Math.min(1, (v -
 export interface StockPrior { m5: number[]; m15: number[] }
 export const NO_PRIOR: StockPrior = { m5: [], m15: [] };
 
+// Bars inside the entry window that were rejected, counted at the first gate that failed. Warm-up and window bars are not counted.
+export type StockReject = "no_volume" | "rvol" | "warmup" | "body" | "level" | "trend" | "rsi" | "htf_15m" | "nifty" | "score" | "size";
+export type StockGates = Record<StockReject, number>;
+export const emptyStockGates = (): StockGates => ({ no_volume: 0, rvol: 0, warmup: 0, body: 0, level: 0, trend: 0, rsi: 0, htf_15m: 0, nifty: 0, score: 0, size: 0 });
+
 export function scanStockBar(
   bars: Candle[],
   i: number,
   niftyAligned: (dir: "LONG" | "SHORT") => boolean,
   prior: StockPrior = NO_PRIOR,
+  gates: StockGates = emptyStockGates(),
 ): StockSetup | null {
   const bar = bars[i];
-  if (!bar || i < MIN_BARS - 1 || bar.volume === null) return null;
+  if (!bar || i < MIN_BARS - 1) return null;
   const minute = istMinute(bar.timestamp);
   if (!STOCK_WINDOWS.some(([from, to]) => minute >= from && minute < to)) return null;
+  if (bar.volume === null) { gates.no_volume += 1; return null; }
   const range = bar.high - bar.low;
   if (!(range > 0)) return null;
 
@@ -162,14 +169,14 @@ export function scanStockBar(
   if (baseline.some((v) => v === null) || baseline.length < MIN_BARS) return null;
   const meanVol = (baseline as number[]).reduce((s, v) => s + v, 0) / baseline.length;
   const rvol = meanVol > 0 ? bar.volume / meanVol : 0;
-  if (rvol < RVOL_MIN) return null;
+  if (rvol < RVOL_MIN) { gates.rvol += 1; return null; }
 
   const vwap = sessionVwap(bars, i);
   const ema9 = emaLast(closes, 9);
   const ema21 = emaLast(closes, 21);
   const rsi = rsiLast(closes);
   const atr = atrLast(history);
-  if (vwap === null || ema9 === null || ema21 === null || rsi === null || atr === null || !(atr > 0)) return null;
+  if (vwap === null || ema9 === null || ema21 === null || rsi === null || atr === null || !(atr > 0)) { gates.warmup += 1; return null; }
   // The 15m EMA9 needs nine finished buckets (about 2h15m) of today's bars. Before that the stack is pending: it scores 5 of
   // its 10 points and does not block the entry (the same rule as the 15m fix in htf.ts). Shortcut: seed the 15m stack with
   // the prior session's bars once they are stored.
@@ -186,14 +193,16 @@ export function scanStockBar(
 
   const htfLongOk = f9 === null || f21 === null || f9 > f21;
   const htfShortOk = f9 === null || f21 === null || f9 < f21;
-  const long =
-    bar.close > bar.open && body >= BODY_MIN && bar.close > level.high && ema9 > ema21 && ema21 > vwap &&
-    rsi >= RSI_LONG[0] && rsi <= RSI_LONG[1] && htfLongOk && niftyAligned("LONG");
-  const short =
-    bar.close < bar.open && body >= BODY_MIN && bar.close < level.low && ema9 < ema21 && ema21 < vwap &&
-    rsi >= RSI_SHORT[0] && rsi <= RSI_SHORT[1] && htfShortOk && niftyAligned("SHORT");
-  if (!long && !short) return null;
-  const direction = long ? "LONG" : "SHORT";
+  // The bar's colour picks the side (a long needs close > open, a short close < open). The first failing gate is counted.
+  const direction: "LONG" | "SHORT" = bar.close > bar.open ? "LONG" : "SHORT";
+  const isLong = direction === "LONG";
+  const broke = isLong ? bar.close > level.high : bar.close < level.low;
+  const trendOk = isLong ? ema9 > ema21 && ema21 > vwap : ema9 < ema21 && ema21 < vwap;
+  const rsiOk = isLong ? rsi >= RSI_LONG[0] && rsi <= RSI_LONG[1] : rsi >= RSI_SHORT[0] && rsi <= RSI_SHORT[1];
+  const failed: StockReject | null =
+    body < BODY_MIN ? "body" : !broke ? "level" : !trendOk ? "trend" : !rsiOk ? "rsi" : !(isLong ? htfLongOk : htfShortOk) ? "htf_15m"
+    : !niftyAligned(direction) ? "nifty" : null;
+  if (failed) { gates[failed] += 1; return null; }
 
   const trend = htfReady ? 25 : 20; // 5m stack 15 + 15m stack 10 (pending: 5 of the 10 while the buckets form)
   const volume = 12 + 8 * ramp(rvol, RVOL_MIN, 3);
@@ -203,10 +212,10 @@ export function scanStockBar(
   const distance = direction === "LONG" ? bar.close - level.high : level.low - bar.close;
   const structure = distance <= 0.5 * atr ? 10 : 5;
   const score = Math.round(trend + volume + momentum + candle + 15 + structure);
-  if (score < STOCK_MIN_SCORE || gradeOf(score) !== "A+") return null;
+  if (score < STOCK_MIN_SCORE || gradeOf(score) !== "A+") { gates.score += 1; return null; }
 
   const sized = sizeStock(bar.close, atr);
-  if (!sized) return null;
+  if (!sized) { gates.size += 1; return null; }
   const { riskPerShare: stopDistance, quantity } = sized;
   const sign = direction === "LONG" ? 1 : -1;
   return {

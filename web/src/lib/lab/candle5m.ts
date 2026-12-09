@@ -9,8 +9,9 @@
 // The inside-bar signal needs a fresh level: its stop sits at least 0.25 ATR from the last stop in that direction.
 // RSI above 78 blocks new longs on that pattern, RSI below 22 blocks new shorts. Stops are structural, capped at 2.5 ATR.
 // VWAP and volume are optional: with no futures volume yet (partial live data) the price, EMA and RSI rules still evaluate.
-// Entries 09:30–13:30 IST, one score floor all session (75 with volume, 72 without). The 15m close must sit on the trend
-// side of its EMA 20 (htf.ts). The 10:00–11:00 A+-only rule was removed on 2026-12-09.
+// Entries 09:30–13:30 IST, one score floor all session (75 with volume, 72 without). 10:00–11:00 takes only A+ (score >= 85):
+// that hour is the stored history's loss cluster. Restored 2026-12-09 after the A/B on OOS 25-26 (PF 1.04 vs 0.64, DD 3.8R vs 10.7R).
+// The 15m close must sit on the trend side of its EMA 20 (htf.ts).
 // VWAP_ENGULFING_5M was removed: on the stored history it was the worst pattern (PF 0.84, -72.5R over 1,140 trades).
 import type { Candle } from "../types.ts";
 import {
@@ -29,6 +30,9 @@ export const ENTRY_CUTOFF_MIN = 13 * 60 + 30;
 // Signals below this score (grades B and C) are dropped before they reach the ledger.
 const MIN_SCORE = 75;
 const MIN_SCORE_NO_VOLUME = 72;
+const DRAIN_FROM_MIN = 10 * 60;      // 10:00 IST: the hour the stored history lost in
+const DRAIN_TO_MIN = 11 * 60;        // 11:00 IST
+const A_PLUS_SCORE = 85;
 const COOLDOWN_BARS = 4;
 const FRESH_LEVEL_ATR = 0.25;
 const ANTI_CHASE_ATR = 1.5;
@@ -74,6 +78,8 @@ export function scanCandle5m(session: Candle[], daily: DailyContext | null = nul
     const scored = finishScore(scoreSetup(setup), executionPoints({ timeframe: "5m", minute: istMinute(bar.timestamp), spreadPct: undefined, eventRisk: null }));
     // Without futures volume the volume points are missing, so the same setup tops out in the 70s: the bar is judged at 72.
     if (scored.score < (bar.volume === null ? MIN_SCORE_NO_VOLUME : MIN_SCORE)) { gates.score_gate += 1; return; }
+    const m = istMinute(bar.timestamp);
+    if (m >= DRAIN_FROM_MIN && m < DRAIN_TO_MIN && scored.score < A_PLUS_SCORE) { gates.score_gate += 1; return; }
     lastBar[key] = i;
     lastStop[direction] = stop;
     out.push({

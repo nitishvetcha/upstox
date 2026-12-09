@@ -10,7 +10,7 @@ export interface LabLatestCheck {
   volRatio: number | null;    // the bar's volume over the scanner's average
   rsi: number | null;
   trend: string | null;       // "EMA9>EMA21" or "EMA9<EMA21"
-  gates?: Record<string, number>; // per-gate rejection counts (candle 5m only): bars that failed at each gate
+  gates?: Record<string, number>; // per-gate rejection counts (candle 5m and options runner): bars that failed at each gate
 }
 
 export interface LabBarReadiness {

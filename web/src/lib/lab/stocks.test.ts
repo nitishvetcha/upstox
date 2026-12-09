@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Candle } from "../types.ts";
 import {
-  replayStockIntraday, scanStockBar, sizeStock, stepStockPosition, stockChargeBreakdown, type StockBar, type StockPosition,
+  emptyStockGates, replayStockIntraday, scanStockBar, sizeStock, stepStockPosition, stockChargeBreakdown, type StockBar, type StockPosition,
 } from "./stocks.ts";
 import { niftySideOf } from "./stocksLive.ts";
 import { breakoutBars, istStamp, PRIOR_SESSION } from "./testFixtures/stockBreakout.ts";
@@ -62,9 +62,12 @@ describe("scanStockBar", () => {
     assert.equal(scanStockBar(bars, bars.length - 1, () => true), null);
   });
 
-  it("stays silent when NIFTY is not aligned on the same side of its VWAP", () => {
+  it("stays silent when NIFTY is not aligned on the same side of its VWAP, and counts the nifty gate", () => {
     const bars = breakoutBars();
-    assert.equal(scanStockBar(bars, bars.length - 1, () => false, SEED), null);
+    const gates = emptyStockGates();
+    assert.equal(scanStockBar(bars, bars.length - 1, () => false, SEED, gates), null);
+    assert.equal(gates.nifty, 1);
+    assert.equal(gates.score, 0, "the score gate is never reached when NIFTY fails first");
   });
 
   it("stays silent at and after 10:45 IST: the morning window closes at 10:45", () => {
@@ -72,9 +75,11 @@ describe("scanStockBar", () => {
     assert.equal(scanStockBar(bars, bars.length - 1, () => true, SEED), null);
   });
 
-  it("stays silent below 2.2x relative volume", () => {
+  it("stays silent below 2.2x relative volume, and counts the rvol gate", () => {
     const bars = breakoutBars(9 * 60 + 15, 12, 0.03, 0.15, 2100); // 2.1x
-    assert.equal(scanStockBar(bars, bars.length - 1, () => true, SEED), null);
+    const gates = emptyStockGates();
+    assert.equal(scanStockBar(bars, bars.length - 1, () => true, SEED, gates), null);
+    assert.equal(gates.rvol, 1);
   });
 });
 

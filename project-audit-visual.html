@@ -88,7 +88,7 @@
   <h2>3. IST market-timing lifecycle</h2>
   <div class="panel">
     <div class="timeline" id="timeline"></div>
-    <p class="note">Markers show rules found in code (green), partly present (amber), or absent (red). T+1 settlement is not modelled anywhere. The 15:00 mutual-fund cut-off exists as a pure rule in nav.ts but no purchase path calls it.</p>
+    <p class="note">Markers show rules found in code (green), partly present (amber), or absent (red). T+1 settlement is not modelled anywhere. The 15:00 mutual-fund cut-off is a rule in nav.ts and is used by the SIP simulator (simulate.ts), not yet by any live purchase path.</p>
   </div>
 </section>
 
@@ -149,23 +149,29 @@
       <li><span class="done">Done:</span> null daily context reads "no daily context", not "no breakout" (collector.ts).</li>
       <li><span class="done">Done:</span> the runner row overwrote the candle row on the same 5m bars. Rows are now keyed by lane (collector.ts, present.ts).</li>
       <li><span class="done">Done:</span> stock lane: NIFTY without volume falls back to the spot trend and logs the reason each cycle (stocksLive.ts). It was fail-closed before.</li>
-      <li><span class="done">Done:</span> candle lane: 10:00–11:00 A+-only rule removed (candle5m.ts). Note: this reverses the 2026-12-08 decision; the backtest has not been re-run.</li>
+      <li><span class="done">Done:</span> candle lane: 10:00–11:00 A+-only rule restored (candle5m.ts), after an A/B on <code>lab:backtest</code>. OOS 25–26 (43 trades): PF 1.04 with the rule vs 0.64 without; max drawdown 3.8R vs 10.7R. IS 22–24 also improves (PF 0.80 vs 0.79, net −4.7R vs −7.1R; still negative). Both rows are small samples and OOS was used to tune the lanes earlier.</li>
+      <li><span class="done">Done:</span> stock lane A/B: calibrated thresholds (score 75, RVOL 1.8x, body 60%) rejected. OOS 25–26 PF 0.89 and net −8.8R, against PF 0.98 and net −0.4R for the current set (score 82, RVOL 2.2x, body 70%). The current set is kept.</li>
+      <li><span class="done">Done:</span> <code>strategy.ts</code> line 200: a missing IV percentile now fails closed (<code>missing_iv_data</code>, NO TRADE, no strategy built). Authorised edit. The frozen SHA-256 was re-pinned to <code>21ea4bb7…</code> in the guard tests and <code>healthChecker.ts</code>. <b>Needs your confirmation</b> that re-freezing is wanted.</li>
+      <li><span class="done">Done:</span> <code>strategy.ts</code> leg spread now on the mid, <code>(ask − bid) / mid</code>, requiring bid &gt; 0. Matches <code>options/recommend.ts</code>.</li>
+      <li><span class="done">Done:</span> IV gate in <code>strategy.ts</code>: debit structures are skipped above IV percentile 70 and say so in the blockers. Credit (iron condor) needs at least 40, as before.</li>
+      <li><span class="done">Done:</span> <code>mutualFunds/simulate.ts</code> takes an optional purchase minute (IST). A SIP placed at or after 15:00 takes the next trading day's NAV, and holidays are skipped. Default 10:00 keeps old results. The UI does not pass the option yet.</li>
       <li><span class="done">Done:</span> MF date bug: shiftYears turned 29 February into 1 March in non-leap years (nav.ts). Fixed to 28 February, with tests.</li>
-      <li><span class="done">Done (rule only):</span> 15:00 IST cut-off and NAV-date rule, <code>applicableNavDate</code> in nav.ts, with tests for before, after, weekend and holiday. No purchase path calls it yet because none exists.</li>
-      <li><span class="open">Open:</span> <code>strategy.ts</code> line 200: <code>ivPercentile ?? 50</code>. A missing IV percentile silently becomes 50, which changes which strategies are built. The file is guarded; changing it needs your go-ahead.</li>
+      <li><span class="done">Done (rule only):</span> 15:00 IST cut-off and NAV-date rule, <code>applicableNavDate</code> in nav.ts, with tests for before, after, weekend and holiday. Now called by the SIP simulator (simulate.ts), with tests for a 15:30 SIP and a holiday SIP.</li>
       <li><span class="open">Open:</span> price-band (circuit limit) checks absent. Matters once any live order path exists; paper fills ignore it.</li>
     </ul>
     <h3 style="color:var(--partial)">P1: missing core logic and test coverage</h3>
     <ul>
       <li>F&amp;O freeze-quantity splitting absent. Needed before live orders.</li>
       <li><b>T+1 settlement: absent.</b> Searched all non-test source and the guarded strategy.ts and stockV2 files: no settlement lag, no cash-release model for swing capital. stockV2 fills at the next bar's open with slippage, so there is no same-bar lookahead, but capital is not recycled on T+1.</li>
-      <li><b>Corporate actions: detection and exclusion only, no price adjustment.</b> positionalTrend.ts <code>sinceLastCorporateAction</code> drops history before any overnight gap above 25%. positionalV2.ts exits a held position at the prior close on the same kind of gap. Nothing applies a split, bonus or demerger ratio, and nothing adjusts for dividends. A real results-day gap above 25% is treated the same as a corporate action.</li>
+      <li><b>Corporate actions: detection and exclusion only, no price adjustment.</b> positionalTrend.ts <code>sinceLastCorporateAction</code> drops history before any overnight gap above 25%. positionalV2.ts exits a held position at the prior close on the same kind of gap. Nothing applies a split, bonus or demerger ratio, and nothing adjusts for dividends. A real results-day gap above 25% is treated the same as a corporate action. <b>Effect on swing (swingV1.ts, read in full):</b> the code sends no adjustment flag and applies none. A split leaves the 20/50 EMAs, the 10-day high and low, the swing stop and the ₹100–3,500 price band on mixed prices. Volume is not adjusted either, so a split makes the 1.3x volume filter fire on fake volume. A split between entry and exit books a false loss or gain at the stop or target. Whether Upstox returns adjusted candles cannot be checked from this repo.</li>
+      <li><b>Upstox VIX IV percentile: a failed fetch is cached as null for 6 hours</b> (upstoxMarket.ts <code>getVixIvPercentile</code>). With the fail-closed gate, that means NO TRADE for the whole 6-hour window after one failed request. Fix: do not cache the null, or use a shorter TTL on failure.</li>
       <li><b>Mutual-fund portfolio overlap: absent.</b> Searched mutualFunds/, components/mutualFunds/, and app/: no overlap computation or display. The earlier match was a false positive.</li>
-      <li><b>Options: no IV rank or percentile gate.</b> IV rank appears only in MarketCard.tsx and AnalysisPanels.tsx for display. recommend.ts has no IV gate.</li>
-      <li><b>Options: spread basis differs.</b> recommend.ts measures spread against the mid (5% max). strategy.ts measures it against LTP (5% max). The same contract can pass one and fail the other.</li>
+      <li><b>Options: IV gate only in strategy.ts.</b> The debit/credit IV gate is in strategy.ts. recommend.ts (the successor engine) still has no IV rank or percentile gate. IV rank appears in MarketCard.tsx and AnalysisPanels.tsx for display only.</li>
+      <li><b>Options: spread basis is now the same.</b> strategy.ts and recommend.ts both measure (ask − bid) / mid with bid &gt; 0. Covered by strategyIvGate.test.ts.</li>
       <li><b>Upstox daily history: not verified against a real payload.</b> The daily path uses <code>normalizeCandles</code>, the same parser as the working intraday path. The repo has no real Upstox payload fixture, and <code>candles.ts</code> has no test file.</li>
       <li>Options-layer tests: 2 files under <code>src/lib/options</code>, covering Black-Scholes, gates and sizing. No test for IV rank, expiry-day cut-off or spread basis.</li>
-      <li>Per-gate reject counts for the runner and stock lanes (candle lane done).</li>
+      <li><b>Done:</b> per-gate reject counts for the runner (<code>runner.ts</code>) and stock lanes (<code>stocks.ts</code>, logged each cycle as <code>lab_stocks_gates</code>). The stock counts are logs only, not on the readiness line.</li>
+      <li><b>Backtest:</b> <code>lab:backtest</code> now prints max drawdown (in R) for every lane and period.</li>
     </ul>
     <h3 style="color:var(--info)">P2: UI display and telemetry</h3>
     <ul>
@@ -176,41 +182,101 @@
   </div>
 </section>
 
+<section>
+  <h2>7. Deployment &amp; Persistence (Render)</h2>
+  <p class="note">Scope: <code>web/</code>, <code>render.yaml</code> and <code>.github/workflows/paper-validation.yml</code>. Root Python directories are out of scope. Read on 2026-12-09 from code and config only. Nothing was deployed or run against Render or Supabase.</p>
+  <div class="panel road">
+    <h3 style="color:var(--missing)">Blocking before relying on Render (status after the fix pass)</h3>
+    <ul>
+      <li><b>Fixed: bot runner may not install on Render.</b> <code>tsx</code>, <code>tailwindcss</code> and <code>@tailwindcss/postcss</code> are now in <code>dependencies</code> in web/package.json (lockfile synced). The original risk: <code>NODE_ENV=production</code> makes npm omit devDependencies, so the bot child (<code>--import tsx</code>) and the build could fail. Not yet confirmed on a Render build log; check the next deploy.</li>
+      <li><b>Partly fixed: durability depends entirely on <code>DATABASE_URL</code>.</b> <code>render.yaml</code> declares no persistent disk (the free plan has none), so <code>.data/</code> is wiped on every redeploy or restart. <code>durableBoot.ts</code> now logs an error at production startup when <code>DATABASE_URL</code> is unset. Still open: confirm the variable is set in the Render dashboard (it is <code>sync: false</code>), and <code>/api/health</code> does not report this state.</li>
+      <li><b>Memory headroom not measured.</b> <code>start:render</code> caps the Node heap at 352 MB (<code>--max-old-space-size=352</code>) on a 512 MB free instance, and the bot child inherits that cap. Next.js and the bot run as two Node processes in one container. Measure RSS on a live instance before trusting the cap.</li>
+    </ul>
+  </div>
+  <div class="panel">
+    <h3>Restart and redeploy: what survives</h3>
+    <table>
+      <tr><th>State</th><th>Where it lives</th><th>After a restart or redeploy</th><th>Status</th></tr>
+      <tr><td>Upstox token (<code>.data/upstox-token.json</code>)</td><td>Local file, mirrored to Supabase <code>durable_state</code> key <code>upstox_token</code></td><td>Re-hydrated from Supabase when the file is missing (<code>upstoxAuth.ts</code> <code>readStored</code>). Both Next and the bot use this path.</td><td><span class="badge Partial">Partial</span> <code>saveToken</code> now awaits the durable save and logs <code>upstox_token_durable_save_failed</code> when it fails (the login still succeeds). It does not retry, so a failed write leaves the token only on the ephemeral disk until the next successful save.</td></tr>
+      <tr><td>Paper trades and events (<code>.data/paper-trades/</code>, JSON event files)</td><td>Local, checkpointed to Supabase <code>paper_validation_state</code> (<code>trades</code>, <code>events</code>)</td><td>Restore runs before any cycle mutates state. Cloud history is adopted only when it extends the local one. A diverged history blocks trading. An unreadable cloud copy never gets overwritten (CAS on <code>updated_at</code>).</td><td><span class="badge Ready">Ready</span> No duplicate trades on restore: adoption is extend-only. Covered by paperRestoreCache, paperColdStart and paperRestoreGate tests.</td></tr>
+      <tr><td>Paper opportunities (<code>.data/paper_ledger.db</code>, SQLite WAL)</td><td>Local SQLite. Checkpointed with the trades into <code>paper_validation_state.opportunities</code></td><td>Restored by id-union (newer <code>updatedAt</code> wins). Unopened opportunities older than 48 h are pruned from the cloud copy on purpose.</td><td><span class="badge Ready">Ready</span> Fixed: after the bot child creates opportunities it calls <code>POST /api/automation/checkpoint</code> (scheduler-token auth), which checkpoints in the Next process at once instead of waiting up to 60 s. If that request fails, the 60 s checkpoint still runs.</td></tr>
+      <tr><td>dailyContext (lab daily gates)</td><td>In memory only (<code>lab/dailyContext.ts</code>), one attempt per index per IST day</td><td>Rebuilt from Upstox daily history on the first request after boot. No duplicates, because it is a cache. The 15-minute retry backoff is also in memory, so a restart retries at once; a broken feed is polled again after each restart.</td><td><span class="badge Ready">Ready</span> No data loss. Minor: restart storms re-poll Upstox.</td></tr>
+      <tr><td>Alert de-duplication</td><td>Supabase <code>durable_state</code> (alert keys, heartbeat markers)</td><td>Hydrated at boot (<code>durableBoot.ts</code>, run from <code>instrumentation.node.ts</code>).</td><td><span class="badge Ready">Ready</span> Restored at boot. Restore failures are logged as warnings and do not block boot.</td></tr>
+      <tr><td>Swing scan once-per-day</td><td>Durable day markers (<code>swing_scan_days</code>) plus an in-memory guard in the supervisor</td><td>Durable markers stop a second run after a restart, and the Render supervisor and the GitHub 15:45 job cannot both fire.</td><td><span class="badge Ready">Ready</span> Fail-open if the markers cannot be read; per-symbol alert dedupe then limits the damage.</td></tr>
+      <tr><td>Monitor and scheduler in-memory state (<code>marketScheduleRunner</code> <code>lastExecutedSlot</code>)</td><td>Memory in the bot child</td><td>Lost on restart. The bot runs one tick at boot, so the current slot may run again. Duplicate alerts are blocked by the restored alert keys, but not verified end to end.</td><td><span class="badge Partial">Partial</span></td></tr>
+    </table>
+  </div>
+  <div class="panel">
+    <h3>Single instance and lock safety</h3>
+    <ul>
+      <li><b>render.yaml now sets <code>numInstances: 1</code>.</b> Nothing in code enforces single-instance operation, though. Render's behaviour during zero-downtime deploys (old and new instance overlapping briefly) is not verified here. If the overlap happens, both instances run paper cycles from their own local ledgers. The CAS checkpoint stops silent overwrites, but duplicate alerts and duplicate opportunities become possible.</li>
+      <li><b>The lock files are heartbeats, not locks.</b> <code>start-render.mjs</code> writes <code>.data/paper-trading-lock.json</code> and <code>paper-live.lock</code> every cycle. Nothing takes them as a mutex, and <code>opsStatus.ts</code> reads them only for status.</li>
+      <li><b>The real file lock is <code>paperLedgerLock.ts</code></b>, with a 15-second lease. It guards the JSON event ledger between the Next process and the bot child inside one container. It does not guard <code>paper_ledger.db</code>.</li>
+      <li><b>SQLite contention between the two processes.</b> Both open <code>.data/paper_ledger.db</code> in WAL mode. Fixed: <code>sqliteLedger.ts</code> runs <code>PRAGMA busy_timeout = 5000</code> in <code>initSchema</code>. No two-process concurrency test exists yet, so the fix is not exercised.</li>
+    </ul>
+  </div>
+  <div class="panel">
+    <h3>Background ticks from 09:15 to 15:30 IST</h3>
+    <table>
+      <tr><th>Loop</th><th>Where</th><th>Cadence</th><th>Notes</th></tr>
+      <tr><td>Paper cycle</td><td>start-render.mjs, calls <code>/api/automation/paper-cycle</code></td><td>60 s (first run 12 s after boot)</td><td>Skips with no Supabase or Upstox call when the market is closed. Single-flight, with a 150 s timeout.</td></tr>
+      <tr><td>Stock scan</td><td>start-render.mjs, <code>/api/cron/stock-scan</code></td><td>5 min (first run at 45 s)</td><td>Skips outside NSE hours.</td></tr>
+      <tr><td>Bot schedule tick</td><td>scripts/run-telegram-market-bot.ts (child)</td><td>20 s tick; slots 09:35, 09:45, then every 30 min to 15:15</td><td>Slot list ends at 15:15, not 15:30. The tick itself runs with no time gate, but the square-off archive (<code>trackedPicksStore.ts</code>, NSE cutoff 15:15) stops monitoring of tracked picks at 15:15. Extending monitoring to 15:30 means changing that cutoff, which is open (see below).</td></tr>
+      <tr><td>Telegram poll</td><td>Bot child</td><td>2 s</td><td>In-process only.</td></tr>
+      <tr><td>Heartbeats (token, EOD)</td><td>start-render.mjs</td><td>60 s check; sends 09:10 and 15:45 IST</td><td>Each slot is sent once per IST day, and the route enforces its own windows.</td></tr>
+      <tr><td>Keep-alive pinger</td><td>start-render.mjs, to <code>RENDER_EXTERNAL_URL</code> or <code>APP_BASE_URL</code></td><td>4 min</td><td>If neither URL is set, the pinger is skipped and the free instance can sleep. Every timer above stops with it. Sleep behaviour of the free plan is not re-verified here.</td></tr>
+      <tr><td>GitHub Actions backup</td><td>.github/workflows/paper-validation.yml</td><td>Weekdays 15:45 IST (cron <code>15 10 * * 1-5</code>), plus manual</td><td>Not a backup for the 09:15–15:30 window: intraday triggers are disabled on purpose. It runs swing-scan (durable marker prevents a double run), stock-scan and paper-cycle at 15:45. Needs the repo secrets <code>APP_BASE_URL</code> and <code>SCHEDULER_TOKEN</code>.</td></tr>
+    </table>
+    <p class="note">Crash policy: the Next server exiting, or the bot exceeding 3 restarts, exits the container with code 1. Render then restarts it, and the restore path above runs again. Expect a restart to cost up to one cycle of in-memory state, not the persisted state.</p>
+  </div>
+  <div class="panel road">
+    <h3 style="color:var(--partial)">Open items after the fix pass</h3>
+    <ul>
+      <li><b>Decision needed:</b> extend tracked-pick monitoring to 15:30 IST while keeping 15:15 as the square-off trigger. The 15:15 cutoff is in <code>trackedPicksStore.ts</code> (archive and advice). Options: (a) keep the 15:15 archive, no change; (b) send SQUARE_OFF advice at 15:15 but archive at 15:30, which changes the archive semantics; (c) keep the cutoff and only log the 15:30 close.</li>
+      <li>Check the next Render build log to confirm the dependency move works under <code>NODE_ENV=production</code>.</li>
+      <li>Add a test that two processes can write <code>paper_ledger.db</code> concurrently.</li>
+      <li>Confirm <code>RENDER_EXTERNAL_URL</code> is set on the live service (Render sets it for web services; not checked live).</li>
+      <li>Decide the single-instance policy for zero-downtime deploys. Options: turn off zero-downtime, or make the cycle refuse to run when another instance holds the cloud version.</li>
+    </ul>
+  </div>
+</section>
+
 <script>
 const READINESS = [
   { area: "Stocks", items: [["Intraday stock lane (lab)", 0.5], ["NIFTY-missing fallback", 0.5], ["Costs and charges", 1], ["Swing (stockV2)", 0.5]] },
-  { area: "Options", items: [["Strike and Greeks/IV", 0.5], ["IV rank / percentile gate", 0], ["Circuit limits", 0], ["Freeze quantity", 0]] },
-  { area: "Mutual funds", items: [["NAV maths, XIRR, SIP/SWP sim", 0.5], ["15:00 cut-off and NAV date (rule only)", 0.5], ["Rolling returns", 0.5], ["Portfolio overlap", 0]] },
+  { area: "Options", items: [["Strike and Greeks/IV", 0.5], ["IV rank / percentile gate (strategy.ts only)", 0.5], ["Bid-ask on mid, both engines", 1], ["Circuit limits", 0], ["Freeze quantity", 0]] },
+  { area: "Mutual funds", items: [["NAV maths, XIRR, SIP/SWP sim", 0.5], ["15:00 cut-off and NAV date (rule and simulation; UI not wired)", 0.5], ["Rolling returns", 0.5], ["Portfolio overlap", 0]] },
   { area: "Intraday", items: [["Opening range, cut-offs", 1], ["Daily context gating (explicit reasons)", 1], ["Square-off 15:15", 1]] },
   { area: "Swing", items: [["Swing scan (read-only)", 0.5], ["Risk gates", 0.5], ["T+1 settlement", 0], ["Corporate actions (detect and exclude, no adjustment)", 0.5]] },
   { area: "Long-term", items: [["Fundamentals service", 0.5], ["Tests", 0.5]] },
 ];
 const ROWS = [
-  ["web/src/lib/lab/candle5m.ts", "Lab strategy: 5m ORB", "Ready", "Covered (lab tests)", "Yes (lab page)", "Read in full", "Daily context required (null → 'no daily context'). OR width 0.35–1.20x ATR. 10:00–11:00 A+ rule removed 2026-12-09. Per-gate reject counts: no_daily_ctx, or_width, no_pullback, htf_15m, score_gate, rvol_gate."],
+  ["web/src/lib/lab/candle5m.ts", "Lab strategy: 5m ORB", "Ready", "Covered (lab tests)", "Yes (lab page)", "Read in full", "Daily context required (null → 'no daily context'). OR width 0.35–1.20x ATR. 10:00–11:00 takes only A+ (score ≥ 85), restored 2026-12-09 after the A/B. Per-gate reject counts: no_daily_ctx, or_width, no_pullback, htf_15m, score_gate, rvol_gate."],
   ["web/src/lib/lab/collector.ts", "Lab live collection", "Ready", "Covered (collector tests)", "Yes", "Read (key sections)", "Null daily context reads 'no daily context'. Readiness rows keyed by lane: the runner used to overwrite the candle line on the same 5m bars."],
   ["web/src/lib/lab/present.ts", "Lab status text", "Ready", "Covered (latestCheck tests)", "Yes", "Read in full", "Lane labels on readiness and latest-check lines; non-zero gate rejects shown on the candle line."],
   ["web/src/lib/lab/stocksLive.ts", "Stock lane, live", "Ready", "Covered (stocksLive tests)", "Yes", "Read (key sections)", "NIFTY without volume: spot-trend fallback (open plus 15m EMA 20), logged each cycle. Was fail-closed."],
-  ["web/src/lib/lab/stocks.ts", "Stock setup maths", "Partial", "Covered", "Yes", "Grep-checked", "STOP 0.8–1.8%, T1 1.8R, min score 82 (A+ only), RVOL 2.2x, body 70%. Grade A is not accepted; spec says A/A+."],
-  ["web/src/lib/lab/runner.ts", "Afternoon runner", "Ready", "Covered", "Yes", "Read (key sections)", "Needs daily context; 5m bars (not 15m); 13:30–15:10 window."],
+  ["web/src/lib/lab/stocks.ts", "Stock setup maths", "Partial", "Covered", "Yes", "Read (key sections)", "STOP 0.8–1.8%, T1 1.8R, min score 82 (A+ only), RVOL 2.2x, body 70%. Kept after the A/B (calibrated set was worse on OOS). Per-gate reject counts logged each cycle. Grade A is not accepted; spec says A/A+."],
+  ["web/src/lib/lab/runner.ts", "Afternoon runner", "Ready", "Covered", "Yes", "Read in full", "Needs daily context; 5m bars (not 15m); 13:30–15:10 window. Per-gate reject counts added (trend, rsi, volume, strong_close, prior_break, day_range, htf_15m). Backtest: OOS 52 trades, PF 1.19 at 0.35%, max drawdown 21.6R."],
   ["web/src/lib/lab/pullback5m.ts", "5m trend pullback", "Partial", "Covered", "Live disabled", "Read (key sections)", "Negative in backtest (IS PF 0.85, OOS 0.77). Live off since 2026-12-08."],
   ["web/src/lib/lab/dailyContext.ts", "Daily context cache", "Ready", "Covered (new tests)", "Status line", "Written and read", "1x per IST day; 15m backoff on EMPTY/FAILED; logs per attempt."],
   ["web/src/lib/lab/profiles.ts", "Lab profile config", "Ready", "Covered", "Yes", "Grep-checked", "LIVE_DISABLED_PROFILES holds lab-scalp-2m."],
   ["web/src/lib/lab/live.ts", "Lab collection wiring", "Ready", "Covered", "Yes", "Read (key sections)", "Market OPEN and provider gate; daily refresh before each cycle."],
-  ["web/src/lib/services/upstoxMarket.ts", "Broker data adapter", "Partial", "Partial", "Indirect", "Read (key sections)", "Daily history: /v3/historical-candle/{key}/days/1/{to}/{from}, parsed by normalizeCandles (the intraday parser). No real payload fixture in the repo, so the daily parse is not verified by test."],
-  ["web/src/lib/services/candles.ts", "Candle parser", "Partial", "No test file found", "Indirect", "Read in full", "normalizeCandles drops malformed bars and nulls volume when every bar is zero. Throws on a non-empty response with no valid bar. No test file."],
+  ["web/src/lib/services/upstoxMarket.ts", "Broker data adapter", "Partial", "Partial", "Indirect", "Read in full", "Daily history: /v3/historical-candle/{key}/days/1/{to}/{from}, parsed by normalizeCandles. Field map from code: [timestamp, open, high, low, close, volume, oi], oi ignored. Not verified against a real payload (none in the repo). No adjustment flag is sent. The VIX IV percentile caches a failure as null for 6 hours."],
+  ["web/src/lib/stockV2/swingV1.ts", "Swing V1 engine (read only)", "Partial", "Covered (swingV1.test.ts)", "Indirect", "Read in full", "Causal EMA20/50, SMA20 volume, 10-day high/low, 10-day RS vs NIFTY. Entry at next open with slippage; stop before target intrabar. No split or bonus adjustment, so corporate actions contaminate every input (see P1). Not modified."],
+  ["web/src/lib/services/candles.ts", "Candle parser", "Partial", "No test file found", "Indirect", "Read in full", "normalizeCandles drops malformed bars silently (a dropped daily bar leaves a gap in the series) and nulls volume when every bar is zero. Throws on a non-empty response with no valid bar. No test file."],
   ["web/src/lib/services/transactionCosts.ts", "Statutory charges", "Ready", "Covered", "Indirect", "Name + test check", "Test file exists. Not read in full."],
   ["web/src/lib/services/risk/riskService.ts", "Pre-trade risk", "Partial", "5 risk test files", "Indirect", "Grep-checked", "Kill switch and max-loss terms present. Freeze and price-band checks absent."],
   ["web/src/lib/services/portfolioCircuitBreaker.ts", "Per-profile circuit breaker", "Ready", "Covered", "Indirect", "Grep-checked", "Lab breakers per profile; heat stop by profile."],
   ["web/src/lib/services/paperOpportunityOpenFlow.ts", "Paper open flow", "Ready", "Covered", "Yes", "Grep-checked", "Lab signals refused when older than the freshness window."],
   ["web/src/lib/services/paperCycle.ts", "Paper cycle", "Ready", "Covered", "Indirect", "Grep-checked", "Lab IDs only from the collector; auto-open disabled for pullback."],
   ["web/src/lib/services/liveOpportunityCollector.ts", "Exec-v1 collector", "Partial", "Covered", "Yes", "Grep-checked", "Rejects REJECT/C grades. Exec-v1 logic lives in guarded strategy.ts (read only)."],
-  ["web/src/lib/engine/strategy.ts", "Exec-v1 strategy (guarded, read only)", "Partial", "Covered (engine tests)", "Yes", "Read in full", "Line 200: ivPercentile ?? 50 silently defaults a missing IV percentile to 50. Spread gate measured on LTP. No T+1, no corporate actions, no time exits in this file. Not modified."],
+  ["web/src/lib/engine/strategy.ts", "Exec-v1 strategy (guarded)", "Partial", "Covered (strategyIvGate.test.ts)", "Yes", "Read in full", "Authorised edit 2026-12-09. Missing IV percentile fails closed (missing_iv_data). Debit skipped above IV 70; credit needs 40+. Spread on the mid. Frozen hash re-pinned to 21ea4bb7…; confirm the re-freeze. No T+1, no corporate actions, no time exits in this file."],
   ["web/src/lib/mutualFunds/nav.ts", "NAV maths, cut-off rule", "Ready", "Covered (nav.test.ts)", "Yes", "Read in full", "Series-only maths, dates from the series. Fixed 29 February shift. New applicableNavDate: 15:00 IST cut-off, next trading day on weekends and holidays. Not yet called by any purchase path."],
-  ["web/src/lib/mutualFunds/simulate.ts", "SIP/STP/SWP simulation", "Partial", "Covered (simulate.test.ts)", "Yes", "Read in full", "Pre-tax by design. Buys at each day's closing NAV, so the 15:00 cut-off is never applied to a simulated purchase. LTCG constants are used only in scenario.ts."],
+  ["web/src/lib/mutualFunds/simulate.ts", "SIP/STP/SWP simulation", "Partial", "Covered (simulate.test.ts)", "Yes", "Read in full", "Pre-tax by design. SIP buys use applicableNavDate: an optional purchase minute (default 10:00) decides the NAV day, so a 15:30 SIP takes the next trading day. Holidays skipped. Top-ups still use the first NAV on or after the anniversary. The UI does not pass the purchase minute yet. LTCG constants are used only in scenario.ts."],
   ["web/src/lib/mutualFunds/analytics.ts", "Rolling returns, consistency score", "Partial", "Covered (analytics.test.ts)", "Yes", "Read in full", "3-year rolling windows, drawdown vs category, consistency score. No portfolio overlap computed anywhere."],
   ["web/src/lib/mutualFunds/xirr.ts", "XIRR", "Ready", "Covered (xirr.test.ts)", "Yes", "Read in full", "Bisection on [-99%, 1000%] with a sign-bracket check. Returns null when cash flows have one sign."],
   ["web/src/lib/options/greeks.ts", "Black-Scholes and IV", "Ready", "Covered (options.test.ts)", "Yes", "Read in full", "Reference-value, put-call parity and IV round-trip tests. IV is a bisection on [1e-4, 5]. Theta is per calendar day. Dividends ignored (documented)."],
-  ["web/src/lib/options/recommend.ts", "Option recommendation", "Partial", "Covered (options.test.ts)", "Yes", "Read in full", "Gates: quote age 60s, spread 5% of mid, OI 1000, volume 100, 2+ days to expiry, delta 0.3–0.6, reward:risk 1.5, risk 1% of capital. No IV rank gate. Stop and target are linear in delta."],
+  ["web/src/lib/options/recommend.ts", "Option recommendation", "Partial", "Covered (options.test.ts)", "Yes", "Read in full", "Gates: quote age 60s, spread 5% of mid (bid &gt; 0), OI 1000, volume 100, 2+ days to expiry (expiry-day cut-off tested), delta 0.3–0.6, reward:risk 1.5, risk 1% of capital. No IV rank gate here; the IV gate is in strategy.ts. Stop and target are linear in delta."],
   ["web/src/lib/options/fixture.ts", "Synthetic options data", "NA", "n/a", "Options engine (labelled)", "Name + read", "Used only by a page that labels it SYNTHETIC."],
   ["web/src/lib/stockV2/simulate.ts", "Swing simulator", "Partial", "Covered (stockV2 tests)", "Indirect", "Grep-checked", "Entry at next bar's open with slippage (no same-bar lookahead). No T+1 capital release."],
   ["web/src/lib/stockV2/risk.ts", "Swing sizing and costs", "Partial", "Covered", "Indirect", "Grep-checked", "Quantity = floor(capital / entry fill). Slippage presets BASE, CONSERVATIVE, ADVERSE_SLIPPAGE."],
@@ -224,10 +290,10 @@ const TIMELINE = [
   ["09:00", 0, "Pre-open: no lab collection before OPEN", "Ready"],
   ["09:15", 15, "Market open. Lab collection starts (OPEN gate)", "Ready"],
   ["09:30", 30, "Opening range closes. ORB arming begins", "Ready"],
-  ["10:00", 60, "10:00–11:00: A+-only rule removed 2026-12-09", "Ready"],
+  ["10:00", 60, "10:00–11:00: A+-only rule restored 2026-12-09 (A/B on OOS)", "Ready"],
   ["13:30", 270, "Lab entry cut-off; runner window opens", "Ready"],
   ["14:30", 330, "Expiry-day cut-off for new option entries", "Ready"],
-  ["15:00", 360, "MF 3:00 PM cut-off: pure rule in nav.ts, no purchase path calls it", "Partial"],
+  ["15:00", 360, "MF 3:00 PM cut-off: rule in nav.ts, used by the SIP simulator; no live purchase path", "Partial"],
   ["15:15", 375, "Stock square-off", "Ready"],
   ["15:30", 390, "Market close", "Ready"],
 ];

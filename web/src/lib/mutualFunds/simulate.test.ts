@@ -69,3 +69,28 @@ test("Plan checks: years must be 1, 3, 5 or 10; a plan needs a SIP or a top-up t
   assert.equal(checkPlan(plan({ monthlyAmount: 0, topUp: { mode: "UPFRONT", amount: 5000, dipPercent: 5 } })), null);
   assert.equal(checkPlan(plan({ monthlyAmount: 1000 })), null);
 });
+
+// A NAV that is 1000 on one day and 10 otherwise: buying that day or not is then visible in the units.
+const spike = (spikeDate: string, start: string, count: number) => daily(start, count, (i) => (new Date(Date.parse(`${start}T00:00:00Z`) + i * 86_400_000).toISOString().slice(0, 10) === spikeDate ? 1000 : 10));
+
+test("SIP placed at 15:30 IST takes the next trading day's NAV, not the same day's", () => {
+  // 2026-12-09 is a Wednesday and not a holiday. Window 2026-06-01 to 2027-06-01 covers the December instalment.
+  const series = spike("2026-12-09", "2025-12-01", 548);
+  const at10 = simulatePlan(series, plan({ years: 1, monthlyAmount: 1000, sipDay: 9 }));
+  const at1530 = simulatePlan(series, plan({ years: 1, monthlyAmount: 1000, sipDay: 9, purchaseMinuteIst: 15 * 60 + 30 }));
+  assert.ok(at10 && at1530);
+  // 10:00 buys the 1000 NAV (1 unit); 15:30 buys the next day's 10 NAV (100 units).
+  assert.ok(Math.abs(at1530!.units - at10!.units - 99) < 1e-9, `${at1530!.units} vs ${at10!.units}`);
+});
+
+test("SIP on an exchange holiday takes the next trading day's NAV, not the holiday's row", () => {
+  // 2026-11-10 is a listed NSE holiday: the instalment must not use that row's NAV.
+  const flat = simulatePlan(daily("2025-12-01", 548, () => 10), plan({ years: 1, monthlyAmount: 1000, sipDay: 10 }));
+  const holiday = simulatePlan(spike("2026-11-10", "2025-12-01", 548), plan({ years: 1, monthlyAmount: 1000, sipDay: 10 }));
+  assert.ok(flat && holiday);
+  assert.ok(Math.abs(holiday!.units - flat!.units) < 1e-9, `${holiday!.units} vs ${flat!.units}`);
+});
+
+test("a purchase time outside the day is rejected", () => {
+  assert.match(checkPlan(plan({ monthlyAmount: 1000, purchaseMinuteIst: 1440 })) ?? "", /purchase time/);
+});

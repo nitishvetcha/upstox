@@ -88,6 +88,14 @@ const IS = (date: string) => date >= "2022-01-01" && date <= "2024-12-31";
 const OOS = (date: string) => date >= "2025-01-01" && date <= "2026-12-31";
 const pct = (n: number | null) => (n === null ? "n/a" : `${(n * 100).toFixed(1)}%`);
 const f2 = (n: number | null) => (n === null ? "n/a" : n.toFixed(2));
+// Peak-to-trough drop of cumulative net R, trades taken in signal-time order.
+function maxDdR(list: { netR: number; signalTime: string }[]): number {
+  let cum = 0, peak = 0, dd = 0;
+  for (const t of [...list].sort((a, b) => a.signalTime.localeCompare(b.signalTime))) {
+    cum += t.netR; peak = Math.max(peak, cum); dd = Math.max(dd, peak - cum);
+  }
+  return dd;
+}
 
 function stockSummary(list: StockReplayTrade[]) {
   const gw = list.filter((t) => t.netR > 0).reduce((a, t) => a + t.netR, 0);
@@ -117,6 +125,7 @@ const writeCsv = (file: string, trades: OptionTrade[]) => {
 type Row = {
   lane: string; period: string; trades: string; winRate: number | null; grossR: number | null;
   netLiquid: number | null; netStress: number | null; pfGross: number | null; pfNetLiquid: number | null; pfNetStress: number | null;
+  maxDdLiquid: number | null;
 };
 const rows: Row[] = [];
 for (const v of VARIANTS) {
@@ -131,14 +140,16 @@ for (const v of VARIANTS) {
     rows.push({
       lane: v.label, period, trades: `${L.trades}/${S.trades}`, winRate: L.winRate, grossR: L.grossR,
       netLiquid: L.netR, netStress: S.netR, pfGross: L.pfGross, pfNetLiquid: L.pfNet, pfNetStress: S.pfNet,
+      maxDdLiquid: maxDdR(liquid.filter((t) => keep(t.date))),
     });
   }
 }
 const stockRows = (["IS 22-24", "OOS 25-26"] as const).map((period) => {
   const keep = period === "IS 22-24" ? IS : OOS;
-  const s = stockSummary(stockTrades.filter((t) => keep(t.date)));
+  const kept = stockTrades.filter((t) => keep(t.date));
+  const s = stockSummary(kept);
   // Equity costs have no option spread, so the same net R fills both columns.
-  return { lane: "lab-stocks-intraday (equity costs)", period, trades: String(s.trades), winRate: s.winRate, grossR: s.grossR, netLiquid: s.netR, netStress: s.netR, pfGross: s.pfGross, pfNetLiquid: s.pfNet, pfNetStress: s.pfNet };
+  return { lane: "lab-stocks-intraday (equity costs)", period, trades: String(s.trades), winRate: s.winRate, grossR: s.grossR, netLiquid: s.netR, netStress: s.netR, pfGross: s.pfGross, pfNetLiquid: s.pfNet, pfNetStress: s.pfNet, maxDdLiquid: maxDdR(kept) };
 });
 rows.push(...stockRows);
 fs.writeFileSync(path.join(outDir, "summary.json"), JSON.stringify({ generatedAt: new Date().toISOString(), spreads: { liquid: SPREAD_LIQUID, stress: SPREAD_STRESS }, rows }, null, 2));
@@ -149,8 +160,8 @@ console.log(`Stock instruments with 5m bars: ${stockBars.size}`);
 console.log(`Index lanes: MODELLED option premium (Black-Scholes, assumed vol, NSE charges). Spreads: ${(SPREAD_LIQUID * 100).toFixed(2)}% liquid, ${(SPREAD_STRESS * 100).toFixed(1)}% stress.`);
 console.log("Trades shows liquid/stress counts. Gross R and WinRate are from the liquid run. Net R and PF are modelled, not market fills.");
 console.log("OOS 25-26 was used to tune these rules: it is not a clean out-of-sample test for these lanes.\n");
-console.log(`${"Lane".padEnd(40)} ${"Period".padEnd(10)} ${"Trades".padStart(9)} ${"WinRate".padStart(8)} ${"GrossR".padStart(9)} ${"NetR 0.35%".padStart(10)} ${"NetR 1.0%".padStart(10)} ${"PF(gross)".padStart(10)} ${"PF 0.35%".padStart(9)} ${"PF 1.0%".padStart(8)}`);
+console.log(`${"Lane".padEnd(40)} ${"Period".padEnd(10)} ${"Trades".padStart(9)} ${"WinRate".padStart(8)} ${"GrossR".padStart(9)} ${"NetR 0.35%".padStart(10)} ${"NetR 1.0%".padStart(10)} ${"PF(gross)".padStart(10)} ${"PF 0.35%".padStart(9)} ${"PF 1.0%".padStart(8)} ${"MaxDD 0.35%".padStart(12)}`);
 for (const r of rows) {
-  console.log(`${r.lane.padEnd(40)} ${r.period.padEnd(10)} ${r.trades.padStart(9)} ${pct(r.winRate).padStart(8)} ${f2(r.grossR).padStart(9)} ${f2(r.netLiquid).padStart(10)} ${f2(r.netStress).padStart(10)} ${f2(r.pfGross).padStart(10)} ${f2(r.pfNetLiquid).padStart(9)} ${f2(r.pfNetStress).padStart(8)}`);
+  console.log(`${r.lane.padEnd(40)} ${r.period.padEnd(10)} ${r.trades.padStart(9)} ${pct(r.winRate).padStart(8)} ${f2(r.grossR).padStart(9)} ${f2(r.netLiquid).padStart(10)} ${f2(r.netStress).padStart(10)} ${f2(r.pfGross).padStart(10)} ${f2(r.pfNetLiquid).padStart(9)} ${f2(r.pfNetStress).padStart(8)} ${f2(r.maxDdLiquid).padStart(12)}`);
 }
 console.log(`\nWritten: ${outDir}`);

@@ -3,7 +3,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { LAB_RULES, LAB_PROFILES, labRuleSummary } from "./profiles.ts";
-import { runnerGapExit, runnerStop, runnerTimeExit, scanAfternoonRunner as scanRunnerWithDaily } from "./runner.ts";
+import { emptyRunnerGates, runnerGapExit, runnerStop, runnerTimeExit, scanAfternoonRunner as scanRunnerWithDaily } from "./runner.ts";
 import { intradayTimeExit } from "../paperEngine.ts";
 import { collectLabOpportunities, type LabCollectDeps } from "./collector.ts";
 import { PROFILE_FILTERS } from "./present.ts";
@@ -132,6 +132,10 @@ describe("strong-close filter", () => {
     const last = tape[tape.length - 1]!;
     const faded = [...tape.slice(0, -1), { ...last, high: last.close + 200 }];
     assert.equal(scanAfternoonRunner(faded, RUNNER).filter((s) => s.direction === "LONG").length, 0, "a mid-range close does not qualify");
+    // Each rejected breakout bar is counted once, at the first gate it failed; the inflated high also moves VWAP.
+    const gates = emptyRunnerGates();
+    scanRunnerWithDaily(faded, RUNNER, PERMISSIVE_DAILY, gates);
+    assert.ok(Object.values(gates).reduce((a, b) => a + b, 0) > 0, "rejected breakout bars are counted");
   });
 });
 

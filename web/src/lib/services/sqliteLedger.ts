@@ -31,6 +31,8 @@ export function getDbPath(): string {
 
 /** Initializes database schema and sets WAL journaling mode. */
 export function initSchema(db: DatabaseSync): void {
+  // The Next server and the bot child both open this file; wait up to 5 s for a lock instead of failing with SQLITE_BUSY.
+  db.exec("PRAGMA busy_timeout = 5000;");
   // WAL (Write-Ahead Logging) mode allows concurrent readers while a write occurs.
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA synchronous = NORMAL;");

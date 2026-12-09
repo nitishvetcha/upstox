@@ -38,7 +38,7 @@ function vixDailyBefore(n: number): Candle[] {
     const d = new Date(t);
     if (d.getUTCDay() === 0 || d.getUTCDay() === 6) continue;
     const ymd = d.toISOString().slice(0, 10);
-    const v = 11 + (out.length % 10);
+    const v = 15 + (out.length % 14); // realistic VIX history 15-28
     out.unshift({ timestamp: `${ymd}T00:00:00+05:30`, open: v, high: v, low: v, close: v, volume: null });
   }
   return out;
@@ -65,8 +65,9 @@ const engine = new BacktestEngine();
 const gapOf = (cs: Candle[], pct: (i: number) => number) => cs.map((c, i) => (i % 25 === 0 ? c : { ...c, open: Math.round(c.open * (1 + pct(i)) * 100) / 100 }));
 const highVix = (c: HistoricalContext, v: number): HistoricalContext => ({ ...c, vix: c.vix.map((b) => ({ ...b, open: v, high: v, low: v, close: v })) });
 const GAP1 = gapOf(candles, (i) => (i % 2 ? 0.01 : -0.01));
-// VIX 20 makes the strategy choose debit spreads (IV percentile high), so multi-leg trades are produced by the engine.
-const SPREAD_CTX = (cs: Candle[]) => highVix(ctxFor(cs), 20);
+// Against the 15-28 daily VIX history, VIX 24 ranks at IVP ~64: long options (cap 55) are excluded and debit spreads (cap 75) are the only directional structure, so multi-leg trades are produced.
+const SPREAD_VIX = 24;
+const SPREAD_CTX = (cs: Candle[]) => highVix(ctxFor(cs), SPREAD_VIX);
 const indexOf = (cs: Candle[], ts: string) => cs.findIndex((c) => c.timestamp === ts);
 const onTick = (x: number) => Math.abs(x / OPTION_TICK - Math.round(x / OPTION_TICK)) < 1e-6;
 
@@ -78,7 +79,7 @@ test("PH1. multi-leg execution through the engine: spreads are produced, and eac
     for (const t of multi) {
       const fill = cs[indexOf(cs, t.entryBarTimestamp!)];
       for (const l of t.legs) {
-        const atOpen = priceOption(l.type, fill.open, l.strike, t.expiry, new Date(t.entryTimestamp), 20);
+        const atOpen = priceOption(l.type, fill.open, l.strike, t.expiry, new Date(t.entryTimestamp), SPREAD_VIX);
         assert.ok(Math.abs(atOpen - l.entryMid) < 0.02, `${t.tradeId} ${l.type} ${l.strike}: ${l.entryMid} vs open-based ${atOpen}`);
         assert.equal(l.quantity, t.quantity, `${t.tradeId}: legs carry the trade quantity`);
       }

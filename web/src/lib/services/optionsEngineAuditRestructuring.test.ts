@@ -1153,7 +1153,7 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
       const fileBytes = fs.readFileSync(strategyPath);
       const hash = crypto.createHash("sha256").update(fileBytes).digest("hex");
 
-      const EXPECTED_HASH = "d0170b40a4b9fb6265697edda03917779b9b8acddcaddc4c43488a4b29eb3f18";
+      const EXPECTED_HASH = "f1001f6063bdc4298efe1825da82f761780db676be5f9525674f601269141a08"; // re-frozen 2026-12-09: IV fail-closed gate
       assert.equal(
         hash,
         EXPECTED_HASH,

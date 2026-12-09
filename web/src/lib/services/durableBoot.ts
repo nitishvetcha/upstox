@@ -6,8 +6,14 @@ import { tokenStatus } from "./upstoxAuth.ts";
 import { hydrateAlertKeys } from "./notificationService.ts";
 import { hydrateHeartbeatMarkers } from "./dailyHeartbeat.ts";
 import { restorePinFromDurable } from "../operatorPinDurable.ts";
+import { supabaseEnabled } from "./supabasePersistence.ts";
+import { logEvent } from "../ops/structuredLog.ts";
 
 export async function hydrateDurableStateAtBoot(): Promise<{ trackedPicksAdded: number; settlementFilesRestored: number; tokenStatus: string | null; alertKeysAdded: number; heartbeatMarkersAdded: number; operatorPinRestored: boolean }> {
+  // Without DATABASE_URL, the token, ledger and picks live only on the ephemeral disk and are lost on redeploy.
+  if (process.env.NODE_ENV === "production" && !supabaseEnabled()) {
+    logEvent("error", "durable_state_disabled", { reason: "DATABASE_URL is not set: token, paper ledger and picks will not survive a redeploy" });
+  }
   const [tracked, settlement, token, alerts, heartbeats, pin] = await Promise.allSettled([
     hydrateTrackedPicks(),
     restoreSettlementEvidence(),

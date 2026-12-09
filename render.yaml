@@ -7,6 +7,9 @@ services:
     runtime: node
     # GitHub Actions performs scheduled validation cycles; the web service can stay free.
     plan: free
+    # One instance only: the paper ledger (SQLite) and the in-memory schedule lock assume a single writer.
+    numInstances: 1
+    # Keep-alive pinger uses RENDER_EXTERNAL_URL, which Render sets automatically for web services.
     region: singapore # Low latency to NSE (India)
     rootDir: web
     buildCommand: npm install && npm run build
