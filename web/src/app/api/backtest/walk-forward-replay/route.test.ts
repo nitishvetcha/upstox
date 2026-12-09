@@ -1,8 +1,16 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { POST } from "./route.ts";
 import { saveHistoricalCandles } from "../../../../lib/services/historicalDataPipeline.ts";
 import type { Candle } from "../../../../lib/types.ts";
+
+// Own dataset folder: contract-replay also writes nifty/15m, and parallel test files must not share one file.
+const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "walk-forward-replay-"));
+process.env.HISTORICAL_DATA_DIR = DATA_DIR;
+after(() => fs.rmSync(DATA_DIR, { recursive: true, force: true }));
 
 test("API-WFR-1: POST /api/backtest/walk-forward-replay rejects unknown underlying", async () => {
   const req = new Request("http://localhost:3000/api/backtest/walk-forward-replay", {

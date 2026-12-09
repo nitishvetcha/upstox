@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>upstox-analyzer: project audit (visual)</title>
+<style>
+  :root { --bg:#0b0d12; --panel:#131720; --line:#262c3a; --text:#e6e9f2; --dim:#8a92a6;
+    --ready:#2fbf71; --partial:#e0a526; --missing:#e5534b; --na:#6b7388; --info:#4c8dff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  header, section { max-width: 1200px; margin: 0 auto; padding: 20px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 0 0 12px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+  .sub { color: var(--dim); font-size: 13px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  .badge { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:600; color:#0b0d12; }
+  .Ready { background: var(--ready); } .Partial { background: var(--partial); } .Missing { background: var(--missing); color:#fff; } .NA { background: var(--na); color:#fff; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .bar { height: 10px; background: #222838; border-radius: 6px; overflow: hidden; margin-top: 8px; }
+  .bar > span { display:block; height:100%; background: var(--ready); }
+  .flow { display:flex; flex-wrap:wrap; gap:8px; align-items:stretch; }
+  .node { flex: 1 1 170px; border-radius: 8px; padding: 10px; border: 2px solid; background: #0f131c; font-size: 12px; min-height: 96px; }
+  .node b { display:block; font-size: 13px; margin-bottom: 4px; }
+  .node code { color: var(--dim); font-size: 11px; word-break: break-all; }
+  .arrow { align-self:center; color: var(--dim); font-size: 18px; }
+  .n-Ready { border-color: var(--ready); } .n-Partial { border-color: var(--partial); } .n-Missing { border-color: var(--missing); }
+  .timeline { position: relative; height: 170px; background: #0f131c; border:1px solid var(--line); border-radius: 8px; margin-top: 8px; }
+  .axis { position:absolute; left:0; right:0; top:80px; height:2px; background: var(--line); }
+  .tick { position:absolute; top:88px; font-size: 11px; color: var(--dim); transform: translateX(-50%); }
+  .ev { position:absolute; width: 150px; font-size: 11px; padding: 4px 6px; border-radius: 6px; border: 1px solid; background: #0b0d12; }
+  .ev.up { top: 8px; } .ev.down { top: 110px; }
+  .ev.Ready { border-color: var(--ready); } .ev.Partial { border-color: var(--partial); } .ev.Missing { border-color: var(--missing); }
+  table { width:100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align:left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+  td code { font-size: 12px; color: #aab3c8; }
+  input, select { background:#0f131c; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font: inherit; }
+  .matrix { display:grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+  .matrix ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+  .matrix h3 { font-size: 13px; margin: 0; }
+  .road ul { margin: 6px 0 14px; padding-left: 18px; }
+  .note { color: var(--dim); font-size: 12px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>upstox-analyzer: project audit</h1>
+  <div class="sub">Audit date 2026-12-09 (IST). Read-only review of the repository. Git HEAD at the time: e720a673 (plus two uncommitted test-file edits).</div>
+  <div class="sub" style="margin-top:8px">
+    <b>Coverage, stated plainly:</b> 520 non-test source files, 371 test files, 85 scripts and 224 docs are tracked. This audit <b>did not read every file in full</b>.
+    It read the lab lane (candle, collector, stocks, runner, daily context), checked the risk, cost, timing, mutual-fund and options layers by search and targeted reads, and
+    inspected the UI pages named below. Each inventory row says how deep the check went.
+  </div>
+</header>
+
+<section>
+  <h2>1. Executive readiness</h2>
+  <div class="panel">
+    <div class="grid" id="readiness"></div>
+    <p class="note">Score: Ready = 1, Partial = 0.5, Missing = 0, not applicable items excluded. This is a judgement from the checklist in section 6, not a measured metric.</p>
+  </div>
+</section>
+
+<section>
+  <h2>2. Architecture and logic flow</h2>
+  <div class="panel">
+    <div class="flow">
+      <div class="node n-Ready"><b>Data feeds</b>Upstox REST: candles, quotes, option chain. Daily history cached 1x/IST day.<br><code>web/src/lib/services/upstoxMarket.ts</code><br><code>web/src/lib/lab/live.ts</code></div>
+      <div class="arrow">→</div>
+      <div class="node n-Ready"><b>Timing & regime gates</b>IST clock, OPEN check, OR window, 13:30 entry cut, 14:30 expiry cut, 15:15 square-off.<br><code>lab/candle5m.ts</code><br><code>lab/stocks.ts</code><br><code>lab/collector.ts</code></div>
+      <div class="arrow">→</div>
+      <div class="node n-Partial"><b>Calculation & scoring</b>5m ORB, pullback, afternoon runner, stock breakout. Scores: 0–100, grades A+/A/B/C.<br><small>No-volume path and daily context are guarded.</small><br><code>lab/scoring.ts</code><br><code>lab/pullback5m.ts</code><br><code>lab/runner.ts</code></div>
+      <div class="arrow">→</div>
+      <div class="node n-Partial"><b>Risk & net-cost gates</b>Statutory charges, kill switch, lab circuit breakers, heat stop. Missing: price-band and freeze-quantity checks.<br><code>services/transactionCosts.ts</code><br><code>services/risk/riskService.ts</code><br><code>services/portfolioCircuitBreaker.ts</code></div>
+      <div class="arrow">→</div>
+      <div class="node n-Ready"><b>Execution (paper only)</b>Open flow, paper engine, monitor, time exits. No live order placement exists.<br><code>services/paperOpportunityOpenFlow.ts</code><br><code>services/paperCycle.ts</code></div>
+      <div class="arrow">→</div>
+      <div class="node n-Partial"><b>UI display</b>Lab recommendations and status lines. Per-gate counts pending. Options engine labels its synthetic data.<br><code>components/lab/LabOpportunitySection.tsx</code><br><code>app/(research)/options-engine/page.tsx</code></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>3. IST market-timing lifecycle</h2>
+  <div class="panel">
+    <div class="timeline" id="timeline"></div>
+    <p class="note">Markers show rules found in code (green), partly present (amber), or absent (red). T+1 settlement and the 15:00 mutual-fund cut-off are not handled in code.</p>
+  </div>
+</section>
+
+<section>
+  <h2>4. Backend to UI display sync matrix</h2>
+  <div class="panel matrix">
+    <div>
+      <h3><span class="badge Ready">Computed and shown</span></h3>
+      <ul>
+        <li>Lab latest-check line: bar time, outcome, volume ratio, RSI, EMA trend</li>
+        <li>Lab scan status and bar-readiness line</li>
+        <li>Daily context status line (5 indices, once per IST day)</li>
+        <li>Options engine: stored samples labelled "STORED", synthetic labelled "SYNTHETIC"</li>
+      </ul>
+    </div>
+    <div>
+      <h3><span class="badge Missing">Computed but hidden or unverified</span></h3>
+      <ul>
+        <li>Lab: why a signal did not fire (no per-gate counts). Pending commit.</li>
+        <li>Lab: "no breakout" shown when daily context is null. Pending commit.</li>
+        <li>Stock lane: NIFTY futures-volume failure gives no reason. Pending commit.</li>
+        <li>Per-gate rejection counts from scanners: not shown anywhere.</li>
+      </ul>
+    </div>
+    <div>
+      <h3><span class="badge Partial">Placeholder or unverified</span></h3>
+      <ul>
+        <li>Many components contain the word "placeholder": almost all are HTML input hints. Not confirmed as mock data.</li>
+        <li>Backend-to-UI coverage across all pages was not checked one by one.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>5. File inventory</h2>
+  <div class="panel">
+    <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap">
+      <input id="q" type="search" placeholder="Filter by path, layer or finding…" style="flex:1 1 280px">
+      <select id="st"><option value="">All statuses</option><option>Ready</option><option>Partial</option><option>Missing</option><option>NA</option></select>
+    </div>
+    <div style="max-height:520px; overflow:auto">
+      <table>
+        <thead><tr><th>File path</th><th>Layer / role</th><th>Status</th><th>Test coverage</th><th>UI connected?</th><th>Depth checked</th><th>Key findings / missing pieces</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p class="note" id="count"></p>
+  </div>
+</section>
+
+<section>
+  <h2>6. Prioritized action roadmap</h2>
+  <div class="panel road">
+    <h3 style="color:var(--missing)">P0: safety, math and timing bugs</h3>
+    <ul>
+      <li>Lab reports a null daily context as "no breakout". Fix planned in the 15:15 commit.</li>
+      <li>Stock lane fails closed when NIFTY futures volume is missing: no stock trades at all. Fix planned in the 15:15 commit.</li>
+      <li>Mutual funds: no 15:00 cut-off or NAV-date rule found in <code>web/src/lib/mutualFunds/</code>. Confirm which NAV a same-day decision uses before any MF signal is trusted.</li>
+      <li>Price-band (circuit limit) checks absent. Matters once any live order path exists; paper fills currently ignore it.</li>
+    </ul>
+    <h3 style="color:var(--partial)">P1: missing core logic and test coverage</h3>
+    <ul>
+      <li>F&amp;O freeze-quantity splitting absent. Needed before live orders.</li>
+      <li>T+1 settlement and corporate-action adjustment not verified in code; the search found only name matches.</li>
+      <li>Mutual-fund overlap and rolling-return tests not checked line by line.</li>
+      <li>Options-layer tests: only 2 files under <code>src/lib/options</code>.</li>
+      <li>Per-gate rejection counters on the lab latest-check line (planned in the 15:15 commit).</li>
+    </ul>
+    <h3 style="color:var(--info)">P2: UI display and telemetry</h3>
+    <ul>
+      <li>Show the backend-computed metrics that are hidden today (scan counts, gate reasons, timestamps for each data source).</li>
+      <li>Label data age on every card that uses cached daily history.</li>
+      <li>Review each page against the backend (not done in this audit).</li>
+    </ul>
+  </div>
+</section>
+
+<script>
+const READINESS = [
+  { area: "Stocks", items: [["Intraday stock lane (lab)", 0.5], ["Costs and charges", 1], ["Swing (stockV2)", 0.5]] },
+  { area: "Options", items: [["Strike and Greeks/IV", 0.5], ["Circuit limits", 0], ["Freeze quantity", 0]] },
+  { area: "Mutual funds", items: [["NAV maths, XIRR, SIP/SWP sim", 0.5], ["3:00 PM cut-off", 0], ["Overlap / rolling returns", 0.5]] },
+  { area: "Intraday", items: [["Opening range, cut-offs", 1], ["Daily context gating", 0.5], ["Square-off 15:15", 1]] },
+  { area: "Swing", items: [["Swing scan (read-only)", 0.5], ["Risk gates", 0.5]] },
+  { area: "Long-term", items: [["Fundamentals service", 0.5], ["Tests", 0.5]] },
+];
+const ROWS = [
+  ["web/src/lib/lab/candle5m.ts", "Lab strategy: 5m ORB", "Ready", "Covered (lab tests)", "Yes (lab page)", "Read in full", "Daily context required (null → no signals). OR width 0.35–1.20x ATR. 10:00–11:00 A+ override (pending removal)."],
+  ["web/src/lib/lab/collector.ts", "Lab live collection", "Partial", "Covered", "Yes", "Read (key sections)", "Null daily context shows as 'no breakout' (line 149). Live-only gate is correct."],
+  ["web/src/lib/lab/stocksLive.ts", "Stock lane, live", "Partial", "Covered", "Yes", "Read (key sections)", "NIFTY side null → no stock trades (fail-closed)."],
+  ["web/src/lib/lab/stocks.ts", "Stock setup maths", "Partial", "Covered", "Yes", "Grep-checked", "STOP 0.8–1.8%, T1 1.8R, min score 82 (A+ only), RVOL 2.2x, body 70%."],
+  ["web/src/lib/lab/runner.ts", "Afternoon runner", "Ready", "Covered", "Yes", "Read (key sections)", "Needs daily context; 5m bars (not 15m); 13:30–15:10 window."],
+  ["web/src/lib/lab/pullback5m.ts", "5m trend pullback", "Partial", "Covered", "Live disabled", "Read (key sections)", "Negative in backtest (IS PF 0.85, OOS 0.77). Live off since 2026-12-08."],
+  ["web/src/lib/lab/dailyContext.ts", "Daily context cache", "Ready", "Covered (new tests)", "Status line", "Written and read", "1x per IST day; 15m backoff on EMPTY/FAILED; logs per attempt."],
+  ["web/src/lib/lab/profiles.ts", "Lab profile config", "Ready", "Covered", "Yes", "Grep-checked", "LIVE_DISABLED_PROFILES holds lab-scalp-2m."],
+  ["web/src/lib/lab/live.ts", "Lab collection wiring", "Ready", "Covered", "Yes", "Read (key sections)", "Market OPEN and provider gate; daily refresh before each cycle."],
+  ["web/src/lib/services/upstoxMarket.ts", "Broker data adapter", "Partial", "Partial", "Indirect", "Read (key sections)", "Daily history endpoint not verified against a live response. 6h cache."],
+  ["web/src/lib/services/transactionCosts.ts", "Statutory charges", "Ready", "Covered", "Indirect", "Name + test check", "Test file exists. Not read in full."],
+  ["web/src/lib/services/risk/riskService.ts", "Pre-trade risk", "Partial", "5 risk test files", "Indirect", "Grep-checked", "Kill switch and max-loss terms present. Freeze and price-band checks absent."],
+  ["web/src/lib/services/portfolioCircuitBreaker.ts", "Per-profile circuit breaker", "Ready", "Covered", "Indirect", "Grep-checked", "Lab breakers per profile; heat stop by profile."],
+  ["web/src/lib/services/paperOpportunityOpenFlow.ts", "Paper open flow", "Ready", "Covered", "Yes", "Grep-checked", "Lab signals refused when older than the freshness window."],
+  ["web/src/lib/services/paperCycle.ts", "Paper cycle", "Ready", "Covered", "Indirect", "Grep-checked", "Lab IDs only from the collector; auto-open disabled for pullback."],
+  ["web/src/lib/services/liveOpportunityCollector.ts", "Exec-v1 collector", "Partial", "Covered", "Yes", "Grep-checked", "Rejects REJECT/C grades. Exec-v1 logic lives in guarded strategy.ts (not read)."],
+  ["web/src/lib/mutualFunds/nav.ts", "NAV maths", "Partial", "Covered (nav.test.ts)", "Yes", "Grep-checked", "Dates from the series. No 15:00 cut-off or same-day NAV rule."],
+  ["web/src/lib/mutualFunds/simulate.ts", "SIP/STP/SWP simulation", "Partial", "Covered", "Yes", "Name + grep", "Not read in full."],
+  ["web/src/lib/mutualFunds/analytics.ts", "Rolling returns, overlap", "Partial", "Covered", "Yes", "Name + grep", "Overlap not confirmed in code."],
+  ["web/src/lib/mutualFunds/xirr.ts", "XIRR", "Ready", "Covered", "Yes", "Name only", "Test exists."],
+  ["web/src/lib/options/recommend.ts", "Option recommendation", "Partial", "2 test files", "Yes", "Grep-checked", "Greeks and max-loss terms present. Thin tests."],
+  ["web/src/lib/options/fixture.ts", "Synthetic options data", "NA", "n/a", "Options engine (labelled)", "Name + read", "Used only by a page that labels it SYNTHETIC."],
+  ["web/src/app/(research)/options-engine/page.tsx", "Options UI", "Ready", "Not tested", "Yes", "Read (key sections)", "Labels stored and synthetic data correctly."],
+  ["web/src/components/lab/LabOpportunitySection.tsx", "Lab UI", "Ready", "Covered (DOM)", "Yes", "Read", "Daily context status line added (pending commit of wiring)."],
+  ["web/src/app/api/backtest/contract-replay/route.test.ts", "Replay API test", "Ready", "Itself", "No", "Read", "Own data folder; flaky race fixed in the 15:15 commit."],
+  ["web/src/app/api/backtest/walk-forward-replay/route.test.ts", "Replay API test", "Ready", "Itself", "No", "Read", "Own data folder; shares the fix."],
+];
+const TIMELINE = [
+  ["09:00", 0, "Pre-open: no lab collection before OPEN", "Ready"],
+  ["09:15", 15, "Market open. Lab collection starts (OPEN gate)", "Ready"],
+  ["09:30", 30, "Opening range closes. ORB arming begins", "Ready"],
+  ["10:00", 60, "10:00–11:00 A+ override (pending removal)", "Partial"],
+  ["13:30", 270, "Lab entry cut-off; runner window opens", "Ready"],
+  ["14:30", 330, "Expiry-day cut-off for new option entries", "Ready"],
+  ["15:00", 360, "MF 3:00 PM cut-off: not found in code", "Missing"],
+  ["15:15", 375, "Stock square-off", "Ready"],
+  ["15:30", 390, "Market close", "Ready"],
+];
+const STATUS_ORDER = { Ready: 1, Partial: 0.5, Missing: 0, NA: null };
+
+function renderReadiness() {
+  const el = document.getElementById("readiness");
+  el.innerHTML = READINESS.map(g => {
+    const scored = g.items.filter(([, v]) => v !== null);
+    const pct = Math.round(100 * scored.reduce((a, [, v]) => a + v, 0) / scored.length);
+    const badge = pct >= 80 ? "Ready" : pct >= 40 ? "Partial" : "Missing";
+    const lines = g.items.map(([n, v]) => `<div class="sub">${n}: <span class="badge ${v === 1 ? "Ready" : v === 0.5 ? "Partial" : "Missing"}">${v === 1 ? "Ready" : v === 0.5 ? "Partial" : "Missing"}</span></div>`).join("");
+    return `<div><div><b>${g.area}</b> <span class="badge ${badge}">${badge}</span> <b>${pct}%</b></div><div class="bar"><span style="width:${pct}%"></span></div>${lines}</div>`;
+  }).join("");
+}
+
+function renderTimeline() {
+  const el = document.getElementById("timeline");
+  const span = 390;
+  let html = '<div class="axis"></div>';
+  for (let m = 0; m <= 390; m += 30) {
+    const left = (m / span) * 100;
+    const day = 9 * 60 + m; // axis starts at 09:00 IST
+    const label = `${String(Math.floor(day / 60)).padStart(2, "0")}:${String(day % 60).padStart(2, "0")}`;
+    html += `<div class="tick" style="left:${left}%">${label}</div>`;
+  }
+  TIMELINE.forEach(([label, m, text, status], i) => {
+    const left = (m / span) * 100;
+    const pos = i % 2 === 0 ? "up" : "down";
+    html += `<div class="ev ${pos} ${status}" style="left:calc(${left}% - 4px)"><b>${label}</b> ${text}</div>`;
+  });
+  el.innerHTML = html;
+}
+
+function renderRows() {
+  const q = document.getElementById("q").value.toLowerCase();
+  const st = document.getElementById("st").value;
+  const shown = ROWS.filter(r => (!st || r[2] === st) && (!q || r.join(" ").toLowerCase().includes(q)));
+  document.getElementById("rows").innerHTML = shown.map(r => `
+    <tr><td><code>${r[0]}</code></td><td>${r[1]}</td><td><span class="badge ${r[2]}">${r[2]}</span></td><td>${r[3]}</td><td>${r[4]}</td><td>${r[5]}</td><td>${r[6]}</td></tr>`).join("");
+  document.getElementById("count").textContent = `${shown.length} of ${ROWS.length} inventory rows shown. The inventory lists the files checked, not every repo file.`;
+}
+
+document.getElementById("q").addEventListener("input", renderRows);
+document.getElementById("st").addEventListener("change", renderRows);
+renderReadiness(); renderTimeline(); renderRows();
+</script>
+</body>
+</html>
