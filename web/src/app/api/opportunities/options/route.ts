@@ -1,7 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import { getSnapshot } from "../../../../lib/services/market.ts";
-import { evaluateOptionsOpportunity } from "../../../../lib/engine/opportunityEngine.ts";
+import { evaluateVerifiedOptions } from "../../../../lib/services/optionLegGuard.ts";
 import { isUnderlyingId, getUnderlyingInstrument, ALL_UNDERLYINGS } from "../../../../lib/services/instrumentRegistry.ts";
 import { recordSignalAudit, hashSnapshotInputs } from "../../../../lib/services/signalAuditStore.ts";
 
@@ -16,7 +16,7 @@ export async function GET(request: Request) {
     const underlyingLabel = inst?.symbol ?? raw.toUpperCase();
 
     const snapshot = await getSnapshot(raw);
-    const result = evaluateOptionsOpportunity(snapshot, underlyingLabel);
+    const result = evaluateVerifiedOptions(snapshot, underlyingLabel);
     const top = result.topOpportunities[0];
 
     try {

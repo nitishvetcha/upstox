@@ -2,7 +2,8 @@
 // instead of blocking HTTP requests on 10-underlying snapshots + full equity scans.
 import { getCachedSnapshot, getSnapshot } from "./market.ts";
 import { ALL_UNDERLYINGS, INDICES, INSTRUMENTS, COMMODITY_IDS, COMMODITIES } from "./instrumentRegistry.ts";
-import { evaluateOptionsOpportunity, type OptionsOpportunityResult } from "../engine/opportunityEngine.ts";
+import { type OptionsOpportunityResult } from "../engine/opportunityEngine.ts";
+import { evaluateVerifiedOptions } from "./optionLegGuard.ts";
 import { scanStocks, STOCK_OPPORTUNITY_VERSION, type StockOpportunityResult } from "../engine/stockOpportunityEngine.ts";
 import { commodityMarketStatus } from "../time.ts";
 
@@ -102,7 +103,7 @@ async function computeOpportunitiesFresh(deps: OpportunitiesDeps = {}): Promise<
     ...commSnaps.map((r, k) => ({ r, sym: COMMODITIES[activeCommodities[k]].symbol })),
   ];
   const indexOptions = allSnaps.flatMap(({ r, sym }) =>
-    r.status === "fulfilled" ? [evaluateOptionsOpportunity(r.value, sym, now)] : [],
+    r.status === "fulfilled" ? [evaluateVerifiedOptions(r.value, sym, now)] : [],
   );
   const failedIndices = allSnaps.flatMap(({ r, sym }) =>
     r.status === "rejected" ? [`${sym}: ${(r.reason as Error)?.message ?? "failed"}`] : [],
@@ -136,9 +137,9 @@ export async function computeAlternativeScenario(symbol: string): Promise<Option
   const snap = await getSnapshot(id).catch(() => null);
   if (!snap) return null;
   const now = new Date();
-  const primary = evaluateOptionsOpportunity(snap, symbol, now);
+  const primary = evaluateVerifiedOptions(snap, symbol, now);
   const counterType: "CE" | "PE" = primary.marketDirection === "BEARISH" ? "CE" : "PE";
-  const counter = evaluateOptionsOpportunity(snap, symbol, now, counterType);
+  const counter = evaluateVerifiedOptions(snap, symbol, now, counterType);
   counter.isAlternativeScenario = true;
   return counter;
 }
@@ -187,7 +188,7 @@ export async function getOpportunitiesSWR(req: OpportunitiesRequest = {}): Promi
   const partialSnaps = wanted.filter((x): x is { snap: NonNullable<ReturnType<typeof getCachedSnapshot>>; sym: string } => x.snap !== null);
   const failedIndices = wanted.filter((x) => x.snap === null).map((x) => `${x.sym}: not loaded yet`);
 
-  const indexOptions = partialSnaps.map(({ snap, sym }) => evaluateOptionsOpportunity(snap, sym, now));
+  const indexOptions = partialSnaps.map(({ snap, sym }) => evaluateVerifiedOptions(snap, sym, now));
 
   return {
     indexOptions,

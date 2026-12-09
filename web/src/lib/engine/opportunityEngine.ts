@@ -687,9 +687,7 @@ export function evaluateOptionsOpportunity(
 
   // Chain Greeks/IV carry no timestamp and are unverified unless the chain itself is verified LIVE (options-audit-1).
   // Until then they must not influence filtering, targets, scores or ordering: those terms become neutral.
-  const chainAnalyticsVerified = s.optionPriceVerification
-    ? s.optionPriceVerification.chainAnalytics === "CHAIN_ANALYTICS_VERIFIED_BOUNDED"
-    : dq.optionChain === "LIVE";
+  const chainAnalyticsVerified = s.optionPriceVerification?.chainAnalytics === "CHAIN_ANALYTICS_VERIFIED_BOUNDED";
   if (!chainAnalyticsVerified) whyReasons.push("⚠ Chain analytics unverified: OI/volume surface is diagnostic only");
 
   const expiryYears = s.expiry ? calculateExpiryYears(s.expiry, now) : null;
@@ -706,9 +704,8 @@ export function evaluateOptionsOpportunity(
 
   for (const row of sideways ? [] : candidates) {
     const q = type === "CE" ? row.call : row.put;
-    const legacyVerifiedFixture = !s.optionPriceVerification && dq.optionChain === "LIVE";
-    const greeksUsable = legacyVerifiedFixture || q.greeksProvenance === "INDEPENDENTLY_DERIVED" || q.greeksProvenance === "VERIFIED";
-    const ivUsable = legacyVerifiedFixture || q.ivProvenance === "INDEPENDENTLY_DERIVED" || q.ivProvenance === "VERIFIED";
+    const greeksUsable = q.greeksProvenance === "INDEPENDENTLY_DERIVED" || q.greeksProvenance === "VERIFIED";
+    const ivUsable = q.ivProvenance === "INDEPENDENTLY_DERIVED" || q.ivProvenance === "VERIFIED";
     const sp = calcSpreadPct(q.bid, q.ask);
     const rawDelta = typeof q.delta === "number" && Number.isFinite(q.delta) ? q.delta : null;
 
@@ -1041,8 +1038,7 @@ export function evaluateOptionsOpportunity(
       // Wider spreads with enough short premium are preferable to the nearest available strike.
       const longQ = type === "CE" ? longCandidateRow.call : longCandidateRow.put;
       // Guard: when long leg greeks are verified (LIVE chain), require a finite delta — same rule as single-leg rejection.
-      const longLegLegacyVerified = !s.optionPriceVerification && dq.optionChain === "LIVE";
-      const longLegGreeksVerified = longLegLegacyVerified || longQ.greeksProvenance === "INDEPENDENTLY_DERIVED" || longQ.greeksProvenance === "VERIFIED";
+      const longLegGreeksVerified = longQ.greeksProvenance === "INDEPENDENTLY_DERIVED" || longQ.greeksProvenance === "VERIFIED";
       const longRawDelta = typeof longQ.delta === "number" && Number.isFinite(longQ.delta) ? longQ.delta : null;
       const longLegDeltaValid = !longLegGreeksVerified || longRawDelta !== null;
       const longAsk = longQ.ask;
@@ -1081,12 +1077,11 @@ export function evaluateOptionsOpportunity(
         if (spreadRes.success && spreadRes.payoff) {
           const spPayoff = spreadRes.payoff;
           if (spPayoff.grossRewardToRisk >= FILTERS.minRr) {
-            const legacyVerified = !s.optionPriceVerification && dq.optionChain === "LIVE";
-            const longGreeksUsable = legacyVerified || longQuote.greeksProvenance === "INDEPENDENTLY_DERIVED" || longQuote.greeksProvenance === "VERIFIED";
-            const shortGreeksUsable = legacyVerified || shortQuote.greeksProvenance === "INDEPENDENTLY_DERIVED" || shortQuote.greeksProvenance === "VERIFIED";
+            const longGreeksUsable = longQuote.greeksProvenance === "INDEPENDENTLY_DERIVED" || longQuote.greeksProvenance === "VERIFIED";
+            const shortGreeksUsable = shortQuote.greeksProvenance === "INDEPENDENTLY_DERIVED" || shortQuote.greeksProvenance === "VERIFIED";
             const spreadGreeksUsable = longGreeksUsable && shortGreeksUsable;
-            const longIvUsable = legacyVerified || longQuote.ivProvenance === "INDEPENDENTLY_DERIVED" || longQuote.ivProvenance === "VERIFIED";
-            const shortIvUsable = legacyVerified || shortQuote.ivProvenance === "INDEPENDENTLY_DERIVED" || shortQuote.ivProvenance === "VERIFIED";
+            const longIvUsable = longQuote.ivProvenance === "INDEPENDENTLY_DERIVED" || longQuote.ivProvenance === "VERIFIED";
+            const shortIvUsable = shortQuote.ivProvenance === "INDEPENDENTLY_DERIVED" || shortQuote.ivProvenance === "VERIFIED";
             const spreadIvUsable = longIvUsable && shortIvUsable;
 
             const dirBase = clamp(Math.round((m.total / 100) * WEIGHTS.underlying_direction), 0, WEIGHTS.underlying_direction);

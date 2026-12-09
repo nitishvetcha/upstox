@@ -21,6 +21,9 @@ import { AutoRefreshControl } from "@/components/AutoRefreshControl";
 import { NotificationControl } from "@/components/NotificationControl";
 import { CircuitBreakerBanner } from "@/components/CircuitBreakerBanner";
 import { CopyOrderSlipButton } from "@/components/CopyOrderSlipButton";
+import {
+  maxEntryForNetRr, minutesToSessionCutoff, quoteAgeSeconds, QUOTE_STALE_SECONDS, sessionCutoffLabel, spreadQuality, MIN_NET_RR,
+} from "@/lib/options/manualExecution";
 import { OptionPayoffVisualizer } from "@/components/OptionPayoffVisualizer";
 import { PositionSizeCalculator } from "@/components/PositionSizeCalculator";
 import { summarizeSources } from "@/lib/provenanceDisplay";
@@ -256,7 +259,7 @@ function EngineGovernanceBanner() {
     { name: "Intraday Stocks", status: "PAPER EVALUATION", tone: "border-sky-700/60 bg-sky-950/30 text-sky-300", desc: "1.5% max-risk structural stops, real volume/VWAP validation. Forward paper tracking." },
     { name: "Long-Term Bluechips", status: "FUNDAMENTAL RESEARCH", tone: "border-teal-700/60 bg-teal-950/30 text-teal-300", desc: "Quality balance sheet screener (ROCE > 15%, ROE > 15%, low D/E, moat analysis)." },
     { name: "Strategy 11.4", status: "FROZEN BENCHMARK", tone: "border-zinc-700 bg-zinc-900 text-zinc-400", desc: "SHA-256 byte-for-byte immutable historical baseline; not the unified pick engine." },
-    { name: "Swing Stocks", status: "ACTIVE — SWING-V1 MODE B (₹10k)", tone: "border-emerald-700/60 bg-emerald-950/30 text-emerald-300", desc: "Daily EOD delivery swing engine (₹10k / 1 position / 15-day cap, +1.5R BE, 2.5x target)." },
+    { name: "Swing Stocks", status: "ACTIVE — SWING-V1 MODE B (₹10k)", tone: "border-emerald-700/60 bg-emerald-950/30 text-emerald-300", desc: "Only actionable swing source: Today's Swing Pick (Swing-V1 Mode B, ₹10k / 1 position / 15-day cap). The legacy swing scanner is research-only." },
   ];
 
   return (
@@ -550,6 +553,10 @@ function StockCard({ stock, rank, horizon = "INTRADAY" }: { stock: StockOpportun
 
 // ── Options recommendation card ───────────────────────────────────────────────
 
+function signedRupees(v: number): string {
+  return `${v < 0 ? "−" : "+"}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`;
+}
+
 function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scoreBands }: {
   contract: ContractOpportunity;
   snapshotSource: string;
@@ -587,6 +594,23 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
   // Strictly fail-closed: NO fallback to contract.entry for multi-leg spreads
   const effectiveCapitalUnit = isMultiLeg ? contract.netDebit! : contract.ltp;
   const displayNetDebit = isMultiLeg ? contract.netDebit! : null;
+
+  // Manual execution (single-leg): the highest entry that still clears 1.5x net after costs, net rupees after costs,
+  // quote age and time left to the session square-off. Costs are the engine's post-cost schedule at this lot size.
+  const now = new Date();
+  const costsPerLot = contract.estimatedValues?.transactionCosts.totalCosts ?? null;
+  const maxEntry = !isMultiLeg && lotSize != null && costsPerLot != null
+    ? maxEntryForNetRr({ target1: contract.target1, stop: contract.stop, lotSize, costs: costsPerLot })
+    : null;
+  const liveNow = contract.liveLtp ?? contract.independentQuoteLtp ?? contract.ltp;
+  const doNotChase = maxEntry != null && liveNow > maxEntry;
+  const netAtT1 = !isMultiLeg && lotSize != null ? (contract.estimatedValues?.netProfitTarget1PerLot ?? null) : null;
+  const netRiskLot = !isMultiLeg && lotSize != null ? (contract.estimatedValues?.netRiskPerLot ?? null) : null;
+  const quoteAge = quoteAgeSeconds(contract.lastTradeTime, now);
+  const quoteStale = quoteAge != null && quoteAge > QUOTE_STALE_SECONDS;
+  const cutoffMinutes = minutesToSessionCutoff(now, contract.underlying);
+  const spreadTier = spreadQuality(contract.spreadPct);
+  const blockedBy = actionable ? null : (contract.gradeReasons?.[0] ?? `grade ${grade}`);
 
   return (
     <article className={actionable ? (isBullish ? tw.cardLong : tw.cardShort) : tw.card}>
@@ -638,6 +662,35 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
         <Kv label="Max loss (1 lot)" value={fmt(contract.maxLoss)} />
         <Kv label="Capital (1 lot)" value={lotSize != null ? fmt(r2(effectiveCapitalUnit * lotSize)) : "—"} />
         <Kv label="Breakeven" value={fmt(contract.breakeven)} />
+      </div>
+
+      {/* Manual execution panel: visible without expanding. Net rupees are after the 2026 cost schedule and the engine's spread slippage. */}
+      <div className="mt-2.5 rounded-lg border border-zinc-800 bg-zinc-950/60 p-2.5 text-xs">
+        <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+          <span className="font-semibold text-zinc-300">Manual execution</span>
+          {doNotChase && <span className={tw.pill("red")}>DO NOT CHASE above {fmt(maxEntry)}</span>}
+          {blockedBy ? <span className={tw.pill("zinc")}>BLOCKED: {blockedBy}</span> : <span className={tw.pill("green")}>PASSED gates</span>}
+          {spreadTier && (
+            <span className={tw.pill(spreadTier === "TIGHT" ? "green" : spreadTier === "MODERATE" ? "amber" : "red")}>
+              Spread {spreadTier.toLowerCase()}{contract.spreadPct != null ? ` ${contract.spreadPct.toFixed(2)}%` : ""}
+            </span>
+          )}
+          <span className={tw.pill(quoteStale ? "red" : quoteAge != null ? "sky" : "zinc")}>
+            {quoteAge != null ? `Live: ${Math.round(quoteAge)}s ago${quoteStale ? " (STALE)" : ""}` : "Quote age unknown"}
+          </span>
+          {!isMultiLeg && (
+            <span className={tw.pill(cutoffMinutes <= 30 ? "amber" : "zinc")}>
+              {cutoffMinutes} min to {sessionCutoffLabel(contract.underlying)}
+            </span>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          <Kv label={`Max entry (≥${MIN_NET_RR}× net R:R)`} value={maxEntry != null ? fmt(maxEntry) : "—"} />
+          <Kv label="Live LTP vs max" value={maxEntry != null ? `${fmt(liveNow)} vs ${fmt(maxEntry)}` : "—"} />
+          <Kv label="Net ₹ at target 1 (1 lot)" value={netAtT1 != null ? signedRupees(netAtT1) : "—"} />
+          <Kv label="Net ₹ at stop (1 lot)" value={netRiskLot != null ? signedRupees(-netRiskLot) : "—"} />
+        </div>
+        {lotSize == null && <p className="mt-1.5 text-[11px] text-amber-300">Lot size unknown: net ₹ and order slip are unavailable.</p>}
       </div>
 
       <details className="mt-2.5">
@@ -869,10 +922,14 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
           <SavePickButton pick={pickFromContract({ ...contract, snapshotSource })} />
         )}
         <CopyOrderSlipButton
+          disabled={lotSize == null}
+          disabledReason="Lot size unknown: order slip disabled rather than guessing a quantity"
           slipText={
-            isMultiLeg
-              ? `ORDER: LIMIT ONLY (DO NOT USE MARKET ORDER) | ${stratLabel} ${contract.underlying} ${contract.expiry} | Net Debit: ₹${numText(effectiveCapitalUnit)} | SL: ₹${numText(contract.stop)} | T1: ₹${numText(contract.target1)} | T2: ₹${numText(contract.target2)} | Lot: ${lotSize ?? 65} | ⏱️ TIME-STOP: Exit after 45-60m if stagnant (Theta Guard)`
-              : `ORDER: LIMIT ONLY (NO MARKET ORDER) | BUY ${contract.underlying} ${contract.strike} ${contract.optionType} | LIMIT PRICE: ₹${numText(contract.entry)} (Entry Range: ₹${numText(contract.entryLow)} - ₹${numText(contract.entryHigh)}) | SL: ₹${numText(contract.stop)} | T1: ₹${numText(contract.target1)} | T2: ₹${numText(contract.target2)} | Lot: ${lotSize ?? 65} | ⏱️ TIME-STOP: Exit after 45-60m if T1 not reached (Theta Guard)`
+            lotSize == null
+              ? ""
+              : isMultiLeg
+              ? `ORDER: LIMIT ONLY (DO NOT USE MARKET ORDER) | ${stratLabel} ${contract.underlying} ${contract.expiry} | Net Debit: ₹${numText(effectiveCapitalUnit)} | SL: ₹${numText(contract.stop)} | T1: ₹${numText(contract.target1)} | T2: ₹${numText(contract.target2)} | Lot: ${lotSize} | ⏱️ TIME-STOP: Exit after 45-60m if stagnant (Theta Guard)`
+              : `ORDER: LIMIT ONLY (NO MARKET ORDER) | BUY ${contract.underlying} ${contract.strike} ${contract.optionType} | LIMIT PRICE: ₹${numText(contract.entry)} (Entry Range: ₹${numText(contract.entryLow)} - ₹${numText(contract.entryHigh)}) | MAX ENTRY (do not chase): ₹${maxEntry != null ? numText(maxEntry) : "n/a"} | SL: ₹${numText(contract.stop)} | T1: ₹${numText(contract.target1)} | T2: ₹${numText(contract.target2)} | Lot: ${lotSize} | NET ₹ @T1: ${netAtT1 != null ? signedRupees(netAtT1) : "n/a"} | NET ₹ @SL: ${netRiskLot != null ? signedRupees(-netRiskLot) : "n/a"} | ⏱️ TIME-STOP: Exit after 45-60m if T1 not reached (Theta Guard)`
           }
         />
         <a
@@ -1376,13 +1433,18 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
       {/* ── TradingView Quick Links Bar ── */}
       <TradingViewQuickBar />
 
-      <DecisionFunnel
-        options={indexOptions}
-        stockScans={[
-          { label: "Intraday stocks", result: intradayResult },
-          { label: "Swing stocks", result: swingResult },
-        ]}
-      />
+      <details className="rounded-xl border border-zinc-800 bg-zinc-950/50 p-3">
+        <summary className="cursor-pointer text-sm font-semibold text-zinc-300 hover:text-white">Decision funnel (diagnostics)</summary>
+        <div className="mt-3">
+        <DecisionFunnel
+          options={indexOptions}
+          stockScans={[
+            { label: "Intraday stocks", result: intradayResult },
+            { label: "Swing stocks", result: swingResult },
+          ]}
+        />
+        </div>
+      </details>
 
       {failedIndices.map((f) => (
         <p key={f} className="text-xs text-red-400">Could not load {f}</p>
@@ -1391,78 +1453,88 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
       {/* ── A. STOCK RECOMMENDATIONS ───────────────────────────────────── */}
       <Section id="sec-stocks" title="A. Stock Recommendations" tone="text-zinc-100">
 
-        <SubSection title="Intraday Stocks" tone="text-zinc-300">
-          <p className="mb-2 text-xs text-zinc-500">
-            {intradayResult.stocksScanned} scanned ({intradayResult.universe}) · {intradayResult.stocksAvailable} with data · {intradayEligible.length} eligible · {intradayResult.topOpportunities.length - intradayEligible.length} rejected in top results · freshness: {intradayResult.freshness}
-          </p>
-          <details className="mb-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3 text-xs">
-            <summary className="cursor-pointer">
-              <span className={tw.pill("green")}>LIVE SCANNER</span>{" "}
-              <span className={tw.pill("sky")}>PAPER TRACKING</span>{" "}
-              <span className="font-semibold text-zinc-200">Strategy v1 — Intraday Momentum</span>
-            </summary>
-            <p className="mt-2 text-zinc-300">
-              Live multi-factor scanning: 20-day high/low breakout, relative strength vs NIFTY index, day range position, and volume expansion.
-            </p>
-            <p className="mt-1 text-zinc-500 text-[11px]">
-              Forward paper evaluation active (<strong className="text-zinc-400">intraday-eval-1</strong>) · Manual review only · Historical replay reference: <span className="font-mono text-zinc-400">PF 0.69 / negative after trading costs</span>.
-            </p>
-          </details>
-
-          <SectorMatrixWidget matrix={intradayResult.sectorMatrix} />
-
-          {intradayLong.length > 0 || intradayShort.length > 0 ? (
-            <>
-              {intradayLong.length > 0 && (
-                <div className="mb-4">
-                  <p className="mb-2 text-xs font-semibold text-green-400">LONG — {intradayLong.length} stock{intradayLong.length > 1 ? "s" : ""}</p>
-                  <div className="grid gap-3 md:grid-cols-2">
-                    {intradayLong.map((s, i) => <StockCard key={`${s.symbol}-${i}`} stock={s} rank={i + 1} horizon="INTRADAY" />)}
-                  </div>
-                </div>
-              )}
-              {intradayShort.length > 0 && (
-                <div>
-                  <p className="mb-2 text-xs font-semibold text-red-400">SHORT — {intradayShort.length} stock{intradayShort.length > 1 ? "s" : ""}</p>
-                  <div className="grid gap-3 md:grid-cols-2">
-                    {intradayShort.map((s, i) => <StockCard key={`${s.symbol}-${i}`} stock={s} rank={i + 1} horizon="INTRADAY" />)}
-                  </div>
-                </div>
-              )}
-            </>
-          ) : (
-            <Empty msg="No eligible intraday stock candidates right now." reason={intradayResult.noOpportunityReason ?? (intradayResult.topOpportunities.length > 0 ? "The highest-scoring candidates failed mandatory grade or data-quality gates. See Rejected & No-Trade Details." : null)} />
-          )}
-        </SubSection>
-
         <div className="mb-4">
           <TodaySwingPickCard />
         </div>
 
-        <SubSection title="Swing Stocks" tone="text-zinc-300">
-          {swingLong.length > 0 || swingShort.length > 0 ? (
-            <>
-              {swingLong.length > 0 && (
-                <div className="mb-4">
-                  <p className="mb-2 text-xs font-semibold text-green-400">LONG — {swingLong.length} stock{swingLong.length > 1 ? "s" : ""}</p>
-                  <div className="grid gap-3 md:grid-cols-2">
-                    {swingLong.map((s, i) => <StockCard key={`${s.symbol}-${i}`} stock={s} rank={i + 1} horizon="SWING" />)}
+        <details id="sec-research" className="mt-4 rounded-xl border border-zinc-800 bg-zinc-950/40 p-3">
+          <summary className="cursor-pointer text-sm font-semibold text-zinc-300 hover:text-white">
+            Research / Shadow Scanners
+            <span className="ml-2 text-xs font-normal text-zinc-500">not actionable: negative after costs or unvalidated</span>
+          </summary>
+          <p className="mb-3 mt-2 text-xs text-zinc-500">
+            Shown for research only. The intraday scanner is negative after trading costs (historical PF 0.69), and the legacy swing scanner is not the swing engine. Neither list feeds the actionable picks above.
+          </p>
+          <SubSection title="Intraday Stocks" tone="text-zinc-300">
+            <p className="mb-2 text-xs text-zinc-500">
+              {intradayResult.stocksScanned} scanned ({intradayResult.universe}) · {intradayResult.stocksAvailable} with data · {intradayEligible.length} eligible · {intradayResult.topOpportunities.length - intradayEligible.length} rejected in top results · freshness: {intradayResult.freshness}
+            </p>
+            <details className="mb-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3 text-xs">
+              <summary className="cursor-pointer">
+                <span className={tw.pill("green")}>LIVE SCANNER</span>{" "}
+                <span className={tw.pill("sky")}>PAPER TRACKING</span>{" "}
+                <span className="font-semibold text-zinc-200">Strategy v1 — Intraday Momentum</span>
+              </summary>
+              <p className="mt-2 text-zinc-300">
+                Live multi-factor scanning: 20-day high/low breakout, relative strength vs NIFTY index, day range position, and volume expansion.
+              </p>
+              <p className="mt-1 text-zinc-500 text-[11px]">
+                Forward paper evaluation active (<strong className="text-zinc-400">intraday-eval-1</strong>) · Manual review only · Historical replay reference: <span className="font-mono text-zinc-400">PF 0.69 / negative after trading costs</span>.
+              </p>
+            </details>
+  
+            <SectorMatrixWidget matrix={intradayResult.sectorMatrix} />
+  
+            {intradayLong.length > 0 || intradayShort.length > 0 ? (
+              <>
+                {intradayLong.length > 0 && (
+                  <div className="mb-4">
+                    <p className="mb-2 text-xs font-semibold text-green-400">LONG — {intradayLong.length} stock{intradayLong.length > 1 ? "s" : ""}</p>
+                    <div className="grid gap-3 md:grid-cols-2">
+                      {intradayLong.map((s, i) => <StockCard key={`${s.symbol}-${i}`} stock={s} rank={i + 1} horizon="INTRADAY" />)}
+                    </div>
                   </div>
-                </div>
-              )}
-              {swingShort.length > 0 && (
-                <div>
-                  <p className="mb-2 text-xs font-semibold text-red-400">SHORT — {swingShort.length} stock{swingShort.length > 1 ? "s" : ""}</p>
-                  <div className="grid gap-3 md:grid-cols-2">
-                    {swingShort.map((s, i) => <StockCard key={`${s.symbol}-${i}`} stock={s} rank={i + 1} horizon="SWING" />)}
+                )}
+                {intradayShort.length > 0 && (
+                  <div>
+                    <p className="mb-2 text-xs font-semibold text-red-400">SHORT — {intradayShort.length} stock{intradayShort.length > 1 ? "s" : ""}</p>
+                    <div className="grid gap-3 md:grid-cols-2">
+                      {intradayShort.map((s, i) => <StockCard key={`${s.symbol}-${i}`} stock={s} rank={i + 1} horizon="INTRADAY" />)}
+                    </div>
                   </div>
-                </div>
-              )}
-            </>
-          ) : (
-            <Empty msg="No eligible swing stock candidates right now." reason={swingResult.noOpportunityReason ?? (swingResult.topOpportunities.length > 0 ? "The highest-scoring candidates are observation-only or rejected. See Rejected & No-Trade Details." : null)} />
-          )}
-        </SubSection>
+                )}
+              </>
+            ) : (
+              <Empty msg="No eligible intraday stock candidates right now." reason={intradayResult.noOpportunityReason ?? (intradayResult.topOpportunities.length > 0 ? "The highest-scoring candidates failed mandatory grade or data-quality gates. See Rejected & No-Trade Details." : null)} />
+            )}
+          </SubSection>
+  
+            <SubSection title="Swing Stocks" tone="text-zinc-300">
+            {swingLong.length > 0 || swingShort.length > 0 ? (
+              <>
+                {swingLong.length > 0 && (
+                  <div className="mb-4">
+                    <p className="mb-2 text-xs font-semibold text-green-400">LONG — {swingLong.length} stock{swingLong.length > 1 ? "s" : ""}</p>
+                    <div className="grid gap-3 md:grid-cols-2">
+                      {swingLong.map((s, i) => <StockCard key={`${s.symbol}-${i}`} stock={s} rank={i + 1} horizon="SWING" />)}
+                    </div>
+                  </div>
+                )}
+                {swingShort.length > 0 && (
+                  <div>
+                    <p className="mb-2 text-xs font-semibold text-red-400">SHORT — {swingShort.length} stock{swingShort.length > 1 ? "s" : ""}</p>
+                    <div className="grid gap-3 md:grid-cols-2">
+                      {swingShort.map((s, i) => <StockCard key={`${s.symbol}-${i}`} stock={s} rank={i + 1} horizon="SWING" />)}
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <Empty msg="No eligible swing stock candidates right now." reason={swingResult.noOpportunityReason ?? (swingResult.topOpportunities.length > 0 ? "The highest-scoring candidates are observation-only or rejected. See Rejected & No-Trade Details." : null)} />
+            )}
+          </SubSection>
+  
+          </details>
 
         <details className="mt-4 text-xs text-zinc-400">
           <summary className="cursor-pointer hover:text-zinc-200">Positional stocks (retired)</summary>

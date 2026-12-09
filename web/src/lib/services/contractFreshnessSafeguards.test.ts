@@ -21,6 +21,17 @@ import { reconcileLedger } from "../paperReport.ts";
 import { analyze } from "../engine/strategy.ts";
 import { STRATEGY_VERSION } from "../journalTypes.ts";
 import { OPTION_QUOTE_LTT_ENABLED } from "./optionContractLTT.ts";
+import { verifiedChainSummary } from "../testFixtures/mockSnapshotTradeInputs.ts";
+
+// A verified live chain that keeps each strike's own timestamp: only contracts with an exchange last-trade time are LIVE.
+function verifiedKeepingRows(s: Snapshot, now: Date): Snapshot {
+  const mark = (q: Quote): Quote =>
+    q.lastTradeTime
+      ? { ...q, contractPriceQuality: "CONTRACT_PRICE_LIVE", ltpConsistent: true, ivProvenance: "INDEPENDENTLY_DERIVED", greeksProvenance: "INDEPENDENTLY_DERIVED" }
+      : q;
+  const chain = s.chain.map((r) => ({ ...r, call: mark(r.call), put: mark(r.put) }));
+  return { ...s, chain, optionPriceVerification: verifiedChainSummary(now.toISOString(), chain.length * 2) };
+}
 
 const TEST_DIR = path.join(process.cwd(), ".test-data", "contract_freshness_test");
 const NOW = new Date("2026-10-06T05:00:00.000Z"); // Tuesday 10:30 IST (market OPEN)
@@ -199,7 +210,7 @@ describe("Phase 1.9 — Contract-Level Freshness Safeguards", () => {
         }),
       ];
 
-      const snap = makeSnapshot(rows, "LIVE");
+      const snap = verifiedKeepingRows(makeSnapshot(rows, "LIVE"), NOW);
       const res = evaluateOptionsOpportunity(snap, "NIFTY", NOW);
 
       const strikeA = res.topOpportunities.find((o) => o.strike === 22000);
@@ -209,12 +220,11 @@ describe("Phase 1.9 — Contract-Level Freshness Safeguards", () => {
       assert.ok(strikeA, "Strike A should be evaluated");
       assert.notEqual(strikeA?.grade, "REJECT", "Fresh strike should not be REJECT");
 
-      // Strike B has null lastTradeTime -> forced REJECT
-      assert.ok(strikeB, "Strike B should be evaluated");
-      assert.equal(strikeB?.grade, "REJECT", "Unverified strike B must be REJECT");
+      // Strike B has null lastTradeTime: rejected before it becomes a candidate, so it is never ranked
+      assert.equal(strikeB, undefined, "Unverified strike B must not be listed as a candidate");
       assert.ok(
-        strikeB?.gradeReasons?.some((r) => r.includes("Contract quote unverified")),
-        "Strike B must state unverified quote reason",
+        res.rejectedContracts.some((r) => r.strike === 22100 && /unverified|unavailable/.test(r.reason)),
+        "Strike B must be rejected with the unverified-quote reason",
       );
     });
 
@@ -229,7 +239,7 @@ describe("Phase 1.9 — Contract-Level Freshness Safeguards", () => {
         }),
       ];
 
-      const snap = makeSnapshot(rows, "LIVE");
+      const snap = verifiedKeepingRows(makeSnapshot(rows, "LIVE"), NOW);
       const res = evaluateOptionsOpportunity(snap, "NIFTY", NOW);
       const contract = res.topOpportunities.find((o) => o.strike === 22000);
 
@@ -326,7 +336,7 @@ describe("Phase 1.9 — Contract-Level Freshness Safeguards", () => {
           lastTradeTime: null, // UNVERIFIED
         }),
       ];
-      const snap = makeSnapshot(rows, "LIVE");
+      const snap = verifiedKeepingRows(makeSnapshot(rows, "LIVE"), NOW);
       const analysis: any = {
         snapshot: snap,
         status: "TRADE",
@@ -602,7 +612,7 @@ describe("Phase 1.9 — Contract-Level Freshness Safeguards", () => {
           lastTradeTime: null, // UNVERIFIED
         }),
       ];
-      const snap = makeSnapshot(rows, "LIVE");
+      const snap = verifiedKeepingRows(makeSnapshot(rows, "LIVE"), NOW);
       const analysis: any = {
         snapshot: snap,
         status: "TRADE",
@@ -658,7 +668,7 @@ describe("Phase 1.9 — Contract-Level Freshness Safeguards", () => {
           volume: 5000,
         }),
       ];
-      const snap = makeSnapshot(rows, "LIVE");
+      const snap = verifiedKeepingRows(makeSnapshot(rows, "LIVE"), NOW);
       const res = evaluateOptionsOpportunity(snap, "NIFTY", NOW);
 
       const inTop = res.topOpportunities.find((o) => o.strike === 22000 && o.optionType === "CE");
@@ -683,7 +693,7 @@ describe("Phase 1.9 — Contract-Level Freshness Safeguards", () => {
             volume: 5000,
           }),
         ];
-        const snap = makeSnapshot(rows, "LIVE");
+        const snap = verifiedKeepingRows(makeSnapshot(rows, "LIVE"), NOW);
         const res = evaluateOptionsOpportunity(snap, "NIFTY", NOW);
 
         const inTop = res.topOpportunities.find((o) => o.strike === 22000 && o.optionType === "CE");
@@ -760,7 +770,7 @@ describe("Phase 1.9 — Contract-Level Freshness Safeguards", () => {
           volume: 5000,
         }),
       ];
-      const snap = makeSnapshot(rows, "LIVE");
+      const snap = verifiedKeepingRows(makeSnapshot(rows, "LIVE"), NOW);
       const res = evaluateOptionsOpportunity(snap, "NIFTY", NOW);
 
       const lowRej = res.rejectedContracts.find((r) => r.strike === 22000 && r.optionType === "CE");
@@ -795,7 +805,7 @@ describe("Phase 1.9 — Contract-Level Freshness Safeguards", () => {
       assert.notEqual(opp?.grade, "C");
 
       // 2. Verified chain: delta is used directly, target scaled by delta (not 0.35)
-      const verifiedSnap = makeSnapshot(rows, "LIVE");
+      const verifiedSnap = verifiedKeepingRows(makeSnapshot(rows, "LIVE"), NOW);
       const resVerified = evaluateOptionsOpportunity(verifiedSnap, "NIFTY", NOW);
       const verifiedOpp = resVerified.topOpportunities.find((o) => o.strike === 22000);
       assert.ok(verifiedOpp);
@@ -817,7 +827,7 @@ describe("Phase 1.9 — Contract-Level Freshness Safeguards", () => {
           ask: 101, // 2% spread
         }),
       ];
-      const snap = makeSnapshot(rows, "LIVE");
+      const snap = verifiedKeepingRows(makeSnapshot(rows, "LIVE"), NOW);
       const analysis = analyze(snap, NOW);
       assert.equal(STRATEGY_VERSION.strategyVersion, "11.4-frozen");
       assert.ok(analysis.candidates.length > 0, "Candidate should be evaluated");
@@ -838,7 +848,7 @@ describe("Phase 1.9 — Contract-Level Freshness Safeguards", () => {
           lastTradeTime: freshLttIso,
         }),
       ];
-      const snap = makeSnapshot(rows, "LIVE");
+      const snap = verifiedKeepingRows(makeSnapshot(rows, "LIVE"), NOW);
       const res = evaluateOptionsOpportunity(snap, "NIFTY", NOW);
 
       const opp = res.topOpportunities.find((o) => o.strike === 22000);
@@ -871,16 +881,20 @@ describe("Phase 1.9 — Contract-Level Freshness Safeguards", () => {
           lastTradeTime: null,
         }),
       ];
-      const snap = makeSnapshot(rows, "LIVE");
+      const snap = verifiedKeepingRows(makeSnapshot(rows, "LIVE"), NOW);
       const res = evaluateOptionsOpportunity(snap, "NIFTY", NOW);
 
       const staleOpp = res.topOpportunities.find((o) => o.strike === 22000);
       assert.ok(staleOpp);
       assert.equal(staleOpp?.grade, "REJECT", "Stale quote must force REJECT");
 
+      // Missing timestamp: rejected before it becomes a candidate
       const missingOpp = res.topOpportunities.find((o) => o.strike === 22100);
-      assert.ok(missingOpp);
-      assert.equal(missingOpp?.grade, "REJECT", "Missing timestamp must force REJECT");
+      assert.equal(missingOpp, undefined, "Missing timestamp must not be listed as a candidate");
+      assert.ok(
+        res.rejectedContracts.some((r) => r.strike === 22100 && /unverified|unavailable/.test(r.reason)),
+        "Missing timestamp must be rejected with the unverified-quote reason",
+      );
     });
 
     it("DV-07: Feature flag OPTION_QUOTE_LTT_ENABLED remains false", () => {

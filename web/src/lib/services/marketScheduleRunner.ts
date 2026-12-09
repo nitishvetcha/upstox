@@ -7,7 +7,7 @@
 
 import { runLiveOpportunityCollection } from "./liveOpportunityCollector.ts";
 import { getSnapshot } from "./market.ts";
-import { evaluateOptionsOpportunity } from "../engine/opportunityEngine.ts";
+import { evaluateVerifiedOptions } from "./optionLegGuard.ts";
 import { scanStocks } from "../engine/stockOpportunityEngine.ts";
 import {
   listTrackedPicks,
@@ -190,8 +190,8 @@ export class MarketScheduleRunner {
       // 1. Run live opportunity discovery across equity indices and stocks
       try {
         const run = await runLiveOpportunityCollection(
-          () => getSnapshot("nifty", undefined, now).then((s) => Promise.resolve(evaluateOptionsOpportunity(s, "NIFTY", now))),
-          () => getSnapshot("banknifty", undefined, now).then((s) => Promise.resolve(evaluateOptionsOpportunity(s, "BANKNIFTY", now))),
+          () => getSnapshot("nifty", undefined, now).then((s) => Promise.resolve(evaluateVerifiedOptions(s, "NIFTY", now))),
+          () => getSnapshot("banknifty", undefined, now).then((s) => Promise.resolve(evaluateVerifiedOptions(s, "BANKNIFTY", now))),
           () => scanStocks("intraday", now),
           now,
           { forceMarketOpen: forceOpen },
@@ -213,7 +213,7 @@ export class MarketScheduleRunner {
         for (const commId of COMMODITY_IDS) {
           try {
             const snap = await getSnapshot(commId, undefined, now);
-            const opp = evaluateOptionsOpportunity(snap, COMMODITIES[commId].symbol, now);
+            const opp = evaluateVerifiedOptions(snap, COMMODITIES[commId].symbol, now);
             totalGenerated += opp.topOpportunities.length;
             for (const top of opp.topOpportunities) {
               if (top.grade === "A" || top.grade === "B") {

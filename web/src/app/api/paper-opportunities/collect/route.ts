@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 // Only runs during OPEN market session with LIVE data. No real orders.
 import { requireOperator } from "../../../../lib/operatorSession.ts";
 import { runLiveOpportunityCollection, saveCollectionRun, listCollectionRuns } from "../../../../lib/services/liveOpportunityCollector.ts";
-import { evaluateOptionsOpportunity } from "../../../../lib/engine/opportunityEngine.ts";
+import { evaluateVerifiedOptions } from "../../../../lib/services/optionLegGuard.ts";
 import { scanStocks } from "../../../../lib/engine/stockOpportunityEngine.ts";
 import { getSnapshot, providerMode } from "../../../../lib/services/market.ts";
 import { verifyCurrentCredentialCached } from "../../../../lib/services/upstoxAuth.ts";
@@ -158,20 +158,20 @@ export async function POST(req: Request) {
     }
 
     const result = await runLiveOpportunityCollection(
-      () => getSnapshot("nifty").then((s) => evaluateOptionsOpportunity(s, "NIFTY")),
-      () => getSnapshot("banknifty").then((s) => evaluateOptionsOpportunity(s, "BANKNIFTY")),
+      () => getSnapshot("nifty").then((s) => evaluateVerifiedOptions(s, "NIFTY")),
+      () => getSnapshot("banknifty").then((s) => evaluateVerifiedOptions(s, "BANKNIFTY")),
       () => scanStocks("intraday"),
       new Date(),
       {
         extraIndexFetchers: [
-          { label: "FINNIFTY", fetch: () => getSnapshot("finnifty").then((s) => evaluateOptionsOpportunity(s, "FINNIFTY")) },
-          { label: "SENSEX", fetch: () => getSnapshot("sensex").then((s) => evaluateOptionsOpportunity(s, "SENSEX")) },
+          { label: "FINNIFTY", fetch: () => getSnapshot("finnifty").then((s) => evaluateVerifiedOptions(s, "FINNIFTY")) },
+          { label: "SENSEX", fetch: () => getSnapshot("sensex").then((s) => evaluateVerifiedOptions(s, "SENSEX")) },
         ],
         commodityFetchers: [
-          { label: "CRUDEOIL", fetch: () => getSnapshot("crudeoil").then((s) => evaluateOptionsOpportunity(s, "CRUDEOIL")) },
-          { label: "NATURALGAS", fetch: () => getSnapshot("naturalgas").then((s) => evaluateOptionsOpportunity(s, "NATURALGAS")) },
-          { label: "GOLDM", fetch: () => getSnapshot("goldm").then((s) => evaluateOptionsOpportunity(s, "GOLDM")) },
-          { label: "SILVERM", fetch: () => getSnapshot("silverm").then((s) => evaluateOptionsOpportunity(s, "SILVERM")) },
+          { label: "CRUDEOIL", fetch: () => getSnapshot("crudeoil").then((s) => evaluateVerifiedOptions(s, "CRUDEOIL")) },
+          { label: "NATURALGAS", fetch: () => getSnapshot("naturalgas").then((s) => evaluateVerifiedOptions(s, "NATURALGAS")) },
+          { label: "GOLDM", fetch: () => getSnapshot("goldm").then((s) => evaluateVerifiedOptions(s, "GOLDM")) },
+          { label: "SILVERM", fetch: () => getSnapshot("silverm").then((s) => evaluateVerifiedOptions(s, "SILVERM")) },
         ],
       },
     );

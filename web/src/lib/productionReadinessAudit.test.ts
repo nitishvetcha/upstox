@@ -21,6 +21,7 @@ import {
   type ResearchRound,
 } from "./research/optionsAuditResearch.ts";
 import { unavailableBreadth } from "./services/breadthService.ts";
+import { withLiveSources } from "./testFixtures/mockSnapshotTradeInputs.ts";
 import { INDEX_CONSTITUENTS } from "./services/breadthConfig.ts";
 import { AUDIT_VERSION } from "./optionsAudit.ts";
 import { STRATEGY_VERSION } from "./journalTypes.ts";
@@ -184,7 +185,7 @@ describe("Production Readiness Audit & Regression Suite (20 scenarios)", () => {
 
   // Scenario 4: Fresh option-chain response with valid mapping and contract data
   it("Scenario 4: When chain is LIVE, valid contracts can achieve tradable grades if score and RR permit", () => {
-    const s = makeSnapshot();
+    const s = withLiveSources(makeSnapshot(), FIXTURE_NOW);
     s.sources.optionChain = { source: "LIVE", provider: "UPSTOX", fetchedAt: FIXTURE_NOW.toISOString() };
     const res = evaluateOptionsOpportunity(s, "NIFTY", FIXTURE_NOW);
     assert.ok(res.topOpportunities.length > 0);

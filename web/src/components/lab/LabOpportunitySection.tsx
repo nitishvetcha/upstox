@@ -1,5 +1,5 @@
 import { listPaperOpportunities, isFixture, type PaperOpportunity } from "@/lib/services/paperOpportunityStore";
-import { isLabProfile, labRuleSummary, profileOf } from "@/lib/lab/profiles";
+import { isLabProfile, isLiveLabProfile, labRuleSummary, profileOf } from "@/lib/lab/profiles";
 import {
   barReadinessLine, breakdownText, latestCheckLine, candleCutoffNote, gradeText, isLabSessionActivity, isWorkingLabSetup, recordBadge,
   scanStatusText, sizingText, type ProfileFilter,
@@ -25,7 +25,11 @@ const MAX_CARDS = 20;
 // prior-day and exec-v1 records stay out of this list.
 export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
   const today = istToday(new Date());
-  const inView = (o: PaperOpportunity) => !isFixture(o) && isLabProfile(profileOf(o)) && (filter === "all" || profileOf(o) === filter);
+  // The All view leaves out live-disabled lanes (lab-scalp-2m); they show only when their own filter is selected.
+  const inView = (o: PaperOpportunity) => {
+    const p = profileOf(o);
+    return !isFixture(o) && isLabProfile(p) && (filter === "all" ? isLiveLabProfile(p) : p === filter);
+  };
   const newestFirst = (list: PaperOpportunity[]) => [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const all = listPaperOpportunities();
   const records = all.filter((o) => inView(o) && isWorkingLabSetup(o, today));

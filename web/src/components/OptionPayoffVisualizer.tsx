@@ -1,6 +1,7 @@
 "use client";
 
-import { useId } from "react";
+// Exact at-expiry payoff for a single-leg long option, per lot, before costs.
+// Hidden (returns null) for spreads and when the lot size or premium is unknown: no stylized curve, no guessed lot size.
 
 interface OptionPayoffVisualizerProps {
   strategyType: "LONG_CALL" | "LONG_PUT" | "BULL_CALL_SPREAD" | "BEAR_PUT_SPREAD" | string;
@@ -21,107 +22,91 @@ interface OptionPayoffVisualizerProps {
   iv?: number | null;
 }
 
+const W = 320;
+const H = 100;
+const PAD = 8;
+
 export function OptionPayoffVisualizer({
   strategyType,
+  strike,
   entry,
   target1,
   target2,
   breakeven,
   maxLoss,
-  lotSize = 65,
-  delta,
+  lotSize,
   theta,
+  delta,
   gamma,
   vega,
   iv,
 }: OptionPayoffVisualizerProps) {
-  const gradientId = useId();
-  const lot = lotSize ?? 65;
-  const isCall = strategyType === "LONG_CALL" || strategyType === "BULL_CALL_SPREAD";
-  const isSpread = strategyType === "BULL_CALL_SPREAD" || strategyType === "BEAR_PUT_SPREAD";
+  const isSingleLong = strategyType === "LONG_CALL" || strategyType === "LONG_PUT";
+  const exact = isSingleLong && lotSize != null && lotSize > 0 && Number.isFinite(strike) && Number.isFinite(entry) && entry > 0;
+  if (!exact) return null;
+  const lot = lotSize;
+  const isCall = strategyType === "LONG_CALL";
 
-  // Calculate rupee risk and reward per lot
+  // Payoff per lot at expiry: intrinsic value minus the premium paid.
+  const pnlAt = (spot: number) => ((isCall ? Math.max(0, spot - strike) : Math.max(0, strike - spot)) - entry) * lot;
+
+  // Span the strike with room for the targets and breakeven.
+  const span = Math.max(Math.abs(target2 - strike), Math.abs(breakeven - strike), strike * 0.01) * 1.5;
+  const xLo = strike - span;
+  const xHi = strike + span;
+  const pts: [number, number][] = [[xLo, pnlAt(xLo)], [strike, pnlAt(strike)], [xHi, pnlAt(xHi)]];
+  const vals = pts.map((p) => p[1]).concat(0);
+  const yMin = Math.min(...vals);
+  const yMax = Math.max(...vals);
+  const xToSvg = (x: number) => PAD + ((x - xLo) / (xHi - xLo)) * (W - 2 * PAD);
+  const yToSvg = (v: number) => (yMax === yMin ? H / 2 : PAD + ((yMax - v) / (yMax - yMin)) * (H - 2 * PAD));
+  const pathD = pts.map(([x, v], i) => `${i === 0 ? "M" : "L"} ${xToSvg(x).toFixed(1)} ${yToSvg(v).toFixed(1)}`).join(" ");
+  const zeroY = yToSvg(0);
+
+  const fmtRs = (v: number) => `${v < 0 ? "−" : "+"}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`;
   const riskPerLot = Math.round(maxLoss * lot);
-  const rewardT1PerLot = Math.round(Math.abs(target1 - entry) * lot);
-  const rewardT2PerLot = Math.round(Math.abs(target2 - entry) * lot);
+  const t1PerLot = Math.round((target1 - entry) * lot);
+  const t2PerLot = Math.round((target2 - entry) * lot);
   const thetaPerLotDay = theta != null ? Math.round(theta * lot) : null;
-
-  // SVG coordinates for a clean stylized payoff curve
-  // ViewBox: 0 0 320 100, zero line at y = 60
-  const zeroY = 60;
-  const pathD = isCall
-    ? isSpread
-      ? "M 15 80 L 120 80 L 220 30 L 305 30" // Bull call spread: flat loss, slope up, flat capped profit
-      : "M 15 80 L 120 80 L 305 15"         // Long call: flat loss below strike, linear up
-    : isSpread
-      ? "M 15 30 L 100 30 L 200 80 L 305 80" // Bear put spread
-      : "M 15 15 L 200 80 L 305 80";        // Long put
 
   return (
     <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2">
         <div className="flex items-center gap-2">
-          <span className="font-semibold text-zinc-200">Interactive Payoff &amp; Greeks Profile</span>
-          <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-mono text-zinc-400">
-            {lot} units/lot
-          </span>
+          <span className="font-semibold text-zinc-200">At-expiry payoff (per lot, before costs)</span>
+          <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-mono text-zinc-400">{lot} units/lot</span>
         </div>
         <div className="text-[11px] text-zinc-400">
           Breakeven: <span className="font-mono text-emerald-400">₹{breakeven.toFixed(2)}</span>
         </div>
       </div>
 
-      {/* Stylized Payoff SVG Graph */}
       <div className="relative mt-2 h-20 w-full overflow-hidden rounded bg-zinc-900/50">
-        <svg viewBox="0 0 320 100" className="h-full w-full" preserveAspectRatio="none">
-          <defs>
-            <linearGradient id={gradientId} x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stopColor="#10b981" stopOpacity="0.3" />
-              <stop offset="100%" stopColor="#ef4444" stopOpacity="0.1" />
-            </linearGradient>
-          </defs>
-
-          {/* Zero baseline */}
-          <line x1="0" y1={zeroY} x2="320" y2={zeroY} stroke="#3f3f46" strokeDasharray="3 3" strokeWidth="1" />
-          <text x="5" y={zeroY - 4} fill="#71717a" fontSize="8" fontFamily="monospace">PROFIT</text>
-          <text x="5" y={zeroY + 11} fill="#71717a" fontSize="8" fontFamily="monospace">LOSS</text>
-
-          {/* Payoff line */}
-          <path d={pathD} fill="none" stroke="#34d399" strokeWidth="2.5" strokeLinecap="round" />
-
-          {/* Target 1 marker */}
-          <circle cx={isCall ? 240 : 80} cy={isCall ? 32 : 32} r="3" fill="#10b981" />
-          <text x={isCall ? 245 : 85} y={28} fill="#34d399" fontSize="8" fontFamily="monospace">T1 Target</text>
-
-          {/* Stop-loss marker */}
-          <circle cx={isCall ? 100 : 220} cy={75} r="3" fill="#ef4444" />
-          <text x={isCall ? 70 : 225} y={85} fill="#f87171" fontSize="8" fontFamily="monospace">SL Stop</text>
+        <svg viewBox={`0 0 ${W} ${H}`} className="h-full w-full" preserveAspectRatio="none" role="img" aria-label="Payoff at expiry per lot">
+          <line x1="0" y1={zeroY} x2={W} y2={zeroY} stroke="#3f3f46" strokeDasharray="3 3" strokeWidth="1" />
+          <path d={pathD} fill="none" stroke="#34d399" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </div>
 
-      {/* Risk / Reward Metrics Grid */}
       <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <div className="rounded bg-zinc-900 px-2 py-1">
-          <div className="text-[10px] text-zinc-500">Max Risk / Lot</div>
-          <div className="mt-0.5 font-mono text-xs font-semibold text-red-400">−₹{riskPerLot.toLocaleString("en-IN")}</div>
+          <div className="text-[10px] text-zinc-500">Max risk / lot</div>
+          <div className="mt-0.5 font-mono text-xs font-semibold text-red-400">{fmtRs(-riskPerLot)}</div>
         </div>
         <div className="rounded bg-zinc-900 px-2 py-1">
-          <div className="text-[10px] text-zinc-500">Target 1 Gain / Lot</div>
-          <div className="mt-0.5 font-mono text-xs font-semibold text-emerald-400">+₹{rewardT1PerLot.toLocaleString("en-IN")}</div>
+          <div className="text-[10px] text-zinc-500">Target 1 gain / lot</div>
+          <div className="mt-0.5 font-mono text-xs font-semibold text-emerald-400">{fmtRs(t1PerLot)}</div>
         </div>
         <div className="rounded bg-zinc-900 px-2 py-1">
-          <div className="text-[10px] text-zinc-500">Target 2 Gain / Lot</div>
-          <div className="mt-0.5 font-mono text-xs font-semibold text-teal-400">+₹{rewardT2PerLot.toLocaleString("en-IN")}</div>
+          <div className="text-[10px] text-zinc-500">Target 2 gain / lot</div>
+          <div className="mt-0.5 font-mono text-xs font-semibold text-teal-400">{fmtRs(t2PerLot)}</div>
         </div>
         <div className="rounded bg-zinc-900 px-2 py-1">
-          <div className="text-[10px] text-zinc-500">Theta Decay / Day</div>
-          <div className="mt-0.5 font-mono text-xs text-amber-300">
-            {thetaPerLotDay != null ? `−₹${Math.abs(thetaPerLotDay).toLocaleString("en-IN")}` : "—"}
-          </div>
+          <div className="text-[10px] text-zinc-500">Theta decay / day</div>
+          <div className="mt-0.5 font-mono text-xs text-amber-300">{thetaPerLotDay != null ? fmtRs(thetaPerLotDay) : "—"}</div>
         </div>
       </div>
 
-      {/* Greeks Breakdown */}
       <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded bg-zinc-900/60 px-2.5 py-1.5 text-[11px] text-zinc-400">
         <div>Delta (Δ): <span className="font-mono text-zinc-200">{delta != null ? delta.toFixed(3) : "—"}</span></div>
         <div>Gamma (Γ): <span className="font-mono text-zinc-200">{gamma != null ? gamma.toFixed(4) : "—"}</span></div>

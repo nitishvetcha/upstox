@@ -49,6 +49,19 @@ import { tradeFreshnessOf, MIN_LTT_EPOCH_MS, FUTURE_TIMESTAMP_TOLERANCE_MS } fro
 import { sourceMeta } from "./market.ts";
 import { shouldHaltForAuth, isSupervisorReady } from "../../../scripts/runner-lib.mjs";
 import type { OptionRow, Snapshot, SourceInfo, Quote } from "../types.ts";
+import { verifiedChainSummary } from "../testFixtures/mockSnapshotTradeInputs.ts";
+
+// Snapshots in this file model a verified live chain that keeps each strike's own timestamp.
+// Only contracts with an exchange last-trade time are LIVE; the rest stay unverified and are rejected.
+function makeSnapshot(...args: Parameters<typeof makeRawSnapshot>): Snapshot {
+  const s = makeRawSnapshot(...args);
+  const mark = (q: Quote): Quote =>
+    q.lastTradeTime
+      ? { ...q, contractPriceQuality: "CONTRACT_PRICE_LIVE", ltpConsistent: true, ivProvenance: "INDEPENDENTLY_DERIVED", greeksProvenance: "INDEPENDENTLY_DERIVED" }
+      : q;
+  const chain = s.chain.map((r) => ({ ...r, call: mark(r.call), put: mark(r.put) }));
+  return { ...s, chain, optionPriceVerification: verifiedChainSummary(NOW.toISOString(), chain.length * 2) };
+}
 
 const NOW = new Date("2026-10-06T05:00:00.000Z"); // Tuesday 10:30 IST (market OPEN)
 
@@ -79,7 +92,7 @@ function makeRow(strike: number, callOpts: Partial<Quote> = {}, putOpts: Partial
   };
 }
 
-function makeSnapshot(
+function makeRawSnapshot(
   rows: OptionRow[],
   chainSource: "LIVE" | "STALE" = "LIVE",
   isBearish = false,
@@ -193,9 +206,12 @@ describe("Phase 2.3.15 — Quote Freshness Integration & Authentication Hardenin
     assert.ok(atmOpp, "ATM strike should be evaluated");
     assert.notEqual(atmOpp?.grade, "REJECT", "Fresh ATM contract should receive tradable grade");
 
-    assert.ok(strike2100, "Strike 22100 should be evaluated");
-    assert.equal(strike2100?.grade, "REJECT", "Missing LTT (null) contract must fail closed");
-    assert.ok(strike2100?.gradeReasons?.some((r) => r.includes("Contract quote unverified")));
+    // Missing LTT (null) fails closed at the candidate stage: never listed, always rejected as unverified.
+    assert.equal(strike2100, undefined, "Missing LTT (null) contract must not be a candidate");
+    assert.ok(
+      res.rejectedContracts.some((r) => r.strike === 22100 && /unverified|unavailable/.test(r.reason)),
+      "Missing LTT (null) contract must be rejected as unverified",
+    );
 
     // Also test undefined LTT:
     const rowsUndef: OptionRow[] = [
@@ -206,9 +222,12 @@ describe("Phase 2.3.15 — Quote Freshness Integration & Authentication Hardenin
     const resUndef = evaluateOptionsOpportunity(snapUndef, "NIFTY", NOW);
     const strike2100Undef = resUndef.topOpportunities.find((o) => o.strike === 22100);
 
-    assert.ok(strike2100Undef, "Strike 22100 (undefined LTT) should be evaluated");
-    assert.equal(strike2100Undef?.grade, "REJECT", "Missing LTT (undefined) must never inherit chain freshness");
-    assert.ok(strike2100Undef?.gradeReasons?.some((r) => r.includes("Contract quote unverified")));
+    // Undefined LTT never inherits chain freshness: not a candidate, rejected as unverified.
+    assert.equal(strike2100Undef, undefined, "Missing LTT (undefined) must not be a candidate");
+    assert.ok(
+      resUndef.rejectedContracts.some((r) => r.strike === 22100 && /unverified|unavailable/.test(r.reason)),
+      "Missing LTT (undefined) must be rejected as unverified",
+    );
   });
 
   it("2. A fresh call contract does not make its corresponding put contract live", () => {
@@ -612,9 +631,12 @@ describe("Phase 2.3.15 — Quote Freshness Integration & Authentication Hardenin
     assert.ok(ce22000, "22000 CE must be evaluated");
     assert.notEqual(ce22000?.grade, "REJECT", "22000 CE (fresh LTT) is tradable");
 
-    assert.ok(ce22100, "22100 CE must be evaluated");
-    assert.equal(ce22100?.grade, "REJECT", "22100 CE (missing LTT) is rejected");
-    assert.ok(ce22100?.gradeReasons?.some((r) => r.includes("Contract quote unverified")));
+    // Missing LTT fails closed at the candidate stage: never listed, always rejected as unverified.
+    assert.equal(ce22100, undefined, "22100 CE (missing LTT) must not be a candidate");
+    assert.ok(
+      bullRes.rejectedContracts.some((r) => r.strike === 22100 && r.optionType === "CE" && /unverified|unavailable/.test(r.reason)),
+      "22100 CE (missing LTT) must be rejected as unverified",
+    );
 
     // 4. Evaluate Bearish setup (evaluates Put contracts)
     const bearSnap = makeSnapshot(normChain.rows, "LIVE", true, "2026-10-13");

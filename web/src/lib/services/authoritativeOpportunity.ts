@@ -1,5 +1,5 @@
 import { getCachedSnapshot, getSnapshot } from "./market.ts";
-import { evaluateOptionsOpportunity } from "../engine/opportunityEngine.ts";
+import { evaluateVerifiedOptions } from "./optionLegGuard.ts";
 import { scanStocks } from "../engine/stockOpportunityEngine.ts";
 import { selectBestRecommendation, type BestRecommendation, type RecommendationCandidate } from "../bestRecommendation.ts";
 import { commodityMarketStatus } from "../time.ts";
@@ -50,10 +50,10 @@ async function computeAuthoritativeRecommendation(
   ]);
 
   const activeOptionResults = [
-    ...(niftySnap ? [evaluateOptionsOpportunity(niftySnap, "NIFTY", now)] : []),
-    ...(bnSnap ? [evaluateOptionsOpportunity(bnSnap, "BANKNIFTY", now)] : []),
-    ...(crudeSnap ? [evaluateOptionsOpportunity(crudeSnap, "CRUDEOIL", now)] : []),
-    ...(ngSnap ? [evaluateOptionsOpportunity(ngSnap, "NATURALGAS", now)] : []),
+    ...(niftySnap ? [evaluateVerifiedOptions(niftySnap, "NIFTY", now)] : []),
+    ...(bnSnap ? [evaluateVerifiedOptions(bnSnap, "BANKNIFTY", now)] : []),
+    ...(crudeSnap ? [evaluateVerifiedOptions(crudeSnap, "CRUDEOIL", now)] : []),
+    ...(ngSnap ? [evaluateVerifiedOptions(ngSnap, "NATURALGAS", now)] : []),
   ];
 
   const candidates: RecommendationCandidate<AuthoritativePickDisplay>[] = [
@@ -161,7 +161,7 @@ export async function getAuthoritativeRecommendation(
   const cachedResults = (["nifty", "banknifty", "crudeoil", "naturalgas"] as const)
     .map((id) => {
       const snap = getCachedSnapshot(id);
-      return snap ? evaluateOptionsOpportunity(snap, id.toUpperCase(), current) : null;
+      return snap ? evaluateVerifiedOptions(snap, id.toUpperCase(), current) : null;
     })
     .filter((r): r is NonNullable<typeof r> => r !== null);
   if (cachedResults.length > 0) {

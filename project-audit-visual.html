@@ -241,6 +241,55 @@
   </div>
 </section>
 
+<section>
+  <h2>8. /opportunities manual-execution pass (2026-12-09)</h2>
+  <p class="note">Scope: <code>web/</code>. Step 2 (costs, 5% spread ceiling, IV gate, leg guard) is on <code>main</code> as <code>b142abed</code>. This pass is Step 3 on top of it. Verified by <code>npm run typecheck</code>, <code>npm test</code> (4265/4265) and the lab backtest below. Browser rendering of <code>/opportunities</code> was not checked.</p>
+  <div class="panel">
+    <h3>Fail-closed options path (done)</h3>
+    <ul>
+      <li><code>evaluateVerifiedOptions</code> (in <code>optionLegGuard.ts</code>) runs <code>checkPlanLegs</code> on every contract. It is used by the dashboard hero (<code>authoritativeOpportunity.ts</code>), <code>/api/opportunities/top</code>, <code>/api/opportunities/options</code>, <code>opportunitiesCache.ts</code> (the <code>/opportunities</code> page), the paper collector route, <code>paperOpportunityOpenFlow.ts</code> and <code>marketScheduleRunner.ts</code>. A snapshot without <code>optionPriceVerification</code> yields no candidates.</li>
+      <li>The legacy unverified-chain bypass is removed from <code>opportunityEngine.ts</code>. A chain labelled LIVE without verification no longer counts as verified for Greeks, IV or chain analytics (the three <code>legacy*</code> flags and the chain-analytics fallback).</li>
+      <li><b>Still open:</b> the paper ledger accepts whatever the engine grades actionable, so any remaining path that bypasses <code>evaluateVerifiedOptions</code> would still leak. Checked by grep only, not by a runtime trace.</li>
+    </ul>
+  </div>
+  <div class="panel">
+    <h3>/opportunities layout (done)</h3>
+    <ul>
+      <li><b>All tab:</b> <code>lab-scalp-2m</code> (5m Trend Pullback, live-disabled) is left out of All. It still shows when selected on its own filter.</li>
+      <li><b>Research / Shadow Scanners</b> (collapsed): the intraday scanner (negative after costs, historical PF 0.69) and the legacy swing scanner. Neither feeds the actionable picks.</li>
+      <li><b>Swing:</b> <code>TodaySwingPickCard</code> (Swing-V1 Mode B) is the only actionable swing card. The governance banner says so.</li>
+      <li>Decision funnel is collapsed by default.</li>
+    </ul>
+  </div>
+  <div class="panel">
+    <h3>Option cards and order slip (done)</h3>
+    <ul>
+      <li><b>Max entry (do not chase):</b> the highest premium that still clears 1.5x net R:R after the BASIC-plan cost schedule. Costs are held at the signal's value, so this is an approximation. A live LTP above it shows DO NOT CHASE.</li>
+      <li><b>Net ₹ at target 1 and at stop</b> per lot, from the engine's post-cost estimate (includes spread slippage and the 2026 charges).</li>
+      <li><b>Live quote age</b> (flagged STALE above 60s), <b>session countdown</b> (15:15 IST equity and index, 23:15 IST MCX), <b>spread tier</b> (tight at or under 2%, moderate up to 5%), and a PASSED or BLOCKED badge with the first blocking reason.</li>
+      <li><code>OptionPayoffVisualizer</code> draws the exact at-expiry curve for single-leg longs (per lot, before costs). It is hidden for spreads and when the lot size is unknown. The stylized path and the 65-unit default are gone.</li>
+      <li><code>CopyOrderSlipButton</code> is disabled when the lot size is unknown. The slip now carries the max entry and the net ₹ figures.</li>
+      <li><b>Not done:</b> the countdown is rendered on the server, so it refreshes with the page's auto-refresh, not every second. The "entry at ask, exit at bid" figures come from the engine's executable pricing, not re-derived on the card.</li>
+    </ul>
+  </div>
+  <div class="panel">
+    <h3>Lab backtest, this run (npm run lab:backtest)</h3>
+    <p class="note">Index lanes use modelled Black-Scholes premium with assumed vol and NSE charges. Equity lane uses equity costs. Written to <code>web/.test-data/lab-backtest/2026-12-09T10-01-20-334Z</code>. OOS 25-26 was used to tune these rules, so it is not a clean out-of-sample test.</p>
+    <table>
+      <tr><th>Lane</th><th>Period</th><th>Trades</th><th>Net R 0.35%</th><th>PF 0.35%</th><th>Net R 1.0%</th><th>PF 1.0%</th></tr>
+      <tr><td>lab-candle-5m (ORB first pullback)</td><td>IS 22-24</td><td>68</td><td>-4.98</td><td>0.79</td><td>-8.90</td><td>0.65</td></tr>
+      <tr><td>lab-candle-5m (ORB first pullback)</td><td>OOS 25-26</td><td>43</td><td>0.26</td><td>1.02</td><td>-0.75</td><td>0.93</td></tr>
+      <tr><td>5m Trend Pullback (disabled live)</td><td>IS 22-24</td><td>1896</td><td>-131.97</td><td>0.84</td><td>-191.28</td><td>0.78</td></tr>
+      <tr><td>5m Trend Pullback (disabled live)</td><td>OOS 25-26</td><td>1213</td><td>-124.17</td><td>0.76</td><td>-157.18</td><td>0.71</td></tr>
+      <tr><td>lab-options-runner ATM</td><td>IS 22-24</td><td>120</td><td>23.19</td><td>1.30</td><td>21.21</td><td>1.27</td></tr>
+      <tr><td>lab-options-runner ATM</td><td>OOS 25-26</td><td>52</td><td>7.82</td><td>1.18</td><td>6.88</td><td>1.16</td></tr>
+      <tr><td>lab-stocks-intraday (equity costs)</td><td>IS 22-24</td><td>79</td><td>7.49</td><td>1.24</td><td>7.49</td><td>1.24</td></tr>
+      <tr><td>lab-stocks-intraday (equity costs)</td><td>OOS 25-26</td><td>48</td><td>-0.39</td><td>0.98</td><td>-0.39</td><td>0.98</td></tr>
+    </table>
+    <p class="note">Net R is in R multiples, from the run's own output. No earlier run was kept, so this is not a before-and-after comparison.</p>
+  </div>
+</section>
+
 <script>
 const READINESS = [
   { area: "Stocks", items: [["Intraday stock lane (lab)", 0.5], ["NIFTY-missing fallback", 0.5], ["Costs and charges", 1], ["Swing (stockV2)", 0.5]] },

@@ -3,10 +3,12 @@
 import { useState } from "react";
 import { Copy, Check } from "lucide-react";
 
-export function CopyOrderSlipButton({ slipText }: { slipText: string }) {
+// Disabled when the slip cannot be sized honestly (lot size unknown): no copied slip with a guessed quantity.
+export function CopyOrderSlipButton({ slipText, disabled = false, disabledReason }: { slipText: string; disabled?: boolean; disabledReason?: string }) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
+    if (disabled) return;
     try {
       if (navigator.clipboard) {
         await navigator.clipboard.writeText(slipText);
@@ -29,8 +31,9 @@ export function CopyOrderSlipButton({ slipText }: { slipText: string }) {
     <button
       type="button"
       onClick={handleCopy}
-      className="inline-flex items-center gap-1.5 rounded border border-zinc-700 bg-zinc-800/80 px-2 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-500 hover:bg-zinc-700 hover:text-white"
-      title="Copy order slip to clipboard for quick terminal entry"
+      disabled={disabled}
+      className="inline-flex items-center gap-1.5 rounded border border-zinc-700 bg-zinc-800/80 px-2 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-500 hover:bg-zinc-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+      title={disabled ? (disabledReason ?? "Order slip unavailable") : "Copy order slip to clipboard for quick terminal entry"}
     >
       {copied ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} className="text-zinc-400" />}
       <span>{copied ? "Copied Slip!" : "Copy Order Slip"}</span>

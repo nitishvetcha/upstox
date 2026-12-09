@@ -4,7 +4,7 @@ export const dynamic = "force-dynamic";
 // Sections: OPTIONS (Equity Indices + MCX Commodities) | STOCK_INTRADAY | STOCK_SWING
 // Best is selected by score within priority tier; never by simple numeric + bonus.
 import { getSnapshot } from "@/lib/services/market";
-import { evaluateOptionsOpportunity } from "@/lib/engine/opportunityEngine";
+import { evaluateVerifiedOptions } from "@/lib/services/optionLegGuard";
 import { scanStocks } from "@/lib/engine/stockOpportunityEngine";
 import { selectBestRecommendation } from "@/lib/bestRecommendation";
 import { commodityMarketStatus } from "@/lib/time";
@@ -27,10 +27,10 @@ export async function GET() {
       scanStocks("swing", now),
     ]);
 
-    const niftyOptions = niftySnap ? evaluateOptionsOpportunity(niftySnap, "NIFTY", now) : null;
-    const bnOptions = bnSnap ? evaluateOptionsOpportunity(bnSnap, "BANKNIFTY", now) : null;
-    const crudeOptions = crudeSnap ? evaluateOptionsOpportunity(crudeSnap, "CRUDEOIL", now) : null;
-    const ngOptions = ngSnap ? evaluateOptionsOpportunity(ngSnap, "NATURALGAS", now) : null;
+    const niftyOptions = niftySnap ? evaluateVerifiedOptions(niftySnap, "NIFTY", now) : null;
+    const bnOptions = bnSnap ? evaluateVerifiedOptions(bnSnap, "BANKNIFTY", now) : null;
+    const crudeOptions = crudeSnap ? evaluateVerifiedOptions(crudeSnap, "CRUDEOIL", now) : null;
+    const ngOptions = ngSnap ? evaluateVerifiedOptions(ngSnap, "NATURALGAS", now) : null;
 
     const intradayBest = intradayResult.topOpportunities[0] ?? null;
     const swingBest = swingResult.topOpportunities[0] ?? null; // retired strategy: reported, never ranked as best

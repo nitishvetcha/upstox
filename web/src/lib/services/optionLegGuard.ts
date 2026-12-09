@@ -6,6 +6,7 @@
 // Fail closed: a snapshot without the live chain's price verification (mock or fixture data) rejects every leg.
 import type { OptionRow, Snapshot } from "../types.ts";
 import { candidateWindow, CANDIDATE_MAX_STRIKES_ATM } from "./optionCandidateWindow.ts";
+import { evaluateOptionsOpportunity } from "../engine/opportunityEngine.ts";
 
 export interface PlanLeg {
   side: "BUY" | "SELL";
@@ -54,4 +55,24 @@ export function checkPlanLegs(s: Snapshot, legs: PlanLeg[]): LegGuardResult {
     .filter((v) => !v.ok)
     .map((v) => `NO_VALID_OPTION: ${v.side} ${v.type} ${v.strike} leg rejected — ${v.reason}`);
   return { applicable: true, atmStrike: win.atmStrike, maxStrikesAtm: CANDIDATE_MAX_STRIKES_ATM, windowStrikes: win.strikes, verdicts, blockers };
+}
+
+// Fail-closed filter for an options result: keeps only contracts whose every leg passes the guard.
+// Single-leg contracts are one BUY leg; spreads and condors use their own legs.
+export function verifiedOptionItems<T extends { strike: number; optionType: "CE" | "PE"; legs?: { side: "BUY" | "SELL"; type: "CE" | "PE"; strike: number }[] }>(
+  s: Snapshot,
+  items: T[],
+): T[] {
+  return items.filter((c) => {
+    const legs: PlanLeg[] = c.legs?.length
+      ? c.legs.map((l) => ({ side: l.side, type: l.type, strike: l.strike }))
+      : [{ side: "BUY", type: c.optionType, strike: c.strike }];
+    return checkPlanLegs(s, legs).blockers.length === 0;
+  });
+}
+
+// Every options consumer (hero, /opportunities, API routes) evaluates through this, so unverified chains never surface.
+export function evaluateVerifiedOptions(s: Snapshot, label: string, now?: Date, forceEvaluationType?: "CE" | "PE") {
+  const r = evaluateOptionsOpportunity(s, label, now, forceEvaluationType);
+  return { ...r, topOpportunities: verifiedOptionItems(s, r.topOpportunities) };
 }

@@ -14,18 +14,35 @@ export function withVerifiedChain(s: Snapshot, now: Date): Snapshot {
     lastTradeTime: at,
     ltpConsistent: true,
     contractPriceQuality: "CONTRACT_PRICE_LIVE" as const,
+    // A verified chain derives IV and Greeks from the exchange LTP, so they are not vendor-reported.
+    ivProvenance: "INDEPENDENTLY_DERIVED" as const,
+    greeksProvenance: "INDEPENDENTLY_DERIVED" as const,
   });
   const chain = s.chain.map((r) => ({ ...r, call: mark(r.call, r.strike, "CE"), put: mark(r.put, r.strike, "PE") }));
   return {
     ...s,
     chain,
-    optionPriceVerification: {
-      state: "CONTRACT_PRICE_LIVE", chainAnalytics: "CHAIN_ANALYTICS_UNVERIFIED", oiAnalytics: "OI_ANALYTICS_UNAVAILABLE",
-      volumeAnalytics: "VOLUME_ANALYTICS_UNAVAILABLE", analyticsProvenance: "UNAVAILABLE", quoteResponseTime: at,
-      requestedKeys: chain.length * 2, coveredKeys: chain.length * 2, liveKeys: chain.length * 2, agingKeys: 0, staleKeys: 0,
-      unavailableKeys: 0, mismatchedKeys: 0, eligibleKeys: chain.length * 2, missingKeys: [], error: null,
-    },
+    optionPriceVerification: verifiedChainSummary(at, chain.length * 2),
   };
+}
+
+// A complete live chain summary: OI and volume analytics verified, so chain analytics pass (same shape as optionPriceVerification).
+export function verifiedChainSummary(at: string, keys: number) {
+  return {
+    state: "CONTRACT_PRICE_LIVE" as const, chainAnalytics: "CHAIN_ANALYTICS_VERIFIED_BOUNDED" as const,
+    oiAnalytics: "OI_ANALYTICS_VERIFIED_BOUNDED" as const, volumeAnalytics: "VOLUME_ANALYTICS_VERIFIED_BOUNDED" as const,
+    analyticsProvenance: "UPSTOX_FULL_QUOTES_V3_BOUNDED_REST_SNAPSHOT" as const, quoteResponseTime: at,
+    requestedKeys: keys, coveredKeys: keys, liveKeys: keys, agingKeys: 0, staleKeys: 0,
+    unavailableKeys: 0, mismatchedKeys: 0, eligibleKeys: keys, missingKeys: [] as string[], error: null,
+  };
+}
+
+// Same as withVerifiedChain, and the hard sources (market, option chain, technical) are LIVE as in a live session.
+export function withLiveSources(s: Snapshot, now: Date): Snapshot {
+  const at = now.toISOString();
+  const live = () => ({ source: "LIVE" as const, provider: "UPSTOX" as const, fetchedAt: at, lastTradeTime: at });
+  const v = withVerifiedChain(s, now);
+  return { ...v, sources: { ...v.sources, market: live(), optionChain: live(), technical: live() } };
 }
 
 export function mockSnapshotTradeInputs(index: IndexId, now: Date): Snapshot {

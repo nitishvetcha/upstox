@@ -11,7 +11,7 @@ import { PaperTradingEngine } from "../paperEngine.ts";
 import { reconcileLedger } from "../paperReport.ts";
 import { buildStrategyReadiness } from "./strategyReadiness.ts";
 import { runDailySwingPaperHook, evaluateOpenSwingPositions } from "./swingPaperEodRunner.ts";
-import { mockSnapshotTradeInputs } from "../testFixtures/mockSnapshotTradeInputs.ts";
+import { mockSnapshotTradeInputs, withVerifiedChain } from "../testFixtures/mockSnapshotTradeInputs.ts";
 import type { Snapshot } from "../types.ts";
 
 let tmpDir: string;
@@ -191,7 +191,7 @@ describe("Expanded PAPER_CYCLE multi-index, MCX, multi-leg & Swing-V1 EOD paper 
     const eveningUtc = new Date("2026-11-30T14:30:00.000Z"); // 20:00 IST (NSE closed, MCX open)
     const ltt = new Date(eveningUtc.getTime() - 5_000).toISOString();
     const base = mockSnapshotTradeInputs("nifty", eveningUtc);
-    const goldSnap: Snapshot = {
+    const goldSnap: Snapshot = withVerifiedChain({
       ...base,
       index: "goldm",
       name: "GOLD MINI",
@@ -222,7 +222,7 @@ describe("Expanded PAPER_CYCLE multi-index, MCX, multi-leg & Swing-V1 EOD paper 
           greeksProvenance: "INDEPENDENTLY_DERIVED",
         },
       })),
-    };
+    }, eveningUtc);
 
     const oppRes = evaluateOptionsOpportunity(goldSnap, "GOLDM", eveningUtc);
     assert.ok(oppRes.topOpportunities.length > 0, `GOLDM should evaluate contracts: ${oppRes.noOpportunityReason}`);

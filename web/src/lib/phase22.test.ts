@@ -1,6 +1,7 @@
 // Phase 22 — Trade plan realism, grading, outcome tracking tests.
 import assert from "node:assert/strict";
 import { FIXTURE_DEPS } from "./testFixtures/stockScan.ts";
+import { withLiveSources } from "./testFixtures/mockSnapshotTradeInputs.ts";
 import { describe, it } from "node:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -403,7 +404,7 @@ describe("SF22 — Safety Phase 22", () => {
 
 describe("OA — options fail closed while the chain is unverified (options-audit-1)", () => {
   it("OA-01: a STALE option chain forces REJECT even when other sources are LIVE", () => {
-    const base = bullishSnapshot();
+    const base = withLiveSources(bullishSnapshot(), FIXTURE_NOW);
     const live = evaluateOptionsOpportunity(base, "NIFTY", FIXTURE_NOW);
     const stale = evaluateOptionsOpportunity({ ...base, sources: { ...base.sources, optionChain: { ...base.sources.optionChain, source: "STALE" } } } as Snapshot, "NIFTY", FIXTURE_NOW);
     assert.ok(stale.topOpportunities.length > 0, "fixture must produce contracts so the check is not vacuous");
@@ -432,7 +433,7 @@ describe("OG — unverified chain Greeks cannot influence options ranking", () =
   });
 
   it("OG-02: the same scrambling DOES change results when the chain is verified LIVE (the test is sensitive)", () => {
-    const live = bullishSnapshot();
+    const live = withLiveSources(bullishSnapshot(), FIXTURE_NOW);
     const ref = view(live);
     assert.ok([1, 7, 42, 99].some((seed) => JSON.stringify(view(scramble(live, seed))) !== JSON.stringify(ref)));
   });

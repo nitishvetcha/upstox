@@ -18,7 +18,7 @@ import { checkpointPaperValidationStateSerialized, paperPersistenceBlockedReason
 import { paperPortfolioRiskContext } from "./paperPortfolioRiskContext.ts";
 import { analyze } from "../engine/strategy.ts";
 import { logEvent } from "../ops/structuredLog.ts";
-import { evaluateOptionsOpportunity } from "../engine/opportunityEngine.ts";
+import { evaluateVerifiedOptions } from "./optionLegGuard.ts";
 import { commodityFor, matchCandidate, toPaperAnalysis } from "./paperCommodityAdapter.ts";
 import type { CommodityId } from "./instrumentRegistry.ts";
 
@@ -106,7 +106,7 @@ async function attemptCommodityOpen(id: string, opp: PaperOpportunity, earlyFact
   );
   if (!provenance.ok) return finish(id, decideOpen({ ...earlyFacts, provenance }));
 
-  const candidate = matchCandidate(evaluateOptionsOpportunity(snapshot, opp.underlying, now).topOpportunities, opp);
+  const candidate = matchCandidate(evaluateVerifiedOptions(snapshot, opp.underlying, now).topOpportunities, opp);
   if (!candidate) return finish(id, decideOpen({ ...earlyFacts, provenance, hasPlan: false, detail: ["candidate is no longer produced by the options engine"] }));
   if (candidate.grade === "C" || candidate.grade === "REJECT") {
     return finish(id, decideOpen({ ...earlyFacts, provenance, hasPlan: true, planRejected: `grade ${candidate.grade} is watch-only` }));
