@@ -423,3 +423,17 @@ describe("optionsAuditResearch (Phase 6 Research Protocol)", () => {
     assert.equal(agg.ivP95Diff, null);
   });
 });
+
+describe("sampleResearchRound keeps the chain book and size per strike", () => {
+  it("records bid, ask, ltp, iv, delta, oi and volume on each sample", () => {
+    const fetchedAt = new Date("2026-10-27T10:00:00+05:30");
+    const row = {
+      strike: 22500,
+      call: { ltp: 150, bid: 149.5, ask: 150.5, oi: 10000, chgOi: 0, volume: 5000, iv: 15, delta: 0.52, instrumentKey: "NSE_FO|1111" },
+      put: { ltp: 90, bid: null, ask: null, oi: 8000, chgOi: 0, volume: 3000, iv: null, delta: -0.48, instrumentKey: "NSE_FO|2222" },
+    };
+    const [ce, pe] = sampleResearchRound([row] as never, new Map(), 22500, 22500, "2026-11-03", fetchedAt);
+    assert.deepEqual([ce.chainLtp, ce.chainBid, ce.chainAsk, ce.chainIv, ce.chainDelta, ce.chainOi, ce.chainVolume], [150, 149.5, 150.5, 15, 0.52, 10000, 5000]);
+    assert.deepEqual([pe.chainBid, pe.chainAsk, pe.chainIv, pe.chainOi, pe.chainVolume], [null, null, null, 8000, 3000]);
+  });
+});

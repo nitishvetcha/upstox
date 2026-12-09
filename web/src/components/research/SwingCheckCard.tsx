@@ -5,7 +5,43 @@ import Link from "next/link";
 import { Bookmark, Check, Search, Trash2, AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { Badge, Card } from "@/components/ui";
 import { pickFromSwingPick } from "@/lib/savedPickMapping";
-import type { SwingCheckEvaluation } from "@/lib/stockV2/swingCheck";
+import type { SwingCheckEvaluation, SwingDataQuality } from "@/lib/stockV2/swingCheck";
+
+const inr = (n: number) => `${n >= 0 ? "+" : "−"}₹${Math.abs(n).toFixed(2)}`;
+
+// Net ₹ at target and at stop after the 2026 delivery charges (STT, exchange, SEBI, stamp, brokerage, DP, GST), from the evaluator.
+export function SwingPostTaxNet({ result }: { result: Pick<SwingCheckEvaluation, "qty" | "estimatedTargetNetPnl" | "estimatedStopNetPnl" | "estimatedDeliveryCosts"> }) {
+  const c = result.estimatedDeliveryCosts;
+  const tile = (label: string, value: number, tone: string) => (
+    <div>
+      <div className="text-zinc-400">{label}</div>
+      <div className={`font-mono font-semibold ${tone}`}>{result.qty > 0 ? inr(value) : "—"}</div>
+      {result.qty > 0 && (
+        <div className="text-[10px] text-zinc-500">
+          Costs ₹{c.total.toFixed(2)} · brok ₹{c.brokerage.toFixed(2)} · DP ₹{c.dpCharge.toFixed(2)} · STT ₹{c.stt.toFixed(2)} · GST ₹{c.gst.toFixed(2)}
+        </div>
+      )}
+    </div>
+  );
+  return (
+    <>
+      {tile("Net ₹ Profit at Target", result.estimatedTargetNetPnl, result.estimatedTargetNetPnl >= 0 ? "text-emerald-300" : "text-rose-400")}
+      {tile("Net ₹ Risk at Stop-Loss", result.estimatedStopNetPnl, "text-rose-400")}
+    </>
+  );
+}
+
+// Data behind the levels: quote freshness, corporate-action adjustments, and the unadjusted-gap guard. Shown, never hidden.
+export function SwingDataQualityRow({ dq }: { dq: SwingDataQuality }) {
+  const tone = dq.quote.status === "LIVE" ? "text-emerald-300" : "text-amber-300";
+  return (
+    <div className="grid grid-cols-1 gap-1 rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-3 py-2 text-[11px] text-zinc-400 sm:grid-cols-3">
+      <div><span className="text-zinc-500">Quote: </span><strong className={tone}>{dq.quote.status}</strong> · {dq.quote.detail}</div>
+      <div><span className="text-zinc-500">Corporate actions: </span>{dq.corporateActions.detail}</div>
+      <div><span className="text-zinc-500">Price gap guard: </span><strong className={dq.unadjustedGap.flagged ? "text-rose-400" : "text-emerald-300"}>{dq.unadjustedGap.flagged ? "FAILED" : "PASS"}</strong> · {dq.unadjustedGap.detail}</div>
+    </div>
+  );
+}
 
 interface SavedMeta {
   id: string;
@@ -278,7 +314,7 @@ export function SwingCheckCard() {
           </div>
 
           {/* Mode B Levels */}
-          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs border-t border-zinc-800/80 pt-3">
+          <div className="grid grid-cols-2 sm:grid-cols-7 gap-3 text-xs border-t border-zinc-800/80 pt-3">
             <div>
               <div className="text-zinc-400">Entry ({result.qty} sh)</div>
               <div className="font-mono font-semibold text-white">
@@ -307,24 +343,10 @@ export function SwingCheckCard() {
               <div className="text-zinc-400">Max Hold ({result.maxHoldDays}d)</div>
               <div className="font-mono font-medium text-zinc-200">{result.maxExitDate}</div>
             </div>
-            <div>
-              <div className="text-zinc-400">Est. Target Net P&amp;L</div>
-              <div
-                className={`font-mono font-semibold ${
-                  result.estimatedTargetNetPnl >= 0 ? "text-emerald-300" : "text-rose-400"
-                }`}
-              >
-                {result.qty > 0
-                  ? `${result.estimatedTargetNetPnl >= 0 ? "+" : ""}₹${result.estimatedTargetNetPnl.toFixed(2)}`
-                  : "—"}
-              </div>
-              {result.qty > 0 && (
-                <div className="text-[10px] text-zinc-500">
-                  Costs ₹{result.estimatedDeliveryCosts.total.toFixed(2)} (incl. ₹40 brok + ₹20 DP + STT/GST)
-                </div>
-              )}
-            </div>
+            <SwingPostTaxNet result={result} />
           </div>
+
+          <SwingDataQualityRow dq={result.dataQuality} />
 
           {/* Compact Last Completed EOD Verdict */}
           {result.lastCompletedEod && (

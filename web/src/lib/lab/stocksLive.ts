@@ -11,6 +11,7 @@ import { LAB_STOCK_LIVE } from "./stockUniverse.ts";
 import { emptyStockGates, NO_PRIOR, scanStockBar, sessionVwap, STOCK_MAX_OPEN, type StockBar, type StockPrior, type StockSetup } from "./stocks.ts";
 import { htfPasses, htfSeries } from "./htf.ts";
 import { logEvent } from "../ops/structuredLog.ts";
+import { recordStockLaneScan } from "./scanStatus.ts";
 
 export const LAB_STOCKS_STRATEGY = "Lab Stocks Intraday";
 // A completed bar older than this (its close plus the cycle slack) is stale data: no new entry is taken on it.
@@ -129,7 +130,11 @@ export async function runLabStocksCycle(deps: LabStocksDeps): Promise<LabStocksC
 
   // 2. Entries: only while there is room under the cap, and only while Upstox is not rate limiting.
   let openCount = ledger.trades().filter((t) => t.strategy === LAB_STOCKS_STRATEGY && t.status === "OPEN").length;
-  if (openCount >= STOCK_MAX_OPEN || result.rateLimited) return result;
+  const blockedScan = (blocked: string) => {
+    recordStockLaneScan({ at: now.toISOString(), scanned: 0, candidates: 0, gates: null, blocked });
+  };
+  if (result.rateLimited) { blockedScan("rate limited by Upstox (429)"); return result; }
+  if (openCount >= STOCK_MAX_OPEN) { blockedScan(`open position cap reached (${STOCK_MAX_OPEN})`); return result; }
 
   let niftySide: "LONG" | "SHORT" | null = null;
   try {
@@ -142,6 +147,7 @@ export async function runLabStocksCycle(deps: LabStocksDeps): Promise<LabStocksC
     }
   } catch (err) {
     note("NIFTY", err);
+    blockedScan("NIFTY bars unavailable, so the alignment gate cannot run");
     return result;
   }
   // The gate: NIFTY on the same side of its VWAP as the trade.
@@ -149,6 +155,7 @@ export async function runLabStocksCycle(deps: LabStocksDeps): Promise<LabStocksC
 
   const candidates: { symbol: string; instrumentKey: string; setup: StockSetup }[] = [];
   const gates = emptyStockGates();
+  let scanned = 0;
   for (let start = 0; start < universe.length && !result.rateLimited; start += FETCH_CONCURRENCY) {
     const batch = universe.slice(start, start + FETCH_CONCURRENCY);
     await Promise.all(batch.map(async ({ symbol, instrumentKey }) => {
@@ -171,11 +178,16 @@ export async function runLabStocksCycle(deps: LabStocksDeps): Promise<LabStocksC
         note(symbol, err);
         return;
       }
+      scanned++;
       const setup = scanStockBar(bars, i, aligned, prior, gates);
       if (setup) candidates.push({ symbol, instrumentKey, setup });
     }));
   }
   logEvent("info", "lab_stocks_gates", { candidates: candidates.length, ...gates });
+  recordStockLaneScan({
+    at: now.toISOString(), scanned, candidates: candidates.length, gates: { ...gates },
+    blocked: result.rateLimited ? "rate limited during the scan: partial" : null,
+  });
   candidates.sort((a, b) => b.setup.score - a.setup.score);
 
   for (const c of candidates) {

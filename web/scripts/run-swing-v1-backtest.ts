@@ -7,6 +7,7 @@ import {
   type DailyBar,
   type SwingMetrics,
 } from "../src/lib/stockV2/swingV1.ts";
+import { summarizeSwingTrades, type SwingTrade } from "../src/lib/stockV2/swingV1.ts";
 import { ALL_LIQUID_CONSTITUENTS } from "../src/lib/services/breadthConstituents.generated.ts";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -47,8 +48,10 @@ async function main() {
   // 2. Load Calendar sessions for the 6-month evaluation window
   const calFile = path.join(ROOT, ".research-data", "upstox-daily-universe-verified-2026-11-08", "calendar.json");
   const calJson = JSON.parse(fs.readFileSync(calFile, "utf8")) as { sessions: string[] };
-  const evalStart = "2026-05-04";
-  const evalEnd = "2026-11-05";
+  // Window overridable for multi-year runs; the defaults are the 6-month window this script was written for.
+  const evalStart = process.env.SWING_EVAL_START ?? "2026-05-04";
+  const evalEnd = process.env.SWING_EVAL_END ?? "2026-11-05";
+  const warmupStart = process.env.SWING_WARMUP_START ?? "2025-05-01";
   const calendarDates = calJson.sessions.filter((s) => s >= evalStart && s <= evalEnd);
   console.log(`Evaluation Window: ${evalStart} to ${evalEnd} (${calendarDates.length} trading days)`);
 
@@ -74,7 +77,7 @@ async function main() {
           close: r[4],
           volume: r[5],
         }))
-        .filter((b) => b.date >= "2025-05-01" && b.date <= evalEnd)
+        .filter((b) => b.date >= warmupStart && b.date <= evalEnd)
         .sort((a, b) => a.date.localeCompare(b.date));
 
       if (bars.length >= 100) {
@@ -87,77 +90,94 @@ async function main() {
   console.log(`Loaded ${loadedCount} liquid stocks with complete daily history.`);
 
   // 4. Run Backtests for Swing-V1.1 Mode B under Conservative Slippage (0.15%)
-  const runs: { name: string; variant: string; brokerage: string; metrics: SwingMetrics }[] = [
+  const runs: { name: string; variant: string; brokerage: string; sim: { trades: SwingTrade[]; metrics: SwingMetrics } }[] = [
     {
       name: "Baseline Mode B (15-Day Cap) [Upstox Costs]",
       variant: "Baseline (15d hold)",
       brokerage: "Upstox (₹20/ord)",
-      metrics: simulateSwingV1(stockData, niftyBars, calendarDates, {
+      sim: simulateSwingV1(stockData, niftyBars, calendarDates, {
         ...SWING_CONFIG_DEFAULTS.MODE_B_10K,
         slippagePct: 0.0015,
         maxHoldingDays: 15,
-      }).metrics,
+      }),
     },
     {
       name: "Variant 1: Trail-20EMA (Max 45d, No Target Cap) [Upstox Costs]",
       variant: "Variant 1 (Trail-20EMA)",
       brokerage: "Upstox (₹20/ord)",
-      metrics: simulateSwingV1(stockData, niftyBars, calendarDates, {
+      sim: simulateSwingV1(stockData, niftyBars, calendarDates, {
         ...SWING_CONFIG_DEFAULTS.MODE_B_10K,
         slippagePct: 0.0015,
         maxHoldingDays: 45,
         targetMultiplier: Infinity,
         trail20EmaAfter15R: true,
         zeroBrokerage: false,
-      }).metrics,
+      }),
     },
     {
       name: "Variant 1: Trail-20EMA (Max 45d, No Target Cap) [Zero Brokerage]",
       variant: "Variant 1 (Trail-20EMA)",
       brokerage: "Zero Brokerage",
-      metrics: simulateSwingV1(stockData, niftyBars, calendarDates, {
+      sim: simulateSwingV1(stockData, niftyBars, calendarDates, {
         ...SWING_CONFIG_DEFAULTS.MODE_B_10K,
         slippagePct: 0.0015,
         maxHoldingDays: 45,
         targetMultiplier: Infinity,
         trail20EmaAfter15R: true,
         zeroBrokerage: true,
-      }).metrics,
+      }),
     },
     {
       name: "Variant 2: 30-Day Hold (2.5x Target) [Upstox Costs]",
       variant: "Variant 2 (30-Day Hold)",
       brokerage: "Upstox (₹20/ord)",
-      metrics: simulateSwingV1(stockData, niftyBars, calendarDates, {
+      sim: simulateSwingV1(stockData, niftyBars, calendarDates, {
         ...SWING_CONFIG_DEFAULTS.MODE_B_10K,
         slippagePct: 0.0015,
         maxHoldingDays: 30,
         targetMultiplier: 2.5,
         trail20EmaAfter15R: false,
         zeroBrokerage: false,
-      }).metrics,
+      }),
     },
     {
       name: "Variant 2: 30-Day Hold (2.5x Target) [Zero Brokerage]",
       variant: "Variant 2 (30-Day Hold)",
       brokerage: "Zero Brokerage",
-      metrics: simulateSwingV1(stockData, niftyBars, calendarDates, {
+      sim: simulateSwingV1(stockData, niftyBars, calendarDates, {
         ...SWING_CONFIG_DEFAULTS.MODE_B_10K,
         slippagePct: 0.0015,
         maxHoldingDays: 30,
         targetMultiplier: 2.5,
         trail20EmaAfter15R: false,
         zeroBrokerage: true,
-      }).metrics,
+      }),
     },
   ];
+
+  // Trades whose holding window overlaps a >25% open-vs-prior-close gap in the stored series are suspect: the source
+  // does not adjust every corporate action (e.g. SIEMENS 2025 demerger). Reported separately, never silently dropped.
+  const gapDates = new Map<string, Set<string>>();
+  for (const [sym, bars] of stockData) {
+    const set = new Set<string>();
+    for (let i = 1; i < bars.length; i++) if (Math.abs(bars[i].open / bars[i - 1].close - 1) > 0.25) set.add(bars[i].date);
+    if (set.size) gapDates.set(sym, set);
+  }
+  const overlapsGap = (t: SwingTrade) => [...(gapDates.get(t.symbol) ?? [])].some((d) => d >= t.entryDate && d <= t.exitDate);
+  console.log(`\nStored-series gaps >25% in this window: ${gapDates.size} symbols, ${[...gapDates.values()].reduce((n, x) => n + x.size, 0)} days`);
+  for (const r of runs) {
+    const clean = r.sim.trades.filter((t) => !overlapsGap(t));
+    const m = summarizeSwingTrades(clean);
+    console.log(`>>> [gap-free] ${r.name}: excluded ${r.sim.trades.length - clean.length} of ${r.sim.trades.length} trades`);
+    console.log(`    Trades: ${m.trades} · Win Rate ${(m.winRate * 100).toFixed(2)}% · PF ${m.profitFactor.toFixed(3)} · Expectancy ${m.expectancyR.toFixed(3)} R · Net P&L ₹${Math.round(m.netPnl)} · Max DD ${m.maxDrawdownR.toFixed(2)} R`);
+  }
 
   console.log("\n======================================================================================================================");
   console.log("                                  SWING-V1.1 MODE B COMPARISON MATRIX (CONSERVATIVE 0.15% SLIPPAGE)                   ");
   console.log("======================================================================================================================\n");
 
   for (const r of runs) {
-    const m = r.metrics;
+    const m = r.sim.metrics;
     console.log(`>>> ${r.name}`);
     console.log(`    Trades:             ${m.trades} (W: ${m.wins}, L: ${m.losses}, BE: ${m.breakevens})`);
     console.log(`    Win Rate:           ${(m.winRate * 100).toFixed(2)}%`);

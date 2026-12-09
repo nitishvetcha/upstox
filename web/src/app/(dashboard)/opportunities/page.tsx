@@ -33,7 +33,8 @@ import { TradingViewQuickBar } from "@/components/ui/TradingViewQuickBar";
 import { TodaySwingPickCard } from "@/components/research/TodaySwingPickCard";
 import { ProfileFilterBar } from "@/components/lab/ProfileFilterBar";
 import { LabOpportunitySection } from "@/components/lab/LabOpportunitySection";
-import { parseProfileFilter } from "@/lib/lab/present";
+import { parseProfileFilter, stockLaneStatusText } from "@/lib/lab/present";
+import { lastStockLaneScan } from "@/lib/lab/scanStatus";
 import { profileOf } from "@/lib/lab/profiles";
 import { getTradingViewChartUrl } from "@/lib/tradingView";
 import { ExternalLink, BarChart3 } from "lucide-react";
@@ -1466,6 +1467,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           <p className="mb-3 mt-2 text-xs text-zinc-500">
             Shown for research only. The intraday scanner is negative after trading costs (historical PF 0.69), and the legacy swing scanner is not the swing engine. Neither list feeds the actionable picks above.
           </p>
+          <p className="mb-3 text-xs text-zinc-400">{stockLaneStatusText(lastStockLaneScan())}</p>
           <SubSection title="Intraday Stocks" tone="text-zinc-300">
             <p className="mb-2 text-xs text-zinc-500">
               {intradayResult.stocksScanned} scanned ({intradayResult.universe}) · {intradayResult.stocksAvailable} with data · {intradayEligible.length} eligible · {intradayResult.topOpportunities.length - intradayEligible.length} rejected in top results · freshness: {intradayResult.freshness}

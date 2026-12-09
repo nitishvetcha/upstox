@@ -54,6 +54,9 @@ export interface Sample {
   ageS: number | null; live: boolean;
   chainLtp: number; quoteLtp: number | null; priceDiffPct: number | null;
   chainIv: number | null; recomputedIv: number | null; ivDiff: number | null;
+  // The chain's own book and size fields, recorded beside the price so a spread or liquidity replay can run on stored rounds.
+  // Absent in rounds recorded before bid/ask capture; the recorder now always writes them.
+  chainBid?: number | null; chainAsk?: number | null; chainOi?: number; chainVolume?: number; chainDelta?: number | null;
 }
 
 export function sampleRound(rows: OptionRow[], quotes: Map<string, QuoteEntry>, spot: number, expiry: string, fetchedAt: Date, strikesEachSide = 5): Sample[] {
@@ -80,6 +83,7 @@ export function sampleRound(rows: OptionRow[], quotes: Map<string, QuoteEntry>, 
         chainLtp: side.ltp, quoteLtp,
         priceDiffPct: quoteLtp !== null && side.ltp > 0 ? Math.abs(side.ltp - quoteLtp) / quoteLtp : null,
         chainIv, recomputedIv, ivDiff: chainIv !== null && recomputedIv !== null ? Math.abs(chainIv - recomputedIv) : null,
+        chainBid: side.bid, chainAsk: side.ask, chainOi: side.oi, chainVolume: side.volume, chainDelta: side.delta,
       });
     }
   }

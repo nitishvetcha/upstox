@@ -9,8 +9,15 @@ type Pick = {
   symbol: string; score: number; verdict: string; horizon: Horizon;
   technicals: { ltp: number | null; sma50: number | null; sma200: number | null; high52w: number | null; low52w: number | null; atr14: number | null };
   subscores: { fundamentals: number | null; valuation: number | null; technicals: number };
-  valuation: { pe: number | null; sectorPe: number | null; pb: number | null; sectorPb: number | null; verdict: string };
-  plan: { capital: number; qty: number; price: number | null; deliveryChargesRoundTripEst: number | null; accumulationZone: { low: number; high: number } | null; reviewLevel: number | null; reviewLevelBasis: string | null; reviewDate: string };
+  valuation: {
+    pe: number | null; sectorPe: number | null; pb: number | null; sectorPb: number | null; verdict: string;
+    // Optional: snapshots saved before repricing carry none of these.
+    peRepriced?: number | null; pbRepriced?: number | null; earningsYieldPct?: number | null;
+    valuationBasis?: "REPRICED_AT_CURRENT_PRICE" | "SNAPSHOT_AS_SERVED";
+    repricedFrom?: { date: string; close: number } | null;
+  };
+  fundamentals?: { asOf: string | null; fetchedAt: string | null; source: string } | null;
+  plan: { capital: number; qty: number; price: number | null; priceSource?: "LIVE_QUOTE" | "LAST_CLOSE" | "NONE"; deliveryChargesRoundTripEst: number | null; accumulationZone: { low: number; high: number } | null; reviewLevel: number | null; reviewLevelBasis: string | null; reviewDate: string };
   corporateActions: { upcoming: { name: string; expiryDate: string }[] };
   dataQuality: { partial: boolean; missing: string[] };
   proof?: { profitCagr3y: number | null; roe: number | null; roce: number | null; liabToEquity: number | null; multiYear: string; ltpVs200: "ABOVE" | "BELOW" | null; goldenCross: boolean | null };
@@ -50,7 +57,38 @@ function ProofBullets({ proof }: { proof: NonNullable<Pick["proof"]> }) {
   );
 }
 
-function PickCard({ p, onSave, saving }: { p: Pick; onSave?: (p: Pick) => void; saving?: boolean }) {
+const multipleText = (n: number | null | undefined) => (n == null ? "—" : n.toFixed(1));
+const fetchedOn = (iso: string | null | undefined) => (iso ? iso.slice(0, 10) : "—");
+
+// Valuation with its basis and the fundamentals as-of date, so the user can see which filing period and price the numbers use.
+function ValuationProvenance({ p }: { p: Pick }) {
+  const v = p.valuation;
+  const repriced = v.valuationBasis === "REPRICED_AT_CURRENT_PRICE" && v.repricedFrom;
+  const pe = v.peRepriced ?? v.pe;
+  return (
+    <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 text-xs">
+      <div className="text-[11px] text-zinc-500">Valuation and fundamentals</div>
+      <p className="mt-1 text-zinc-200">
+        P/E <span className="font-mono">{multipleText(pe)}</span> vs sector <span className="font-mono">{multipleText(v.sectorPe)}</span>
+        {" · "}P/B <span className="font-mono">{multipleText(v.pb)}</span>
+        {" · "}Earnings yield <span className="font-mono">{pctText(v.earningsYieldPct ?? null)}</span>
+      </p>
+      <p className="mt-1 text-zinc-400">
+        {repriced
+          ? `Repriced to ${inr(p.plan.price)} from the ${inr(v.repricedFrom!.close)} close on ${v.repricedFrom!.date}; served P/E ${multipleText(v.pe)}.`
+          : "Multiples as served by the data source (no price basis available)."}
+      </p>
+      <p className="mt-1 text-[11px] text-zinc-500">
+        Fundamentals as of <span className="font-semibold text-zinc-300">{p.fundamentals?.asOf ?? "—"}</span>
+        {" · "}fetched {fetchedOn(p.fundamentals?.fetchedAt)}
+        {" · "}source: {p.fundamentals?.source ?? "unavailable"}
+        {" · "}price: {p.plan.priceSource === "LIVE_QUOTE" ? "live quote" : p.plan.priceSource === "LAST_CLOSE" ? "last daily close (no live quote)" : "price basis not recorded"}
+      </p>
+    </div>
+  );
+}
+
+export function PickCard({ p, onSave, saving }: { p: Pick; onSave?: (p: Pick) => void; saving?: boolean }) {
   const ltp = p.technicals.ltp ?? p.plan.price;
   const zone = p.plan.accumulationZone;
   const position = zonePosition(ltp, zone);
@@ -127,6 +165,8 @@ function PickCard({ p, onSave, saving }: { p: Pick; onSave?: (p: Pick) => void; 
         </div>
       </div>
 
+      <ValuationProvenance p={p} />
+
       {p.proof && (
         <div className="mt-3">
           <div className="text-[11px] text-zinc-500">Fundamental and trend proof</div>
@@ -163,17 +203,25 @@ function Calculator({ onSave }: { onSave: (p: Pick) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Pick | null>(null);
+  const [sourceNotes, setSourceNotes] = useState<string[]>([]);
 
   async function run() {
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setSourceNotes([]);
     try {
       const res = await fetch(`/api/long-term/evaluate?symbol=${encodeURIComponent(symbol)}&capital=${encodeURIComponent(capital)}`, { cache: "no-store" });
-      const body = await res.json();
+      const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
       setResult(body.result as Pick);
+      const src = body.sources as { fundamentals: { ok: boolean; error?: string; partialErrors?: string[] }; dailyCandles: { ok: boolean; error?: string }; liveQuote: { ok: boolean; error?: string } } | undefined;
+      const notes: string[] = [];
+      if (src && !src.fundamentals.ok) notes.push(`Fundamentals unavailable: ${src.fundamentals.error}`);
+      else if (src?.fundamentals.partialErrors?.length) notes.push(`Some fundamentals failed: ${src.fundamentals.partialErrors.join("; ")}`);
+      if (src && !src.dailyCandles.ok) notes.push(`Daily candles unavailable: ${src.dailyCandles.error}`);
+      if (src && !src.liveQuote.ok) notes.push(src.liveQuote.error ?? "No live quote.");
+      setSourceNotes(notes);
     } catch (e) {
       setResult(null);
-      setError((e as Error).message);
+      setError(`Evaluation failed: ${(e as Error).message}`);
     } finally {
       setBusy(false);
     }
@@ -194,6 +242,7 @@ function Calculator({ onSave }: { onSave: (p: Pick) => Promise<void> }) {
         <button className="rounded bg-zinc-100 px-3 py-2 text-sm font-medium text-zinc-900 disabled:opacity-50" disabled={busy || !symbol}>{busy ? "Evaluating…" : "Evaluate"}</button>
       </form>
       {error && <p className="mt-2 text-sm text-rose-300">{error}</p>}
+      {sourceNotes.map((n) => <p key={n} className="mt-2 text-xs text-amber-300">{n}</p>)}
       {result && <div className="mt-4 max-w-xl"><PickCard p={result} onSave={onSave} /></div>}
     </section>
   );
@@ -278,19 +327,28 @@ export function LongTermTab() {
   const [holdingsError, setHoldingsError] = useState<string | null>(null);
 
   async function load() {
-    const res = await fetch("/api/long-term/recommendations", { cache: "no-store" });
-    if (!res.ok) { setMessage("Long-term store unavailable right now."); return; }
-    const body = await res.json();
-    setSnap(body.snapshot);
-    setRunning(Boolean(body.running));
+    try {
+      const res = await fetch("/api/long-term/recommendations", { cache: "no-store" });
+      if (!res.ok) { setMessage("Long-term store unavailable right now."); return; }
+      const body = await res.json();
+      setSnap(body.snapshot);
+      setRunning(Boolean(body.running));
+    } catch {
+      setMessage("Could not reach the long-term recommendations. Check the connection and refresh.");
+    }
   }
 
   async function loadHoldings() {
-    const res = await fetch("/api/long-term/saved", { cache: "no-store" });
-    if (!res.ok) { setHoldingsError("Saved long-term stocks are unavailable right now."); setHoldings(null); return; }
-    const body = await res.json();
-    setHoldingsError(null);
-    setHoldings(body.holdings as Holding[]);
+    try {
+      const res = await fetch("/api/long-term/saved", { cache: "no-store" });
+      if (!res.ok) { setHoldingsError("Saved long-term stocks are unavailable right now."); setHoldings(null); return; }
+      const body = await res.json();
+      setHoldingsError(null);
+      setHoldings(body.holdings as Holding[]);
+    } catch {
+      setHoldingsError("Could not reach saved long-term stocks.");
+      setHoldings(null);
+    }
   }
 
   // Initial fetch on mount only; the state updates land after each await.
@@ -327,6 +385,8 @@ export function LongTermTab() {
       const body = await res.json().catch(() => ({}));
       setMessage(res.ok ? `${p.symbol} saved to long-term holdings.` : `Not saved: ${body.error ?? res.status}`);
       if (res.ok) void loadHoldings();
+    } catch {
+      setMessage(`Not saved: could not reach the server for ${p.symbol}.`);
     } finally {
       setSaving(null);
     }
@@ -334,11 +394,15 @@ export function LongTermTab() {
 
   async function refresh() {
     setMessage(null);
-    const res = await fetch("/api/long-term/scan", { method: "POST" });
-    const body = await res.json().catch(() => ({}));
-    if (res.status === 202) { setRunning(true); setMessage("Scan started. This takes a few minutes."); }
-    else if (res.status === 409) { setRunning(true); setMessage("A scan is already running."); }
-    else setMessage(body.error ?? `Scan not started (${body.status ?? res.status}).`);
+    try {
+      const res = await fetch("/api/long-term/scan", { method: "POST" });
+      const body = await res.json().catch(() => ({}));
+      if (res.status === 202) { setRunning(true); setMessage("Scan started. This takes a few minutes."); }
+      else if (res.status === 409) { setRunning(true); setMessage("A scan is already running."); }
+      else setMessage(body.error ?? `Scan not started (${body.status ?? res.status}).`);
+    } catch {
+      setMessage("Scan not started: could not reach the server.");
+    }
   }
 
   return (

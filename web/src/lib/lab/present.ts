@@ -11,7 +11,7 @@ import {
 } from "./profiles.ts";
 import type { ScoreBreakdown } from "./scoring.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
-import type { LabBarReadiness } from "./scanStatus.ts";
+import type { LabBarReadiness, StockLaneScan } from "./scanStatus.ts";
 import { istToday } from "../time.ts";
 
 // A working lab setup for /opportunities: raised today (IST) and still holding a linked open paper trade.
@@ -79,6 +79,21 @@ export function whyNoSetupLines(rows: LabBarReadiness[], lastScanAt: string | nu
     lines.push(`${head}: ${counts.join(" · ")}`);
   }
   return lines;
+}
+
+const STOCK_GATE_LABEL: Record<string, string> = {
+  no_volume: "No volume", rvol: "RVOL", warmup: "Warm-up", body: "Body", level: "Level", trend: "Trend", rsi: "RSI",
+  htf_15m: "15m Trend", nifty: "NIFTY align", score: "Score", size: "Size",
+};
+
+// Research/Shadow line for the Stocks Intraday lane: the last cycle's scanned count, candidates and per-gate rejections.
+export function stockLaneStatusText(s: StockLaneScan | null): string {
+  if (!s) return "Stocks Intraday: no scan yet on this server";
+  const time = `${hhmm(istMinute(s.at))} IST`;
+  if (s.blocked && !s.gates) return `Stocks Intraday scan ${time} did not run: ${s.blocked}`;
+  const rejects = Object.entries(s.gates ?? {}).filter(([, n]) => n > 0).map(([k, n]) => `${STOCK_GATE_LABEL[k] ?? k} ${n}`);
+  const partial = s.blocked ? ` (${s.blocked})` : "";
+  return `Stocks Intraday scan ${time}${partial}: ${s.scanned} stocks · ${s.candidates} candidates · rejects: ${rejects.length ? rejects.join(" · ") : "none"}`;
 }
 
 export const PATTERN_LABEL: Record<LabPatternName, string> = {

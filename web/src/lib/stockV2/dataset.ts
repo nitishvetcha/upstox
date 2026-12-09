@@ -2,6 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Bar } from "./indicators.ts";
+import type { DailyBar } from "./swingV1.ts";
 
 export const EXPECTED_BARS = 375;
 
@@ -103,6 +104,19 @@ export function adjustBackward(bars: Bar[], symbol: string, events: CorporateAct
   for (const e of verified) {
     const cut = Date.parse(`${e.exDate}T00:00:00+05:30`);
     out = out.map((b) => (Date.parse(b.timestamp) < cut
+      ? { ...b, open: b.open * e.factor, high: b.high * e.factor, low: b.low * e.factor, close: b.close * e.factor, volume: b.volume / e.factor }
+      : b));
+  }
+  return { bars: out, applied: verified.length, skipped: mine.length - verified.length };
+}
+
+// The same rule for the daily bars the swing check uses (date-keyed, YYYY-MM-DD IST).
+export function adjustDailyBackward(bars: DailyBar[], symbol: string, events: CorporateActionEvent[]): { bars: DailyBar[]; applied: number; skipped: number } {
+  const mine = events.filter((e) => e.symbol === symbol);
+  const verified = mine.filter((e) => e.verdict === "VERIFIED" && Number.isFinite(e.factor) && e.factor > 0);
+  let out = bars;
+  for (const e of verified) {
+    out = out.map((b) => (b.date < e.exDate
       ? { ...b, open: b.open * e.factor, high: b.high * e.factor, low: b.low * e.factor, close: b.close * e.factor, volume: b.volume / e.factor }
       : b));
   }

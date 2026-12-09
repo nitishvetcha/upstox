@@ -199,3 +199,16 @@ test("protocol version constants: AUDIT_VERSION is options-audit-1a, AUDIT_VERSI
   assert.equal(current, "options-audit-1a", "Active audit protocol must be options-audit-1a");
   assert.equal(legacy, "options-audit-1", "Legacy audit protocol must remain options-audit-1");
 });
+
+test("every strike sample keeps the chain's bid, ask, ltp, iv, delta, oi and volume (null book stays null)", () => {
+  const now = new Date("2026-10-26T05:00:00Z");
+  const row = {
+    strike: 24000,
+    call: { ltp: 100, bid: 99, ask: 101, oi: 5000, chgOi: 0, volume: 800, iv: 14, delta: 0.5, instrumentKey: "CE1" },
+    put: { ltp: 80, bid: null, ask: null, oi: 4000, chgOi: null, volume: 700, iv: null, delta: -0.5, instrumentKey: "PE1" },
+  } as unknown as OptionRow;
+  const [ce, pe] = sampleRound([row], new Map(), 24000, "2026-10-27", now);
+  assert.deepEqual([ce.chainLtp, ce.chainBid, ce.chainAsk, ce.chainIv, ce.chainDelta, ce.chainOi, ce.chainVolume], [100, 99, 101, 14, 0.5, 5000, 800]);
+  assert.deepEqual([pe.chainBid, pe.chainAsk, pe.chainIv], [null, null, null]);
+  assert.equal(pe.chainOi, 4000);
+});

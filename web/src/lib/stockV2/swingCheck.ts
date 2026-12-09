@@ -64,6 +64,12 @@ export interface LastCompletedEodVerdict {
   summaryReason: string;
 }
 
+export interface SwingDataQuality {
+  quote: { status: "LIVE" | "STALE" | "UNAVAILABLE"; ageMinutes: number | null; detail: string };
+  corporateActions: { source: string; applied: number; detail: string };
+  unadjustedGap: { flagged: boolean; date: string | null; movePct: number | null; detail: string };
+}
+
 export interface SwingCheckEvaluation {
   symbol: string;
   name: string | null;
@@ -102,9 +108,43 @@ export interface SwingCheckEvaluation {
   passedReasons: string[];
   failedReasons: string[];
   advisoryChecks: SwingAdvisoryChecks;
+  dataQuality: SwingDataQuality;
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+
+// A bar that opens more than 25% away from the prior close. The stored daily series is mostly back-adjusted, but not every
+// corporate action is (SIEMENS 2025 demerger), so such a gap makes the EMAs and ATR untrustworthy: the check fails closed.
+export const UNADJUSTED_MOVE_LIMIT = 0.25;
+export function firstUnadjustedGap(bars: DailyBar[]): { date: string; movePct: number } | null {
+  for (let i = 1; i < bars.length; i++) {
+    const move = bars[i].open / bars[i - 1].close - 1;
+    if (Math.abs(move) > UNADJUSTED_MOVE_LIMIT) return { date: bars[i].date, movePct: r2(move * 100) };
+  }
+  return null;
+}
+const gapReason = (g: { date: string; movePct: number }) =>
+  `Unadjusted price gap ${g.movePct}% on ${g.date}: a split, bonus or demerger may not be adjusted in the price data. Fail closed.`;
+
+const QUOTE_STALE_MINUTES = 10;
+// Market open: the quote must carry an exchange timestamp no older than QUOTE_STALE_MINUTES. Market closed: last traded price.
+function quoteFreshness(q: SwingCheckLiveQuote | null | undefined, now: Date, marketOpen: boolean): SwingDataQuality["quote"] {
+  if (!q || q.ltp == null || !Number.isFinite(q.ltp) || q.ltp <= 0) {
+    return { status: "UNAVAILABLE", ageMinutes: null, detail: "No live quote returned. The check ran on the last completed daily bar." };
+  }
+  const ts = q.exchangeTimestamp ? Date.parse(q.exchangeTimestamp) : NaN;
+  const ageMinutes = Number.isFinite(ts) ? r2((now.getTime() - ts) / 60_000) : null;
+  if (marketOpen && (ageMinutes === null || ageMinutes > QUOTE_STALE_MINUTES)) {
+    return {
+      status: "STALE",
+      ageMinutes,
+      detail: ageMinutes === null
+        ? "Quote has no exchange timestamp while the market is open."
+        : `Quote is ${ageMinutes} min old while the market is open (limit ${QUOTE_STALE_MINUTES} min).`,
+    };
+  }
+  return { status: "LIVE", ageMinutes, detail: marketOpen ? `Quote is ${ageMinutes} min old` : "Market closed: last traded price" };
+}
 
 function mergeTodayBar(
   bars: DailyBar[],
@@ -333,6 +373,8 @@ export function evaluateSingleStockSwingModeB(input: {
   niftyBars: DailyBar[];
   liveQuote?: SwingCheckLiveQuote | null;
   now?: Date;
+  // Set by the handler after adjustBackward: where the adjustments came from and how many were applied to these bars.
+  corporateActions?: { source: string; applied: number };
 }): SwingCheckEvaluation {
   const now = input.now ?? new Date();
   const cfg = SWING_CONFIG_DEFAULTS.MODE_B_10K;
@@ -345,6 +387,9 @@ export function evaluateSingleStockSwingModeB(input: {
   const isIntradayPartial = tradingDay && istMins >= 9 * 60 + 15 && istMins < 15 * 60 + 15;
   const intradayNotice = isIntradayPartial ? INTRADAY_PARTIAL_NOTICE : null;
   const todaySessionCompleted = !tradingDay || istMins >= 15 * 60 + 30;
+  const quote = quoteFreshness(input.liveQuote, now, isIntradayPartial);
+  const gap = firstUnadjustedGap(bars);
+  const corporateActions = input.corporateActions ?? { source: "none", applied: 0 };
 
   const liveEval = evaluateModeBSeries(bars, niftyBars, cfg, now);
   const {
@@ -379,17 +424,19 @@ export function evaluateSingleStockSwingModeB(input: {
   let lastCompletedEod: LastCompletedEodVerdict | null = null;
   if (completedStockBars.length > 0) {
     const eodEval = evaluateModeBSeries(completedStockBars, completedNiftyBars, cfg, now);
+    const eodGap = firstUnadjustedGap(completedStockBars);
     lastCompletedEod = {
       signalDate: eodEval.signalDate,
-      verdict: eodEval.verdict,
+      verdict: eodGap ? "NO_TRADE" : eodEval.verdict,
       setupType: eodEval.setupType,
       entryPrice: eodEval.entryPrice,
       stopLoss: eodEval.stopLoss,
       targetPrice: eodEval.targetPrice,
       volumeRatio: eodEval.volumeRatio,
       rsVsNiftyPct: eodEval.rsVsNifty !== null ? r2(eodEval.rsVsNifty * 100) : null,
-      summaryReason:
-        eodEval.verdict === "BUY_SETUP"
+      summaryReason: eodGap
+        ? gapReason(eodGap)
+        : eodEval.verdict === "BUY_SETUP"
           ? `Qualified all Mode B gates (${eodEval.setupType}) on EOD close`
           : eodEval.failedReasons[0] ?? "Did not qualify Mode B criteria",
     };
@@ -489,7 +536,7 @@ export function evaluateSingleStockSwingModeB(input: {
     isIntradayPartial,
     intradayNotice,
     lastCompletedEod,
-    verdict,
+    verdict: gap ? "NO_TRADE" : verdict,
     setupType,
     entryPrice,
     stopLoss,
@@ -525,7 +572,7 @@ export function evaluateSingleStockSwingModeB(input: {
       rsVsNiftyPct: rsVsNifty !== null ? r2(rsVsNifty * 100) : null,
     },
     passedReasons,
-    failedReasons,
+    failedReasons: gap ? [gapReason(gap), ...failedReasons] : failedReasons,
     advisoryChecks: {
       niftyTrend,
       emaVolume: {
@@ -549,6 +596,19 @@ export function evaluateSingleStockSwingModeB(input: {
         zeroVolumeDays,
         detail: liquidityDetail,
       },
+    },
+    dataQuality: {
+      quote,
+      corporateActions: {
+        source: corporateActions.source,
+        applied: corporateActions.applied,
+        detail: corporateActions.applied > 0
+          ? `${corporateActions.applied} verified split/bonus adjustment(s) applied before the indicators`
+          : "No verified split or bonus record applied; prices are used as stored. The gap guard below still applies.",
+      },
+      unadjustedGap: gap
+        ? { flagged: true, date: gap.date, movePct: gap.movePct, detail: gapReason(gap) }
+        : { flagged: false, date: null, movePct: null, detail: `No open gap above ${UNADJUSTED_MOVE_LIMIT * 100}% in the stored bars` },
     },
   };
 }

@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 // On-demand calculator for any NSE equity symbol. Cached fundamentals (24h per ISIN); no background work.
 import { requireOperator } from "@/lib/operatorSession";
 import { ALL_LIQUID_CONSTITUENTS } from "@/lib/services/breadthConstituents.generated";
-import { resolveSymbol } from "@/lib/services/stockService";
+import { resolveSymbol, stockQuote } from "@/lib/services/stockService";
 import { evaluateLongTerm, DEFAULT_LONG_TERM_CAPITAL } from "@/lib/services/longTermEvaluator";
 import { fetchDailyBars, getFundamentals, tokenFor } from "@/lib/services/longTermProduction";
 import { normalizeEquitySymbolInput } from "@/app/api/stocks/swing-check/swingCheckHandler";
@@ -27,11 +27,28 @@ export async function GET(request: Request) {
   const token = await tokenFor();
   if (!token) return Response.json({ error: "Upstox connection required", reason: "UPSTOX_NOT_CONNECTED" }, { status: 503 });
 
+  // Each source reports its own outcome: a failed call is shown as an error, never replaced by an empty value unnoticed.
   const now = new Date();
-  const [fundamentals, candles] = await Promise.all([
-    getFundamentals(isin, token, undefined, now).catch(() => null),
-    fetchDailyBars(token, inst.instrumentKey, now).catch(() => []),
+  const failure = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const [fundRes, candleRes, quote] = await Promise.all([
+    getFundamentals(isin, token, undefined, now).then((b) => ({ ok: true as const, bundle: b })).catch((e) => ({ ok: false as const, error: failure(e) })),
+    fetchDailyBars(token, inst.instrumentKey, now).then((b) => ({ ok: true as const, bars: b })).catch((e) => ({ ok: false as const, error: failure(e) })),
+    stockQuote(inst, now).catch(() => null),
   ]);
-  const result = evaluateLongTerm({ symbol, capital, now, ltp: null, fundamentals, candles });
-  return Response.json({ generatedAt: now.toISOString(), tradingDay: istToday(now), result });
+  const fundamentals = fundRes.ok ? fundRes.bundle : null;
+  const candles = candleRes.ok ? candleRes.bars : [];
+  const ltp = quote?.ltp != null && quote.ltp > 0 ? quote.ltp : null;
+  const result = evaluateLongTerm({ symbol, capital, now, ltp, fundamentals, candles });
+  return Response.json({
+    generatedAt: now.toISOString(),
+    tradingDay: istToday(now),
+    result,
+    sources: {
+      fundamentals: fundRes.ok
+        ? { ok: true, fetchedAt: fundRes.bundle.fetchedAt, partialErrors: fundRes.bundle.errors }
+        : { ok: false, error: fundRes.error },
+      dailyCandles: candleRes.ok ? { ok: true, bars: candleRes.bars.length } : { ok: false, error: candleRes.error },
+      liveQuote: ltp != null ? { ok: true, ltp, exchangeTimestamp: quote?.exchangeTimestamp ?? null } : { ok: false, error: "No live quote; price is the last daily close." },
+    },
+  });
 }

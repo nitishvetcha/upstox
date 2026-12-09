@@ -327,6 +327,88 @@
   </div>
 </section>
 
+<section>
+  <h2>10. Phase 2: stocks (swing, long-term) and options audit capture (2026-12-09)</h2>
+  <p class="note">Scope: <code>web/</code>. Verified by <code>npm run typecheck</code> (0 errors), <code>npm test</code> (4286/4286), <code>npm run test:dom</code> (51/51) and <code>npm run build</code> (exit 0, <code>.next-verify</code> not present). Browser rendering was not checked.</p>
+
+  <div class="panel">
+    <h3>1. Options audit: bid and ask per strike (done)</h3>
+    <ul>
+      <li>Both recorders now write <code>chainBid</code>, <code>chainAsk</code>, <code>chainOi</code>, <code>chainVolume</code> and <code>chainDelta</code> beside <code>chainLtp</code> and <code>chainIv</code>: the legacy <code>optionsAudit.ts</code> (rounds in <code>.data/options-audit/rounds.jsonl</code>) and <code>optionsAuditResearch.ts</code>.</li>
+      <li>Rounds recorded before this change have no bid or ask. The fields are typed optional so old rounds still load. A null book stays null, never a guessed value.</li>
+      <li>Tests: sample fields round-trip for both recorders, including a null book.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>2. Corporate actions: why VERIFIED was 0</h3>
+    <ul>
+      <li><b>The validation found no verified event.</b> <code>.research-data/corporate-actions-verified-2026-11-08/corporate-actions-validation.json</code>: 4 tests (1 AMBIGUOUS, 3 CONTRADICTED). The all-years file: 30 tests (26 CONTRADICTED, 4 AMBIGUOUS). Every <code>observedFactor</code> sits near 1.0, so the price series shows no step at the ex-date.</li>
+      <li><b>Why that matters:</b> the stored daily series is largely back-adjusted (Infosys 1:1 bonus, 13 Jul 2006: close 210, no step). It is not adjusted everywhere. Across 2,397 daily series there are 1,582 open-vs-prior-close gaps above 25%, in 397 symbols. Examples: SIEMENS 7 Apr 2025 (−50%, an unadjusted demerger); several symbols that flip between two price levels (AHLADA, BBTCL, BSHSL).</li>
+      <li><b>So applying VERIFIED records would change nothing today</b> (none exist), and applying them to already-adjusted prices would double-count. The fail-closed guard is the control that matters: an open more than 25% from the prior close now makes the swing check NO_TRADE with the gap named.</li>
+      <li><b>Wired:</b> <code>adjustDailyBackward</code> (new, date-keyed, same rule as <code>adjustBackward</code>) runs in <code>/api/stocks/swing-check</code> before the EMAs and ATR. The count of applied adjustments is reported on the card.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>3. Swing-V1 Mode B validation (scripts/run-swing-v1-backtest.ts, EQUITY_DELIVERY_COSTS, 0.15% slippage)</h3>
+    <p class="note">The script now takes <code>SWING_EVAL_START</code>, <code>SWING_EVAL_END</code> and <code>SWING_WARMUP_START</code>. Defaults are unchanged. Universe: 189 liquid stocks with complete daily history.</p>
+    <table>
+      <tr><th>Window</th><th>Variant</th><th>Trades</th><th>Win rate</th><th>Profit factor</th><th>Expectancy</th><th>Max drawdown</th></tr>
+      <tr><td>6 months, 2026-05-04 to 11-05</td><td>Baseline 15-day cap (Upstox costs)</td><td>13</td><td>53.85%</td><td>1.206</td><td>+0.050 R</td><td>₹1,919 (5.14 R)</td></tr>
+      <tr><td>2021-01-01 to 2026-11-05</td><td>Baseline 15-day cap (Upstox costs)</td><td>285</td><td>27.02%</td><td>0.575</td><td>−0.359 R</td><td>106.11 R</td></tr>
+      <tr><td>2021-01-01 to 2026-11-05</td><td>Trail-20 EMA, 45d (Upstox costs)</td><td>138</td><td>22.46%</td><td>0.649</td><td>−0.309 R</td><td>48.12 R</td></tr>
+      <tr><td>2021-01-01 to 2026-11-05</td><td>Trail-20 EMA, 45d (zero brokerage)</td><td>138</td><td>23.91%</td><td>0.750</td><td>−0.196 R</td><td>38.44 R</td></tr>
+      <tr><td>2021-01-01 to 2026-11-05</td><td>30-day hold, 2.5x target (Upstox costs)</td><td>223</td><td>30.49%</td><td>0.826</td><td>−0.130 R</td><td>40.92 R</td></tr>
+      <tr><td>2021-01-01 to 2026-11-05</td><td>30-day hold, 2.5x target (zero brokerage)</td><td>223</td><td>30.49%</td><td>0.958</td><td>−0.019 R</td><td>27.07 R</td></tr>
+    </table>
+    <ul>
+      <li><b>Result: no edge in 2021–2026 on this universe.</b> Every variant has profit factor below 1 and negative expectancy, and the zero-brokerage versions are still negative. Fee drag is large because a ₹10,000 position carries fixed charges (₹40 brokerage and ₹20 DP per round trip, plus GST).</li>
+      <li>The gap-free breakdown excluded 0 trades: the 2021–2026 window has only 4 gap days, and no trade's holding period overlapped one. The losses are not caused by the unadjusted gaps.</li>
+      <li>The 6-month figures are 13 trades. That is too few to support any conclusion.</li>
+      <li><b>Not done:</b> no parameter tuning. The sample was not split into development and validation windows, and the strategy is not changed.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>4. Swing check card and endpoint (done)</h3>
+    <ul>
+      <li><b>Net ₹ Profit at Target</b> and <b>Net ₹ Risk at Stop-Loss</b> after delivery charges: STT 0.1% on both sides, NSE 0.00307%, SEBI, stamp 0.015% on the buy, DP ₹20 per sell, GST 18%, brokerage ₹20 per order. The cost line shows each component from the evaluator's own numbers, not hard-coded text. Confirm the ₹20 brokerage against your Upstox plan; the model assumes it.</li>
+      <li><b>Quote freshness</b> is stated explicitly: LIVE, STALE (over 10 minutes old while the market is open, or no exchange timestamp) or UNAVAILABLE. UNAVAILABLE says the check ran on the last completed daily bar.</li>
+      <li><b>Price-gap guard</b> (above) is shown as PASS or FAILED on the card.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>5. Long-term: valuation and provenance (done)</h3>
+    <ul>
+      <li><b>Repricing:</b> P/E and P/B from the key ratios are rescaled to the current price: served multiple × price now ÷ the close on the fetch date. Earnings yield = 100 ÷ P/E. This assumes the served multiples were taken on the fetch-date close. That assumption is not verified, and the card says so.</li>
+      <li><b>As-of:</b> the card shows the latest fiscal period in the income statement (for example "Mar 2026"), the fetch date, the source, and whether the price was a live quote or the last close.</li>
+      <li><b>Evaluate route</b> now uses the live quote and reports each source separately (fundamentals, daily candles, quote). It no longer swallows failures with <code>.catch(() =&gt; null)</code>, and the calculator shows the failures.</li>
+      <li><b>LongTermTab</b> now catches network errors on recommendations, saved holdings, save and refresh. Before, those were unhandled rejections with no message.</li>
+      <li><b>Not verified:</b> the served P/E definition and the exact reporting date of the key ratios. Upstox does not serve either.</li>
+      <li><b>Dead code:</b> <code>src/lib/engine/longTermEngine.ts</code> is imported by no runtime path. It carries a static table of bluechip P/E values. It was left in place, not deleted.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>6. Stocks Intraday: per-gate counters (done)</h3>
+    <ul>
+      <li>The stock lane (<code>stocksLive.ts</code>) already counted rejections per gate (<code>stocks.ts</code> <code>StockGates</code>). Each cycle now records its scanned count, candidates, gate counts, or the reason it did not run (rate limit, open-position cap, NIFTY bars missing). The record is stored in <code>scanStatus.ts</code>.</li>
+      <li>The Research / Shadow Scanners block on /opportunities shows that line. Stocks Intraday stays out of the primary feed and All Active.</li>
+      <li>Counts are per cycle (this scan), not per day. The stock gates are evaluated on the newest completed bar only.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>Open items</h3>
+    <ul>
+      <li>Browser check of the swing card, the long-term card and the research line has not been done.</li>
+      <li>Swing-V1 shows no edge on this window. Any further change needs a development and validation split before parameters move.</li>
+    </ul>
+  </div>
+</section>
+
 <script>
 const READINESS = [
   { area: "Stocks", items: [["Intraday stock lane (lab)", 0.5], ["NIFTY-missing fallback", 0.5], ["Costs and charges", 1], ["Swing (stockV2)", 0.5]] },

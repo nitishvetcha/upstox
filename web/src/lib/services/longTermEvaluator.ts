@@ -45,11 +45,21 @@ export interface LongTermResult {
   model: LongTermModel; // directional model estimate: direction, horizon bucket and ATR / structural levels
   subscores: { fundamentals: number | null; valuation: number | null; technicals: number };
   technicals: { ltp: number | null; sma50: number | null; sma200: number | null; high52w: number | null; low52w: number | null; atr14: number | null };
-  valuation: { pe: number | null; sectorPe: number | null; pb: number | null; sectorPb: number | null; verdict: string };
+  // pe / pb are the key-ratio values as served (snapshot). peRepriced / pbRepriced scale them to the current price; the
+  // band score uses the repriced values when they exist. earningsYieldPct = 100 / peRepriced ?? pe.
+  valuation: {
+    pe: number | null; sectorPe: number | null; pb: number | null; sectorPb: number | null; verdict: string;
+    peRepriced?: number | null; pbRepriced?: number | null; earningsYieldPct?: number | null;
+    valuationBasis?: "REPRICED_AT_CURRENT_PRICE" | "SNAPSHOT_AS_SERVED";
+    repricedFrom?: { date: string; close: number } | null; // the daily close the served multiples are taken to match
+  };
+  // asOf: the newest fiscal period in the income statement ("Mar 2026"); fetchedAt: when the bundle was pulled.
+  fundamentals: { asOf: string | null; fetchedAt: string | null; source: "Upstox fundamentals" | "unavailable" };
   plan: {
     capital: number;
     qty: number;
     price: number | null;
+    priceSource: "LIVE_QUOTE" | "LAST_CLOSE" | "NONE";
     deliveryChargesRoundTripEst: number | null;
     accumulationZone: { low: number; high: number } | null;
     reviewLevel: number | null;
@@ -98,10 +108,25 @@ function scoreFundamentals(f: FundamentalsBundle, missing: string[]): number {
   return pts;
 }
 
+// Served multiples scale with price: P/E at today's price = served P/E x price / the close the snapshot was taken on.
+const repriced = (served: number | null | undefined, price: number | null, ref: { close: number } | null): number | null =>
+  served != null && price != null && price > 0 && ref != null && ref.close > 0 ? round2((served * price) / ref.close) : null;
+
+// The daily close on the IST date the bundle was fetched (or the last close before it). Null when the bars do not reach back.
+export function snapshotReference(bars: DailyBar[], fetchedAt: string | null): { date: string; close: number } | null {
+  const t = fetchedAt ? Date.parse(fetchedAt) : NaN;
+  if (!Number.isFinite(t)) return null;
+  const ymd = new Date(t + 330 * 60_000).toISOString().slice(0, 10);
+  for (let i = bars.length - 1; i >= 0; i--) if (bars[i]!.date <= ymd) return { date: bars[i]!.date, close: bars[i]!.close };
+  return null;
+}
+
 // Valuation against the sector benchmark served with the key ratios. Up to 10 points each for P/E and P/B.
-function scoreValuation(f: FundamentalsBundle, missing: string[]): { points: number; pe: number | null; sectorPe: number | null; pb: number | null; sectorPb: number | null; verdict: string } {
+function scoreValuation(f: FundamentalsBundle, missing: string[], price: number | null, ref: { date: string; close: number } | null) {
   const pe = f.keyRatios?.["P/E"] ?? null;
   const pb = f.keyRatios?.["P/B"] ?? null;
+  const peNow = repriced(pe?.company, price, ref);
+  const pbNow = repriced(pb?.company, price, ref);
   let pts = 0;
   const band = (co: number | null | undefined, sec: number | null | undefined): number => {
     if (co == null || sec == null || sec <= 0) return 0;
@@ -111,10 +136,17 @@ function scoreValuation(f: FundamentalsBundle, missing: string[]): { points: num
   };
   if (!pe || pe.company == null || pe.sector == null) missing.push("P/E vs sector");
   if (!pb || pb.company == null || pb.sector == null) missing.push("P/B vs sector");
-  pts += band(pe?.company, pe?.sector) + band(pb?.company, pb?.sector);
+  pts += band(peNow ?? pe?.company, pe?.sector) + band(pbNow ?? pb?.company, pb?.sector);
   const benchmarked = pe?.company != null && pe.sector != null || pb?.company != null && pb.sector != null;
   const verdict = !benchmarked ? "Unknown (no sector benchmark)" : pts >= 15 ? "Reasonable vs sector" : pts >= 5 ? "Slightly rich vs sector" : "Rich vs sector";
-  return { points: pts, pe: pe?.company ?? null, sectorPe: pe?.sector ?? null, pb: pb?.company ?? null, sectorPb: pb?.sector ?? null, verdict };
+  const repricedAny = peNow != null || pbNow != null;
+  return {
+    points: pts, pe: pe?.company ?? null, sectorPe: pe?.sector ?? null, pb: pb?.company ?? null, sectorPb: pb?.sector ?? null, verdict,
+    peRepriced: peNow, pbRepriced: pbNow,
+    earningsYieldPct: (peNow ?? pe?.company ?? 0) > 0 ? round2(100 / (peNow ?? pe!.company!)) : null,
+    valuationBasis: repricedAny ? "REPRICED_AT_CURRENT_PRICE" as const : "SNAPSHOT_AS_SERVED" as const,
+    repricedFrom: repricedAny && ref ? { date: ref.date, close: ref.close } : null,
+  };
 }
 
 // Trend, moving averages, 52-week range, volatility floor. Each rule's points are kept small and explained by the horizon text.
@@ -273,7 +305,13 @@ export function evaluateLongTerm(input: LongTermInput): LongTermResult {
   if (bars.length < 200) missing.push(`${200 - bars.length} daily candles below the 200-day window`);
 
   const fundPts = f ? scoreFundamentals(f, missing) : null;
-  const val = f ? scoreValuation(f, missing) : { points: 0, pe: null, sectorPe: null, pb: null, sectorPb: null, verdict: "Unknown (no fundamentals)" };
+  const ref = f ? snapshotReference(bars, f.fetchedAt) : null;
+  const val = f
+    ? scoreValuation(f, missing, ltp, ref)
+    : {
+        points: 0, pe: null, sectorPe: null, pb: null, sectorPb: null, verdict: "Unknown (no fundamentals)",
+        peRepriced: null, pbRepriced: null, earningsYieldPct: null, valuationBasis: "SNAPSHOT_AS_SERVED" as const, repricedFrom: null,
+      };
   const tech = scoreTechnicals(ltp, bars);
   const model = buildLongTermModel({
     bars, ltp, atr: tech.atr14, sma50: tech.sma50, sma200: tech.sma200, sma50TwentyAgo: sma(bars.slice(0, -20), 50),
@@ -339,11 +377,21 @@ export function evaluateLongTerm(input: LongTermInput): LongTermResult {
     model,
     subscores: { fundamentals: fundPts, valuation: f ? val.points : null, technicals: tech.points },
     technicals: { ltp, sma50: tech.sma50, sma200: tech.sma200, high52w: tech.high52w, low52w: tech.low52w, atr14: tech.atr14 },
-    valuation: { pe: val.pe, sectorPe: val.sectorPe, pb: val.pb, sectorPb: val.sectorPb, verdict: val.verdict },
+    valuation: {
+      pe: val.pe, sectorPe: val.sectorPe, pb: val.pb, sectorPb: val.sectorPb, verdict: val.verdict,
+      peRepriced: val.peRepriced, pbRepriced: val.pbRepriced, earningsYieldPct: val.earningsYieldPct,
+      valuationBasis: val.valuationBasis, repricedFrom: val.repricedFrom,
+    },
+    fundamentals: {
+      asOf: f ? (f.netProfit?.[0]?.period ?? f.revenue?.[0]?.period ?? null) : null,
+      fetchedAt: f?.fetchedAt ?? null,
+      source: f ? "Upstox fundamentals" : "unavailable",
+    },
     plan: {
       capital: input.capital,
       qty,
       price: ltp,
+      priceSource: input.ltp != null && input.ltp > 0 ? "LIVE_QUOTE" : lastClose != null ? "LAST_CLOSE" : "NONE",
       deliveryChargesRoundTripEst: charges,
       accumulationZone: zone,
       reviewLevel,

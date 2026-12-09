@@ -123,3 +123,28 @@ test("a Sideways-Hold pick shows no target figures, and a snapshot saved before 
   assert.match(legacyCard.textContent ?? "", /Holding horizon:/, "a snapshot without a model keeps its verdict horizon, its only one");
   await act(async () => root.unmount());
 });
+
+test("a pick shows its P/E repriced to the current price, the fundamentals as-of period, and the price basis", async () => {
+  picks = [pick({
+    symbol: "REPR",
+    valuation: { pe: 20, sectorPe: 25, pb: 3, sectorPb: 4, verdict: "FAIR", peRepriced: 30, pbRepriced: 4.5, earningsYieldPct: 3.33, valuationBasis: "REPRICED_AT_CURRENT_PRICE", repricedFrom: { date: "2026-11-04", close: 100 } },
+    plan: { capital: 25000, qty: 25, price: 150, priceSource: "LIVE_QUOTE", deliveryChargesRoundTripEst: 30, accumulationZone: { low: 960, high: 990 }, reviewLevel: 900, reviewLevelBasis: "200 DMA", reviewDate: "2027-03-05" },
+    fundamentals: { asOf: "Mar 2026", fetchedAt: "2026-11-04T04:30:00.000Z", source: "Upstox fundamentals" },
+  })];
+  const { container, root } = await mount();
+  const text = cards(container)[0]?.textContent ?? "";
+  assert.match(text, /P\/E 30\.0 vs sector 25\.0/, "P/E shown is the repriced one");
+  assert.match(text, /Earnings yield 3\.3%/);
+  assert.match(text, /Repriced to ₹150 from the ₹100 close on 2026-11-04; served P\/E 20\.0\./, "the basis is stated");
+  assert.match(text, /Fundamentals as of Mar 2026 · fetched 2026-11-04 · source: Upstox fundamentals · price: live quote/);
+  await act(async () => root.unmount());
+});
+
+test("a pick without a recorded price basis says so instead of implying a live quote", async () => {
+  picks = [pick({ symbol: "NOBASIS" })];
+  const { container, root } = await mount();
+  const text = cards(container)[0]?.textContent ?? "";
+  assert.match(text, /Fundamentals as of — · fetched — · source: unavailable · price: price basis not recorded/);
+  assert.match(text, /Multiples as served by the data source \(no price basis available\)\./);
+  await act(async () => root.unmount());
+});

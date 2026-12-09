@@ -109,6 +109,10 @@ export interface ResearchSample {
   chainBid: number | null;
   chainAsk: number | null;
   chainIv: number | null;
+  // Absent in rounds recorded before size and delta capture; the recorder now always writes them.
+  chainOi?: number;
+  chainVolume?: number;
+  chainDelta?: number | null;
 
   // Quote fields
   quoteLtp: number | null;
@@ -277,6 +281,9 @@ export function sampleResearchRound(
         chainBid: side.bid,
         chainAsk: side.ask,
         chainIv,
+        chainOi: side.oi,
+        chainVolume: side.volume,
+        chainDelta: side.delta,
         quoteLtp,
         quoteBestBid: bestBid,
         quoteBestAsk: bestAsk,

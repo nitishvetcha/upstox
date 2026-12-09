@@ -1,5 +1,8 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { fetchUpstoxDailyBars } from "../../../../lib/services/upstoxCandles.ts";
 // POST /api/stocks/swing-check handler with dependency injection for offline unit tests.
+import { adjustDailyBackward, verifiedCorporateActions, type CorporateActionEvent } from "../../../../lib/stockV2/dataset.ts";
 import { requireOperator } from "../../../../lib/operatorSession.ts";
 import { resolveSymbol, stockQuote, type StockInstrument } from "../../../../lib/services/stockService.ts";
 import { getAccessToken } from "../../../../lib/services/upstoxAuth.ts";
@@ -20,6 +23,19 @@ import {
 import { restoreSavedPicksIfMissing } from "../../../../lib/services/savedPicksPersistence.ts";
 
 const CACHE_TTL_MS = 60_000;
+// Verified split/bonus records. Only rows with verdict VERIFIED are read; the validation file currently holds none.
+const CORP_ACTIONS_FILE = path.join(process.cwd(), ".research-data", "corporate-actions-verified-2026-11-08", "corporate-actions-validation.json");
+let verifiedActions: { events: CorporateActionEvent[]; source: string } | null = null;
+function loadVerifiedActions(): { events: CorporateActionEvent[]; source: string } {
+  if (!verifiedActions) {
+    try {
+      verifiedActions = { events: verifiedCorporateActions(JSON.parse(fs.readFileSync(CORP_ACTIONS_FILE, "utf8"))), source: "corporate-actions-validation.json" };
+    } catch {
+      verifiedActions = { events: [], source: "validation file unreadable" };
+    }
+  }
+  return verifiedActions;
+}
 const MAX_CHECK_CACHE = 25;
 
 type CacheEntry = { expiresAt: number; result: SwingCheckEvaluation };
@@ -141,14 +157,19 @@ export async function handleSwingCheck(
         : null;
     }
 
+    // Adjust before the EMAs and ATR see the bars. The fail-closed gap guard in the evaluator still runs on the result.
+    const actions = loadVerifiedActions();
+    const adjusted = adjustDailyBackward(stockBars, inst.symbol, actions.events);
+
     evaluation = evaluateSingleStockSwingModeB({
       symbol: inst.symbol,
       name: inst.name,
       instrumentKey: inst.instrumentKey,
-      stockBars,
+      stockBars: adjusted.bars,
       niftyBars,
       liveQuote,
       now,
+      corporateActions: { source: actions.source, applied: adjusted.applied },
     });
 
     if (useCache) {

@@ -41,6 +41,22 @@ export function lastLabBarReadiness(): LabBarReadiness[] {
   return readiness;
 }
 
+// The Stocks Intraday lane's last cycle: what it scanned and which gate rejected each stock, or why it did not scan.
+export interface StockLaneScan {
+  at: string;                       // ISO time of the cycle
+  scanned: number;                  // stocks whose newest completed bar was scored
+  candidates: number;               // setups that passed every gate
+  gates: Record<string, number> | null; // per-gate rejections in this cycle (stocks.ts StockGates); null when no scan ran
+  blocked: string | null;           // why the cycle did not scan (rate limit, open-position cap, NIFTY bars missing)
+}
+let stockLaneScan: StockLaneScan | null = null;
+export function recordStockLaneScan(s: StockLaneScan): void {
+  stockLaneScan = s;
+}
+export function lastStockLaneScan(): StockLaneScan | null {
+  return stockLaneScan;
+}
+
 // Daily context per index (dailyContext.ts): what the last attempt for the IST day produced.
 export interface DailyContextRow {
   index: string;             // "NIFTY", "BANKNIFTY", ...
