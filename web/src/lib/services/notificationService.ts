@@ -697,6 +697,10 @@ export async function sendSwingPickAlert(pick: {
   if (!cfg.telegramBotToken || !cfg.telegramChatId) {
     return { ok: false, error: "Telegram not configured" };
   }
+  // Fail closed: a pick with an unadjusted price gap in its bars is never sent (not even labelled).
+  if (pick.priceGapGuard === "FAILED") {
+    return { ok: false, error: "Blocked: price-gap guard FAILED" };
+  }
 
   // Per-pick dedup: one swing alert per symbol and signal date.
   const swingKey = `PICK|SWING|${pick.symbol}|${pick.signalDate}`;

@@ -549,6 +549,24 @@ describe("Telegram formatters: gates, lanes and claim release", () => {
     }
   });
 
+  it("blocks a swing pick whose price-gap guard FAILED, and does not claim its key", async () => {
+    const pick = {
+      symbol: "GAPCO", setupType: "BREAKOUT" as const, signalDate: "2026-11-27", referenceEntry: 100, qty: 100,
+      stopLoss: 95, stopPct: 5, target: 110, breakevenTrigger: 105, maxExitDate: "2026-12-18", rsVsNiftyPct: 2, volumeRatio: 1.4,
+      priceGapGuard: "FAILED" as const,
+    };
+    const cap = captureFetch(true);
+    try {
+      const res = await sendSwingPickAlert(pick);
+      assert.equal(res.ok, false);
+      assert.match(res.error ?? "", /price-gap guard FAILED/);
+      assert.equal(cap.bodies.length, 0, "nothing is sent, not even a labelled FAILED alert");
+      assert.equal((await sendSwingPickAlert({ ...pick, priceGapGuard: "PASS" })).ok, true, "a clean pick on the same key still goes out");
+    } finally {
+      cap.restore();
+    }
+  });
+
   it("spreadTier bands the bid-ask spread and says so when it is unknown", () => {
     assert.equal(spreadTier(0.8), "Tight ≤ 2%");
     assert.equal(spreadTier(2), "Tight ≤ 2%");
