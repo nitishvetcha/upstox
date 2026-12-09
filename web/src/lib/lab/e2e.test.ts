@@ -194,7 +194,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     assert.equal(m.risk.paperPortfolioRiskContext(engine.getTrades()).openPositionsCount, 0, "the closed lab trade holds no risk");
   });
 
-  it("lab-scalp-2m: a 5-minute trend pullback becomes an opportunity, an isolated paper trade, and a TIME_EXIT_45M close", async () => {
+  it("lab-scalp-2m: the 5-minute trend pullback feed that used to record is not collected live (LIVE_DISABLED_PROFILES)", async () => {
     const now = at("10:12");
     const snapshot = liveSnapshot(now);
 
@@ -208,37 +208,8 @@ describe("Strategy Lab end to end (simulated market session)", () => {
       save: (o) => m.store.savePaperOpportunity(o),
     });
     assert.deepEqual(collected.errors, []);
-    assert.deepEqual(collected.blocked, [], "the scalp spread gate must pass on this quote");
-    const opp = collected.created.map((id) => m.store.getPaperOpportunity(id)!).find((o) => o.strategyProfile === "lab-scalp-2m")!;
-    assert.ok(opp, "the pullback lane records its signal");
-    assert.equal(opp.labMeta?.timeframe, "5m");
-    assert.equal(opp.labMeta?.patternName, "PULLBACK_5M_TREND");
-
-    m.openDeps.setOpenSnapshotProviderForTests(async () => snapshot, () => now);
-    const response = await m.flow.runOpenFlow(opp.id);
-    const body = (await response.json()) as { code: string; tradeId?: string };
-    assert.equal(response.status, 201, JSON.stringify(body));
-    const engine = m.paperStore.getPaperTradingEngine();
-    const tradeOf = () => engine.getTrades().find((t) => t.id === body.tradeId)!;
-    assert.equal(tradeOf().strategyProfile, "lab-scalp-2m");
-    assert.equal(tradeOf().status, "OPEN");
-    assert.equal(tradeOf().stopLoss, opp.stop);
-
-    cycle(snapshot, plus(now, 44));
-    assert.equal(tradeOf().status, "OPEN", "still held at 44 minutes");
-    cycle(snapshot, plus(now, 45));
-    assert.equal(tradeOf().status, "CLOSED");
-    assert.equal(tradeOf().exitReason, "TIME_EXIT_45M");
-
-    m.sync.syncLinkedOpportunities();
-    assert.equal(m.store.getPaperOpportunity(opp.id)?.status, "TIME_EXIT_45M");
-
-    const rows = m.comparison.labComparison(m.store.listPaperOpportunities(), engine.getTrades());
-    const scalpRow = rows.find((r) => r.profile === "lab-scalp-2m")!;
-    assert.equal(scalpRow.signals, 1);
-    assert.equal(scalpRow.closedTrades, 1);
-    assert.equal(scalpRow.openTrades, 0);
-    assert.equal(rows.find((r) => r.profile === "lab-candle-5m")!.closedTrades, 1, "the candle trade from the previous test is untouched");
+    const created = collected.created.map((id) => m.store.getPaperOpportunity(id)!);
+    assert.equal(created.filter((o) => o.strategyProfile === "lab-scalp-2m").length, 0, "the pullback lane records nothing live");
   });
 
   it("default production config opens a 1-lot NIFTY ATM lab trade while exec-v1 stays strictly at ₹1,00,000 / 1%", async () => {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Candle, UnderlyingId } from "../types.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { collectLabOpportunities, type LabCollectDeps } from "./collector.ts";
-import { labSignalMaxAgeMs } from "./profiles.ts";
+import { isLiveLabProfile, labSignalMaxAgeMs } from "./profiles.ts";
 import type { PremiumObservation } from "./premiumObservations.ts";
 import { mockSnapshotTradeInputs as mockSnapshot } from "../testFixtures/mockSnapshotTradeInputs.ts";
 
@@ -147,9 +147,24 @@ describe("collectLabOpportunities", () => {
       },
     });
     const result = await collectLabOpportunities(deps);
-    assert.equal(result.errors.length, 3, "one error per profile (three lab profiles) on the failing index");
+    assert.equal(result.errors.length, 2, "one error per live profile (candle 5m and options runner; 2m pullback is disabled) on the failing index");
     assert.ok(result.errors.every((e) => e.startsWith("nifty") && e.endsWith("boom")));
     assert.equal(saved.length, 1, "banknifty still records its breakout");
     assert.equal(saved[0]!.underlying, "BANKNIFTY");
+  });
+
+  it("records no live lab-scalp-2m signal, while the 5m candle lane still records", async () => {
+    // Feed the breakout to every bar size, so the 2m (pullback) lane has the same bars the 5m lane gets.
+    const { deps, saved } = setup({ candles: async (index) => (index === "nifty" ? BREAKOUT_BARS : []) });
+    const result = await collectLabOpportunities(deps);
+    assert.equal(result.errors.length, 0, result.errors.join("; "));
+    assert.ok(saved.some((o) => o.strategyProfile === "lab-candle-5m"), "5m candle lane stays active");
+    assert.equal(saved.filter((o) => o.strategyProfile === "lab-scalp-2m").length, 0, "2m pullback lane is disabled for live");
+  });
+
+  it("gates live profiles: lab-scalp-2m is off, the candle and options runner lanes are on", () => {
+    assert.equal(isLiveLabProfile("lab-scalp-2m"), false);
+    assert.equal(isLiveLabProfile("lab-candle-5m"), true);
+    assert.equal(isLiveLabProfile("lab-options-runner"), true);
   });
 });

@@ -16,6 +16,12 @@ export const LAB_SINGLE_LOT_RISK = LAB_ACCOUNT_CAPITAL * (LAB_SINGLE_LOT_RISK_PE
 export const LAB_PROFILES = ["lab-candle-5m", "lab-scalp-2m", "lab-options-runner", "lab-stocks-intraday"] as const;
 export type LabProfile = (typeof LAB_PROFILES)[number];
 export type StrategyProfile = "exec-v1" | LabProfile;
+// Profiles the live collector does not scan or auto-open. Their metadata and history stay loaded. lab-scalp-2m (5m Trend Pullback)
+// lost in the backtest at commit d6980ae3: Net R -123.5 IS, -118.8 OOS, Net PF 0.85 / 0.77 at 0.35% spread.
+export const LIVE_DISABLED_PROFILES: readonly LabProfile[] = ["lab-scalp-2m"];
+export function isLiveLabProfile(profile: LabProfile): boolean {
+  return !LIVE_DISABLED_PROFILES.includes(profile);
+}
 
 // Names of stored records stay in the union after a pattern is retired (VWAP_ENGULFING_5M, MOMENTUM_SWING_2M, VWAP_RECLAIM_2M),
 // so old journal rows still type-check and label.

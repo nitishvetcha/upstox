@@ -15,7 +15,7 @@ import { scanAfternoonRunner } from "./runner.ts";
 import { contractObservation, type PremiumObservation } from "./premiumObservations.ts";
 import { evaluateTradeRisk } from "../services/risk/riskService.ts";
 import {
-  LAB_PER_TRADE_RISK, LAB_PROFILES, LAB_RULES, LAB_SINGLE_LOT_RISK, labFallbackLotSize, labRiskOverride, labSignalMaxAgeMs, targetRFor,
+  isLiveLabProfile, LAB_PER_TRADE_RISK, LAB_PROFILES, LAB_RULES, LAB_SINGLE_LOT_RISK, labFallbackLotSize, labRiskOverride, labSignalMaxAgeMs, targetRFor,
   type LabOpportunityMeta, type LabProfile, type LabSignal,
 } from "./profiles.ts";
 import { recordLabBarReadiness, recordLabScan, type LabBarReadiness, type LabLatestCheck } from "./scanStatus.ts";
@@ -116,6 +116,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
     let rolled: Snapshot | null | undefined;
     for (const profile of LAB_PROFILES) {
       if (profile === "lab-stocks-intraday") continue; // equities: stocksLive.ts
+      if (!isLiveLabProfile(profile)) continue; // disabled for live trading (profiles.ts LIVE_DISABLED_PROFILES)
       const timeframe = LAB_RULES[profile].timeframe;
       // Last write wins per index and timeframe: the bar state the scan ended with.
       const key = `${underlying}|${timeframe}`;

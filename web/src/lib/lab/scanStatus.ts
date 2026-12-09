@@ -38,3 +38,38 @@ export function recordLabBarReadiness(rows: LabBarReadiness[]): void {
 export function lastLabBarReadiness(): LabBarReadiness[] {
   return readiness;
 }
+
+// Daily context per index (dailyContext.ts): what the last attempt for the IST day produced.
+export interface DailyContextRow {
+  index: string;             // "NIFTY", "BANKNIFTY", ...
+  date: string | null;       // IST date the attempt belongs to
+  state: "LOADED" | "EMPTY" | "FAILED" | "NOT_FETCHED";
+  bars: number;              // daily bars received
+  atr14: number | null;
+  prev3DayHigh: number | null;
+  prev3DayLow: number | null;
+  error: string | null;      // why it is EMPTY or FAILED
+  attemptedAt: string | null;
+}
+
+export const DAILY_CONTEXT_INDEXES = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX"] as const;
+let dailyContextRows: DailyContextRow[] = [];
+
+export function recordDailyContextRows(rows: DailyContextRow[]): void {
+  dailyContextRows = rows;
+}
+
+export function lastDailyContextRows(): DailyContextRow[] {
+  return dailyContextRows;
+}
+
+// One line for the opportunities page: each index's daily context state, in the order the lab scans them.
+export function dailyContextText(rows: DailyContextRow[]): string {
+  const parts = DAILY_CONTEXT_INDEXES.map((name) => {
+    const row = rows.find((r) => r.index === name);
+    if (!row || row.state === "NOT_FETCHED") return `${name} not fetched yet`;
+    if (row.state === "LOADED") return `${name} loaded (${row.bars} bars, ATR14 ${row.atr14?.toFixed(1)})`;
+    return `${name} ${row.state.toLowerCase()}${row.error ? `: ${row.error}` : ""}`;
+  });
+  return `Daily context: ${parts.join(" · ")}`;
+}
