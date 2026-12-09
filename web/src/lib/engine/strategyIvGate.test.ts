@@ -34,6 +34,50 @@ describe("strategy IV gate", () => {
   });
 });
 
+// A balanced RANGE chain: equal OI at support 25000 and resistance 25500, so the iron condor wings exist and carry credit.
+// Wing width is ceil(ATR 150 / step 50) x 50 = 150, so the long wings sit at 25650 and 24850.
+const rangeSnapshot = (ivPercentile: number): Snapshot => {
+  const b = bearishSnapshotWithSpread();
+  const tpl = b.chain[0];
+  const quote = (q: typeof tpl.call, ltp: number, oi: number) => ({ ...q, ltp, bid: ltp * 0.99, ask: ltp * 1.01, oi, chgOi: null });
+  const chain = [];
+  for (let k = 24700; k <= 25800; k += 50) {
+    const callLtp = Math.max(2, 60 - (k - 25500) / 10);
+    const putLtp = Math.max(2, 60 - (25000 - k) / 10);
+    chain.push({
+      ...tpl,
+      strike: k,
+      call: quote(tpl.call, callLtp, k === 25500 ? 500_000 : 50_000),
+      put: quote(tpl.put, putLtp, k === 25000 ? 500_000 : 50_000),
+    });
+  }
+  return {
+    ...b,
+    chain,
+    ivPercentile,
+    prevClose: 25260,
+    spot: 25260,
+    breadth: { ...b.breadth, advances: 25, declines: 25, advanceDeclineRatio: 1, advancePercent: 50, declinePercent: 50, breadthPercent: 0, signal: 0, classification: "NEUTRAL" },
+    news: { score: 0, bullishPct: 33, neutralPct: 34, bearishPct: 33, eventRisk: null },
+    indicators: { ...b.indicators!, ema9: 25200, ema21: 25050, ema50: 25100, ema200: 25500, rsi: 50, macdHist: 0, pdh: 25450, pdl: 25100, orHigh: 25300, orLow: 25200 },
+  } as Snapshot;
+};
+
+describe("strategy RANGE and high-IV paths", () => {
+  it("builds an iron condor in a RANGE regime at IV percentile 65 (credit spread, not a naked buy)", () => {
+    const a = analyze(rangeSnapshot(65), NOW);
+    assert.ok(a.candidates.some((c) => c.strategy === "Iron Condor"), a.candidates.map((c) => c.strategy).join(", ") || a.blockers.join(" | "));
+    assert.ok(a.candidates.every((c) => !/^Long (Call|Put)$/.test(c.strategy)), "no single-leg long at IVP 65");
+  });
+
+  it("at IV percentile 90 (HIGH VOLATILITY) builds no naked long option and no debit spread", () => {
+    const a = analyze(rangeSnapshot(90), NOW);
+    assert.equal(a.candidates.length, 0, a.candidates.map((c) => c.strategy).join(", "));
+    assert.equal(a.plan, null);
+    assert.ok(a.blockers.some((b) => b.includes("debit strategies skipped")), a.blockers.join(" | "));
+  });
+});
+
 describe("strategy leg spread gate", () => {
   // Spread on the mid: (ask - bid) / ((bid + ask) / 2). A quote 0.8 to 1.2 of LTP is a 40% spread on any basis.
   const withQuotes = (f: (ltp: number) => { bid: number; ask: number }): Snapshot => {
