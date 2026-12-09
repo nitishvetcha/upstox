@@ -1,7 +1,7 @@
 // NAV maths: parsing, CAGR, rolling 3-year returns, maximum drawdown and volatility. Synthetic series, so every answer is known.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { annualisedVolatility, calendarYearReturns, dayChange, maxDrawdown, parseNavRows, rollingShareAbove, rollingThreeYear, shiftYears, trailingCagr, type NavPoint } from "./nav.ts";
+import { annualisedVolatility, applicableNavDate, calendarYearReturns, dayChange, maxDrawdown, parseNavRows, rollingShareAbove, rollingThreeYear, shiftYears, trailingCagr, type NavPoint } from "./nav.ts";
 
 // Points every `stepDays` days from `start`, with NAV given by `navAt(i)`.
 function series(start: string, count: number, navAt: (i: number) => number, stepDays = 7): NavPoint[] {
@@ -71,6 +71,32 @@ test("Rolling 3-year: a rising fund has a positive average and every window is p
 
 test("Rolling 3-year: null when there is less than three years of history", () => {
   assert.equal(rollingThreeYear(series("2025-01-01", 40, () => 100)), null);
+});
+
+test("shiftYears: 29 February in a non-leap year falls back to 28 February", () => {
+  assert.equal(shiftYears("2024-02-29", -1), "2023-02-28");
+  assert.equal(shiftYears("2024-02-29", 1), "2025-02-28");
+  assert.equal(shiftYears("2024-02-29", -4), "2020-02-29", "a leap day stays when the target year is leap");
+});
+
+// 2026-12-09 is a Wednesday; 2026-12-12 Saturday; 2026-12-25 Christmas (NSE holiday); 2026-11-10 Diwali (NSE holiday).
+test("applicableNavDate: before 15:00 IST on a trading day takes that day's NAV", () => {
+  assert.equal(applicableNavDate(new Date("2026-12-09T10:00:00+05:30")), "2026-12-09");
+  assert.equal(applicableNavDate(new Date("2026-12-09T14:59:00+05:30")), "2026-12-09");
+});
+
+test("applicableNavDate: at or after 15:00 IST takes the next trading day's NAV", () => {
+  assert.equal(applicableNavDate(new Date("2026-12-09T15:00:00+05:30")), "2026-12-10");
+  assert.equal(applicableNavDate(new Date("2026-12-09T15:30:00+05:30")), "2026-12-10");
+});
+
+test("applicableNavDate: a weekend takes the next trading day (Monday)", () => {
+  assert.equal(applicableNavDate(new Date("2026-12-12T10:00:00+05:30")), "2026-12-14");
+});
+
+test("applicableNavDate: a holiday takes the next trading day, skipping any weekend after it", () => {
+  assert.equal(applicableNavDate(new Date("2026-11-10T10:00:00+05:30")), "2026-11-11");
+  assert.equal(applicableNavDate(new Date("2026-12-25T10:00:00+05:30")), "2026-12-28", "Friday holiday: the weekend is skipped");
 });
 
 test("shiftYears moves a calendar date by whole years", () => {

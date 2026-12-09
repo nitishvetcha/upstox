@@ -10,11 +10,13 @@ export interface LabLatestCheck {
   volRatio: number | null;    // the bar's volume over the scanner's average
   rsi: number | null;
   trend: string | null;       // "EMA9>EMA21" or "EMA9<EMA21"
+  gates?: Record<string, number>; // per-gate rejection counts (candle 5m only): bars that failed at each gate
 }
 
 export interface LabBarReadiness {
   index: string;        // "NIFTY" or "BANKNIFTY"
   timeframe: string;    // "5m" or "2m"
+  lane?: string;        // lab profile id: candle and runner both run on 5m bars, so each keeps its own row
   bars: number;         // completed session bars the scanner had
   firstBar: string | null; // IST clock of the first session bar, e.g. "09:15"
   blocker: string | null;  // why this lane could not scan fully, null when it had its bars

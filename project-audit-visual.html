@@ -41,17 +41,19 @@
   .matrix h3 { font-size: 13px; margin: 0; }
   .road ul { margin: 6px 0 14px; padding-left: 18px; }
   .note { color: var(--dim); font-size: 12px; }
+  .done { color: var(--ready); font-weight: 600; }
+  .open { color: var(--missing); font-weight: 600; }
 </style>
 </head>
 <body>
 
 <header>
   <h1>upstox-analyzer: project audit</h1>
-  <div class="sub">Audit date 2026-12-09 (IST). Read-only review of the repository. Git HEAD at the time: e720a673 (plus two uncommitted test-file edits).</div>
+  <div class="sub">Audit date 2026-12-09 (IST). Repository review, updated after the 2026-12-09 fixes. Baseline commit 619d1478; the fixes are in the commit that follows it.</div>
   <div class="sub" style="margin-top:8px">
     <b>Coverage, stated plainly:</b> 520 non-test source files, 371 test files, 85 scripts and 224 docs are tracked. This audit <b>did not read every file in full</b>.
-    It read the lab lane (candle, collector, stocks, runner, daily context), checked the risk, cost, timing, mutual-fund and options layers by search and targeted reads, and
-    inspected the UI pages named below. Each inventory row says how deep the check went.
+    In the second pass it read in full: the mutual-fund core (nav, simulate, analytics, xirr), the options core (greeks, recommend), the lab candle, stock and runner
+    modules, time.ts, and the guarded strategy.ts (read only). Other rows were checked by grep or key-section reads, and each row says which.
   </div>
 </header>
 
@@ -71,13 +73,13 @@
       <div class="arrow">→</div>
       <div class="node n-Ready"><b>Timing & regime gates</b>IST clock, OPEN check, OR window, 13:30 entry cut, 14:30 expiry cut, 15:15 square-off.<br><code>lab/candle5m.ts</code><br><code>lab/stocks.ts</code><br><code>lab/collector.ts</code></div>
       <div class="arrow">→</div>
-      <div class="node n-Partial"><b>Calculation & scoring</b>5m ORB, pullback, afternoon runner, stock breakout. Scores: 0–100, grades A+/A/B/C.<br><small>No-volume path and daily context are guarded.</small><br><code>lab/scoring.ts</code><br><code>lab/pullback5m.ts</code><br><code>lab/runner.ts</code></div>
+      <div class="node n-Partial"><b>Calculation & scoring</b>5m ORB, pullback, afternoon runner, stock breakout. Scores: 0–100, grades A+/A/B/C.<br><small>Daily context is required by the candle and runner lanes.</small><br><code>lab/scoring.ts</code><br><code>lab/pullback5m.ts</code><br><code>lab/runner.ts</code></div>
       <div class="arrow">→</div>
       <div class="node n-Partial"><b>Risk & net-cost gates</b>Statutory charges, kill switch, lab circuit breakers, heat stop. Missing: price-band and freeze-quantity checks.<br><code>services/transactionCosts.ts</code><br><code>services/risk/riskService.ts</code><br><code>services/portfolioCircuitBreaker.ts</code></div>
       <div class="arrow">→</div>
       <div class="node n-Ready"><b>Execution (paper only)</b>Open flow, paper engine, monitor, time exits. No live order placement exists.<br><code>services/paperOpportunityOpenFlow.ts</code><br><code>services/paperCycle.ts</code></div>
       <div class="arrow">→</div>
-      <div class="node n-Partial"><b>UI display</b>Lab recommendations and status lines. Per-gate counts pending. Options engine labels its synthetic data.<br><code>components/lab/LabOpportunitySection.tsx</code><br><code>app/(research)/options-engine/page.tsx</code></div>
+      <div class="node n-Partial"><b>UI display</b>Lab recommendations and status lines, with per-gate counts on the candle lane. Options engine labels its synthetic data.<br><code>components/lab/LabOpportunitySection.tsx</code><br><code>app/(research)/options-engine/page.tsx</code></div>
     </div>
   </div>
 </section>
@@ -86,7 +88,7 @@
   <h2>3. IST market-timing lifecycle</h2>
   <div class="panel">
     <div class="timeline" id="timeline"></div>
-    <p class="note">Markers show rules found in code (green), partly present (amber), or absent (red). T+1 settlement and the 15:00 mutual-fund cut-off are not handled in code.</p>
+    <p class="note">Markers show rules found in code (green), partly present (amber), or absent (red). T+1 settlement is not modelled anywhere. The 15:00 mutual-fund cut-off exists as a pure rule in nav.ts but no purchase path calls it.</p>
   </div>
 </section>
 
@@ -97,7 +99,9 @@
       <h3><span class="badge Ready">Computed and shown</span></h3>
       <ul>
         <li>Lab latest-check line: bar time, outcome, volume ratio, RSI, EMA trend</li>
-        <li>Lab scan status and bar-readiness line</li>
+        <li>Lab latest-check: "no daily context" when the daily context is null (done)</li>
+        <li>Lab candle lane: per-gate reject counts, non-zero gates only (done)</li>
+        <li>Lab readiness: candle and runner rows kept apart on the same 5m bars (done)</li>
         <li>Daily context status line (5 indices, once per IST day)</li>
         <li>Options engine: stored samples labelled "STORED", synthetic labelled "SYNTHETIC"</li>
       </ul>
@@ -105,10 +109,9 @@
     <div>
       <h3><span class="badge Missing">Computed but hidden or unverified</span></h3>
       <ul>
-        <li>Lab: why a signal did not fire (no per-gate counts). Pending commit.</li>
-        <li>Lab: "no breakout" shown when daily context is null. Pending commit.</li>
-        <li>Stock lane: NIFTY futures-volume failure gives no reason. Pending commit.</li>
-        <li>Per-gate rejection counts from scanners: not shown anywhere.</li>
+        <li>Runner and stock lanes: no per-gate reject counts yet.</li>
+        <li>Stock lane NIFTY fallback: logged server-side each cycle, not shown on the page.</li>
+        <li>Options: IV percentile default (strategy.ts line 200) is never shown as a fallback.</li>
       </ul>
     </div>
     <div>
@@ -143,22 +146,30 @@
   <div class="panel road">
     <h3 style="color:var(--missing)">P0: safety, math and timing bugs</h3>
     <ul>
-      <li>Lab reports a null daily context as "no breakout". Fix planned in the 15:15 commit.</li>
-      <li>Stock lane fails closed when NIFTY futures volume is missing: no stock trades at all. Fix planned in the 15:15 commit.</li>
-      <li>Mutual funds: no 15:00 cut-off or NAV-date rule found in <code>web/src/lib/mutualFunds/</code>. Confirm which NAV a same-day decision uses before any MF signal is trusted.</li>
-      <li>Price-band (circuit limit) checks absent. Matters once any live order path exists; paper fills currently ignore it.</li>
+      <li><span class="done">Done:</span> null daily context reads "no daily context", not "no breakout" (collector.ts).</li>
+      <li><span class="done">Done:</span> the runner row overwrote the candle row on the same 5m bars. Rows are now keyed by lane (collector.ts, present.ts).</li>
+      <li><span class="done">Done:</span> stock lane: NIFTY without volume falls back to the spot trend and logs the reason each cycle (stocksLive.ts). It was fail-closed before.</li>
+      <li><span class="done">Done:</span> candle lane: 10:00–11:00 A+-only rule removed (candle5m.ts). Note: this reverses the 2026-12-08 decision; the backtest has not been re-run.</li>
+      <li><span class="done">Done:</span> MF date bug: shiftYears turned 29 February into 1 March in non-leap years (nav.ts). Fixed to 28 February, with tests.</li>
+      <li><span class="done">Done (rule only):</span> 15:00 IST cut-off and NAV-date rule, <code>applicableNavDate</code> in nav.ts, with tests for before, after, weekend and holiday. No purchase path calls it yet because none exists.</li>
+      <li><span class="open">Open:</span> <code>strategy.ts</code> line 200: <code>ivPercentile ?? 50</code>. A missing IV percentile silently becomes 50, which changes which strategies are built. The file is guarded; changing it needs your go-ahead.</li>
+      <li><span class="open">Open:</span> price-band (circuit limit) checks absent. Matters once any live order path exists; paper fills ignore it.</li>
     </ul>
     <h3 style="color:var(--partial)">P1: missing core logic and test coverage</h3>
     <ul>
       <li>F&amp;O freeze-quantity splitting absent. Needed before live orders.</li>
-      <li>T+1 settlement and corporate-action adjustment not verified in code; the search found only name matches.</li>
-      <li>Mutual-fund overlap and rolling-return tests not checked line by line.</li>
-      <li>Options-layer tests: only 2 files under <code>src/lib/options</code>.</li>
-      <li>Per-gate rejection counters on the lab latest-check line (planned in the 15:15 commit).</li>
+      <li><b>T+1 settlement: absent.</b> Searched all non-test source and the guarded strategy.ts and stockV2 files: no settlement lag, no cash-release model for swing capital. stockV2 fills at the next bar's open with slippage, so there is no same-bar lookahead, but capital is not recycled on T+1.</li>
+      <li><b>Corporate actions: detection and exclusion only, no price adjustment.</b> positionalTrend.ts <code>sinceLastCorporateAction</code> drops history before any overnight gap above 25%. positionalV2.ts exits a held position at the prior close on the same kind of gap. Nothing applies a split, bonus or demerger ratio, and nothing adjusts for dividends. A real results-day gap above 25% is treated the same as a corporate action.</li>
+      <li><b>Mutual-fund portfolio overlap: absent.</b> Searched mutualFunds/, components/mutualFunds/, and app/: no overlap computation or display. The earlier match was a false positive.</li>
+      <li><b>Options: no IV rank or percentile gate.</b> IV rank appears only in MarketCard.tsx and AnalysisPanels.tsx for display. recommend.ts has no IV gate.</li>
+      <li><b>Options: spread basis differs.</b> recommend.ts measures spread against the mid (5% max). strategy.ts measures it against LTP (5% max). The same contract can pass one and fail the other.</li>
+      <li><b>Upstox daily history: not verified against a real payload.</b> The daily path uses <code>normalizeCandles</code>, the same parser as the working intraday path. The repo has no real Upstox payload fixture, and <code>candles.ts</code> has no test file.</li>
+      <li>Options-layer tests: 2 files under <code>src/lib/options</code>, covering Black-Scholes, gates and sizing. No test for IV rank, expiry-day cut-off or spread basis.</li>
+      <li>Per-gate reject counts for the runner and stock lanes (candle lane done).</li>
     </ul>
     <h3 style="color:var(--info)">P2: UI display and telemetry</h3>
     <ul>
-      <li>Show the backend-computed metrics that are hidden today (scan counts, gate reasons, timestamps for each data source).</li>
+      <li>Show the backend-computed metrics that are still hidden (runner and stock gate reasons, the IV fallback, the stock NIFTY fallback).</li>
       <li>Label data age on every card that uses cached daily history.</li>
       <li>Review each page against the backend (not done in this audit).</li>
     </ul>
@@ -167,53 +178,59 @@
 
 <script>
 const READINESS = [
-  { area: "Stocks", items: [["Intraday stock lane (lab)", 0.5], ["Costs and charges", 1], ["Swing (stockV2)", 0.5]] },
-  { area: "Options", items: [["Strike and Greeks/IV", 0.5], ["Circuit limits", 0], ["Freeze quantity", 0]] },
-  { area: "Mutual funds", items: [["NAV maths, XIRR, SIP/SWP sim", 0.5], ["3:00 PM cut-off", 0], ["Overlap / rolling returns", 0.5]] },
-  { area: "Intraday", items: [["Opening range, cut-offs", 1], ["Daily context gating", 0.5], ["Square-off 15:15", 1]] },
-  { area: "Swing", items: [["Swing scan (read-only)", 0.5], ["Risk gates", 0.5]] },
+  { area: "Stocks", items: [["Intraday stock lane (lab)", 0.5], ["NIFTY-missing fallback", 0.5], ["Costs and charges", 1], ["Swing (stockV2)", 0.5]] },
+  { area: "Options", items: [["Strike and Greeks/IV", 0.5], ["IV rank / percentile gate", 0], ["Circuit limits", 0], ["Freeze quantity", 0]] },
+  { area: "Mutual funds", items: [["NAV maths, XIRR, SIP/SWP sim", 0.5], ["15:00 cut-off and NAV date (rule only)", 0.5], ["Rolling returns", 0.5], ["Portfolio overlap", 0]] },
+  { area: "Intraday", items: [["Opening range, cut-offs", 1], ["Daily context gating (explicit reasons)", 1], ["Square-off 15:15", 1]] },
+  { area: "Swing", items: [["Swing scan (read-only)", 0.5], ["Risk gates", 0.5], ["T+1 settlement", 0], ["Corporate actions (detect and exclude, no adjustment)", 0.5]] },
   { area: "Long-term", items: [["Fundamentals service", 0.5], ["Tests", 0.5]] },
 ];
 const ROWS = [
-  ["web/src/lib/lab/candle5m.ts", "Lab strategy: 5m ORB", "Ready", "Covered (lab tests)", "Yes (lab page)", "Read in full", "Daily context required (null → no signals). OR width 0.35–1.20x ATR. 10:00–11:00 A+ override (pending removal)."],
-  ["web/src/lib/lab/collector.ts", "Lab live collection", "Partial", "Covered", "Yes", "Read (key sections)", "Null daily context shows as 'no breakout' (line 149). Live-only gate is correct."],
-  ["web/src/lib/lab/stocksLive.ts", "Stock lane, live", "Partial", "Covered", "Yes", "Read (key sections)", "NIFTY side null → no stock trades (fail-closed)."],
-  ["web/src/lib/lab/stocks.ts", "Stock setup maths", "Partial", "Covered", "Yes", "Grep-checked", "STOP 0.8–1.8%, T1 1.8R, min score 82 (A+ only), RVOL 2.2x, body 70%."],
+  ["web/src/lib/lab/candle5m.ts", "Lab strategy: 5m ORB", "Ready", "Covered (lab tests)", "Yes (lab page)", "Read in full", "Daily context required (null → 'no daily context'). OR width 0.35–1.20x ATR. 10:00–11:00 A+ rule removed 2026-12-09. Per-gate reject counts: no_daily_ctx, or_width, no_pullback, htf_15m, score_gate, rvol_gate."],
+  ["web/src/lib/lab/collector.ts", "Lab live collection", "Ready", "Covered (collector tests)", "Yes", "Read (key sections)", "Null daily context reads 'no daily context'. Readiness rows keyed by lane: the runner used to overwrite the candle line on the same 5m bars."],
+  ["web/src/lib/lab/present.ts", "Lab status text", "Ready", "Covered (latestCheck tests)", "Yes", "Read in full", "Lane labels on readiness and latest-check lines; non-zero gate rejects shown on the candle line."],
+  ["web/src/lib/lab/stocksLive.ts", "Stock lane, live", "Ready", "Covered (stocksLive tests)", "Yes", "Read (key sections)", "NIFTY without volume: spot-trend fallback (open plus 15m EMA 20), logged each cycle. Was fail-closed."],
+  ["web/src/lib/lab/stocks.ts", "Stock setup maths", "Partial", "Covered", "Yes", "Grep-checked", "STOP 0.8–1.8%, T1 1.8R, min score 82 (A+ only), RVOL 2.2x, body 70%. Grade A is not accepted; spec says A/A+."],
   ["web/src/lib/lab/runner.ts", "Afternoon runner", "Ready", "Covered", "Yes", "Read (key sections)", "Needs daily context; 5m bars (not 15m); 13:30–15:10 window."],
   ["web/src/lib/lab/pullback5m.ts", "5m trend pullback", "Partial", "Covered", "Live disabled", "Read (key sections)", "Negative in backtest (IS PF 0.85, OOS 0.77). Live off since 2026-12-08."],
   ["web/src/lib/lab/dailyContext.ts", "Daily context cache", "Ready", "Covered (new tests)", "Status line", "Written and read", "1x per IST day; 15m backoff on EMPTY/FAILED; logs per attempt."],
   ["web/src/lib/lab/profiles.ts", "Lab profile config", "Ready", "Covered", "Yes", "Grep-checked", "LIVE_DISABLED_PROFILES holds lab-scalp-2m."],
   ["web/src/lib/lab/live.ts", "Lab collection wiring", "Ready", "Covered", "Yes", "Read (key sections)", "Market OPEN and provider gate; daily refresh before each cycle."],
-  ["web/src/lib/services/upstoxMarket.ts", "Broker data adapter", "Partial", "Partial", "Indirect", "Read (key sections)", "Daily history endpoint not verified against a live response. 6h cache."],
+  ["web/src/lib/services/upstoxMarket.ts", "Broker data adapter", "Partial", "Partial", "Indirect", "Read (key sections)", "Daily history: /v3/historical-candle/{key}/days/1/{to}/{from}, parsed by normalizeCandles (the intraday parser). No real payload fixture in the repo, so the daily parse is not verified by test."],
+  ["web/src/lib/services/candles.ts", "Candle parser", "Partial", "No test file found", "Indirect", "Read in full", "normalizeCandles drops malformed bars and nulls volume when every bar is zero. Throws on a non-empty response with no valid bar. No test file."],
   ["web/src/lib/services/transactionCosts.ts", "Statutory charges", "Ready", "Covered", "Indirect", "Name + test check", "Test file exists. Not read in full."],
   ["web/src/lib/services/risk/riskService.ts", "Pre-trade risk", "Partial", "5 risk test files", "Indirect", "Grep-checked", "Kill switch and max-loss terms present. Freeze and price-band checks absent."],
   ["web/src/lib/services/portfolioCircuitBreaker.ts", "Per-profile circuit breaker", "Ready", "Covered", "Indirect", "Grep-checked", "Lab breakers per profile; heat stop by profile."],
   ["web/src/lib/services/paperOpportunityOpenFlow.ts", "Paper open flow", "Ready", "Covered", "Yes", "Grep-checked", "Lab signals refused when older than the freshness window."],
   ["web/src/lib/services/paperCycle.ts", "Paper cycle", "Ready", "Covered", "Indirect", "Grep-checked", "Lab IDs only from the collector; auto-open disabled for pullback."],
-  ["web/src/lib/services/liveOpportunityCollector.ts", "Exec-v1 collector", "Partial", "Covered", "Yes", "Grep-checked", "Rejects REJECT/C grades. Exec-v1 logic lives in guarded strategy.ts (not read)."],
-  ["web/src/lib/mutualFunds/nav.ts", "NAV maths", "Partial", "Covered (nav.test.ts)", "Yes", "Grep-checked", "Dates from the series. No 15:00 cut-off or same-day NAV rule."],
-  ["web/src/lib/mutualFunds/simulate.ts", "SIP/STP/SWP simulation", "Partial", "Covered", "Yes", "Name + grep", "Not read in full."],
-  ["web/src/lib/mutualFunds/analytics.ts", "Rolling returns, overlap", "Partial", "Covered", "Yes", "Name + grep", "Overlap not confirmed in code."],
-  ["web/src/lib/mutualFunds/xirr.ts", "XIRR", "Ready", "Covered", "Yes", "Name only", "Test exists."],
-  ["web/src/lib/options/recommend.ts", "Option recommendation", "Partial", "2 test files", "Yes", "Grep-checked", "Greeks and max-loss terms present. Thin tests."],
+  ["web/src/lib/services/liveOpportunityCollector.ts", "Exec-v1 collector", "Partial", "Covered", "Yes", "Grep-checked", "Rejects REJECT/C grades. Exec-v1 logic lives in guarded strategy.ts (read only)."],
+  ["web/src/lib/engine/strategy.ts", "Exec-v1 strategy (guarded, read only)", "Partial", "Covered (engine tests)", "Yes", "Read in full", "Line 200: ivPercentile ?? 50 silently defaults a missing IV percentile to 50. Spread gate measured on LTP. No T+1, no corporate actions, no time exits in this file. Not modified."],
+  ["web/src/lib/mutualFunds/nav.ts", "NAV maths, cut-off rule", "Ready", "Covered (nav.test.ts)", "Yes", "Read in full", "Series-only maths, dates from the series. Fixed 29 February shift. New applicableNavDate: 15:00 IST cut-off, next trading day on weekends and holidays. Not yet called by any purchase path."],
+  ["web/src/lib/mutualFunds/simulate.ts", "SIP/STP/SWP simulation", "Partial", "Covered (simulate.test.ts)", "Yes", "Read in full", "Pre-tax by design. Buys at each day's closing NAV, so the 15:00 cut-off is never applied to a simulated purchase. LTCG constants are used only in scenario.ts."],
+  ["web/src/lib/mutualFunds/analytics.ts", "Rolling returns, consistency score", "Partial", "Covered (analytics.test.ts)", "Yes", "Read in full", "3-year rolling windows, drawdown vs category, consistency score. No portfolio overlap computed anywhere."],
+  ["web/src/lib/mutualFunds/xirr.ts", "XIRR", "Ready", "Covered (xirr.test.ts)", "Yes", "Read in full", "Bisection on [-99%, 1000%] with a sign-bracket check. Returns null when cash flows have one sign."],
+  ["web/src/lib/options/greeks.ts", "Black-Scholes and IV", "Ready", "Covered (options.test.ts)", "Yes", "Read in full", "Reference-value, put-call parity and IV round-trip tests. IV is a bisection on [1e-4, 5]. Theta is per calendar day. Dividends ignored (documented)."],
+  ["web/src/lib/options/recommend.ts", "Option recommendation", "Partial", "Covered (options.test.ts)", "Yes", "Read in full", "Gates: quote age 60s, spread 5% of mid, OI 1000, volume 100, 2+ days to expiry, delta 0.3–0.6, reward:risk 1.5, risk 1% of capital. No IV rank gate. Stop and target are linear in delta."],
   ["web/src/lib/options/fixture.ts", "Synthetic options data", "NA", "n/a", "Options engine (labelled)", "Name + read", "Used only by a page that labels it SYNTHETIC."],
+  ["web/src/lib/stockV2/simulate.ts", "Swing simulator", "Partial", "Covered (stockV2 tests)", "Indirect", "Grep-checked", "Entry at next bar's open with slippage (no same-bar lookahead). No T+1 capital release."],
+  ["web/src/lib/stockV2/risk.ts", "Swing sizing and costs", "Partial", "Covered", "Indirect", "Grep-checked", "Quantity = floor(capital / entry fill). Slippage presets BASE, CONSERVATIVE, ADVERSE_SLIPPAGE."],
+  ["web/src/lib/engine/positionalTrend.ts", "Positional trend, corporate-action guard", "Partial", "Covered (positionalV2 tests)", "Indirect", "Grep-checked", "sinceLastCorporateAction drops history before a >25% overnight gap. Detection only: no split or bonus ratio applied."],
   ["web/src/app/(research)/options-engine/page.tsx", "Options UI", "Ready", "Not tested", "Yes", "Read (key sections)", "Labels stored and synthetic data correctly."],
-  ["web/src/components/lab/LabOpportunitySection.tsx", "Lab UI", "Ready", "Covered (DOM)", "Yes", "Read", "Daily context status line added (pending commit of wiring)."],
-  ["web/src/app/api/backtest/contract-replay/route.test.ts", "Replay API test", "Ready", "Itself", "No", "Read", "Own data folder; flaky race fixed in the 15:15 commit."],
-  ["web/src/app/api/backtest/walk-forward-replay/route.test.ts", "Replay API test", "Ready", "Itself", "No", "Read", "Own data folder; shares the fix."],
+  ["web/src/components/lab/LabOpportunitySection.tsx", "Lab UI", "Ready", "Covered (DOM)", "Yes", "Read", "Daily context status line and readiness lines."],
+  ["web/src/app/api/backtest/contract-replay/route.test.ts", "Replay API test", "Ready", "Itself", "No", "Read", "Own data folder (HISTORICAL_DATA_DIR per file), so parallel test files do not share nifty/15m."],
+  ["web/src/app/api/backtest/walk-forward-replay/route.test.ts", "Replay API test", "Ready", "Itself", "No", "Read", "Own data folder, same fix."],
 ];
 const TIMELINE = [
   ["09:00", 0, "Pre-open: no lab collection before OPEN", "Ready"],
   ["09:15", 15, "Market open. Lab collection starts (OPEN gate)", "Ready"],
   ["09:30", 30, "Opening range closes. ORB arming begins", "Ready"],
-  ["10:00", 60, "10:00–11:00 A+ override (pending removal)", "Partial"],
+  ["10:00", 60, "10:00–11:00: A+-only rule removed 2026-12-09", "Ready"],
   ["13:30", 270, "Lab entry cut-off; runner window opens", "Ready"],
   ["14:30", 330, "Expiry-day cut-off for new option entries", "Ready"],
-  ["15:00", 360, "MF 3:00 PM cut-off: not found in code", "Missing"],
+  ["15:00", 360, "MF 3:00 PM cut-off: pure rule in nav.ts, no purchase path calls it", "Partial"],
   ["15:15", 375, "Stock square-off", "Ready"],
   ["15:30", 390, "Market close", "Ready"],
 ];
-const STATUS_ORDER = { Ready: 1, Partial: 0.5, Missing: 0, NA: null };
 
 function renderReadiness() {
   const el = document.getElementById("readiness");

@@ -9,6 +9,8 @@ import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 import { LAB_STOCK_LIVE } from "./stockUniverse.ts";
 import { NO_PRIOR, scanStockBar, sessionVwap, STOCK_MAX_OPEN, type StockBar, type StockPrior, type StockSetup } from "./stocks.ts";
+import { htfPasses, htfSeries } from "./htf.ts";
+import { logEvent } from "../ops/structuredLog.ts";
 
 export const LAB_STOCKS_STRATEGY = "Lab Stocks Intraday";
 // A completed bar older than this (its close plus the cycle slack) is stale data: no new entry is taken on it.
@@ -60,6 +62,19 @@ export function niftySideOf(bars: Candle[]): "LONG" | "SHORT" | null {
   if (vwap === null) return null;
   const close = bars[i]!.close;
   return close > vwap ? "LONG" : close < vwap ? "SHORT" : null;
+}
+
+// Fallback when NIFTY has no volume for VWAP: the spot side of its session open, confirmed by the 15m EMA 20 (htf.ts).
+// Before three 15m buckets have closed htfPasses is true, so the open alone decides, as it does for the candle scanners.
+export function niftySpotSideOf(bars: Candle[]): "LONG" | "SHORT" | null {
+  if (bars.length === 0) return null;
+  const i = bars.length - 1;
+  const close = bars[i]!.close;
+  const open = bars[0]!.open;
+  const htf = htfSeries(bars, 5)[i] ?? null;
+  if (close > open && htfPasses(htf, "LONG")) return "LONG";
+  if (close < open && htfPasses(htf, "SHORT")) return "SHORT";
+  return null;
 }
 
 export function isRateLimited(err: unknown): boolean {
@@ -118,7 +133,13 @@ export async function runLabStocksCycle(deps: LabStocksDeps): Promise<LabStocksC
 
   let niftySide: "LONG" | "SHORT" | null = null;
   try {
-    niftySide = niftySideOf(await deps.niftyBars());
+    const niftyTape = await deps.niftyBars();
+    niftySide = niftySideOf(niftyTape);
+    // No NIFTY volume means no VWAP: fall back to the spot trend, and say so in the log every cycle it is used.
+    if (niftySide === null && niftyTape.length > 0) {
+      niftySide = niftySpotSideOf(niftyTape);
+      logEvent("warn", "lab_stocks_nifty_fallback", { reason: "NIFTY futures volume missing; using spot trend fallback", side: niftySide });
+    }
   } catch (err) {
     note("NIFTY", err);
     return result;

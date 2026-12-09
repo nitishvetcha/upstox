@@ -4,6 +4,7 @@ import type { Candle, UnderlyingId } from "../types.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { collectLabOpportunities, type LabCollectDeps } from "./collector.ts";
 import { isLiveLabProfile, labSignalMaxAgeMs } from "./profiles.ts";
+import { lastLabBarReadiness } from "./scanStatus.ts";
 import type { PremiumObservation } from "./premiumObservations.ts";
 import { mockSnapshotTradeInputs as mockSnapshot } from "../testFixtures/mockSnapshotTradeInputs.ts";
 
@@ -160,6 +161,17 @@ describe("collectLabOpportunities", () => {
     assert.equal(result.errors.length, 0, result.errors.join("; "));
     assert.ok(saved.some((o) => o.strategyProfile === "lab-candle-5m"), "5m candle lane stays active");
     assert.equal(saved.filter((o) => o.strategyProfile === "lab-scalp-2m").length, 0, "2m pullback lane is disabled for live");
+  });
+
+  it("reports 'no daily context' for the candle and runner lanes, never 'no breakout', and counts the candle lane's rejects", async () => {
+    const { deps } = setup({ dailyContext: () => null });
+    await collectLabOpportunities(deps);
+    const rows = lastLabBarReadiness().filter((r) => r.index === "NIFTY" && r.timeframe === "5m");
+    assert.equal(rows.length, 2, "candle and runner keep separate rows on the same 5m bars");
+    const candle = rows.find((r) => r.lane === "lab-candle-5m");
+    assert.equal(candle?.latest?.outcome, "no daily context");
+    assert.equal(candle?.latest?.gates?.no_daily_ctx, 1, "the candle scanner counts the bar at the daily-context gate");
+    assert.equal(rows.find((r) => r.lane === "lab-options-runner")?.latest?.outcome, "no daily context");
   });
 
   it("gates live profiles: lab-scalp-2m is off, the candle and options runner lanes are on", () => {

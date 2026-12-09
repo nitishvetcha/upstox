@@ -38,15 +38,15 @@ describe("collector warmup and bar readiness", () => {
     const nifty5 = rows.find((r) => r.index === "NIFTY" && r.timeframe === "5m");
     assert.equal(nifty5?.firstBar, "09:15");
     assert.equal(nifty5?.blocker, null);
-    assert.equal(rows.length, 5, "each of the five indices reports one 5m row: both lanes read 5m bars");
-    assert.match(barReadinessLine(rows), /^Bars ready: NIFTY 5m ✓ · BANKNIFTY 5m ✓ · FINNIFTY/);
+    assert.equal(rows.length, 10, "each of the five indices reports a candle row and a runner row: both lanes read 5m bars");
+    assert.match(barReadinessLine(rows), /^Bars ready: NIFTY 5m Candle ✓ Option Runner ✓ · BANKNIFTY/);
   });
 
   it("a feed that starts after the open names the blocker instead of failing silently", async () => {
     await collectLabOpportunities(deps(async (_index, minutes) => bars("09:40", minutes, Math.floor(30 / minutes))));
     const row = lastLabBarReadiness().find((r) => r.index === "NIFTY" && r.timeframe === "5m");
     assert.match(row?.blocker ?? "", /bars start 09:40, not 09:15/);
-    assert.match(barReadinessLine(lastLabBarReadiness()), /NIFTY 5m ✗ bars start 09:40/);
+    assert.match(barReadinessLine(lastLabBarReadiness()), /NIFTY 5m Candle ✗ bars start 09:40/);
   });
 
   it("an empty feed is reported as no completed bar yet", async () => {

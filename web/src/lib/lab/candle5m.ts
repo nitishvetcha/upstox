@@ -9,8 +9,8 @@
 // The inside-bar signal needs a fresh level: its stop sits at least 0.25 ATR from the last stop in that direction.
 // RSI above 78 blocks new longs on that pattern, RSI below 22 blocks new shorts. Stops are structural, capped at 2.5 ATR.
 // VWAP and volume are optional: with no futures volume yet (partial live data) the price, EMA and RSI rules still evaluate.
-// Windows (2026-12-08 decision): entries 09:30–10:00 and 11:00–13:30 IST. 10:00–11:00 takes only A+ (score >= 85): that hour
-// is the stored history's loss cluster. The 15m close must sit on the trend side of its EMA 20 (htf.ts).
+// Entries 09:30–13:30 IST, one score floor all session (75 with volume, 72 without). The 15m close must sit on the trend
+// side of its EMA 20 (htf.ts). The 10:00–11:00 A+-only rule was removed on 2026-12-09.
 // VWAP_ENGULFING_5M was removed: on the stored history it was the worst pattern (PF 0.84, -72.5R over 1,140 trades).
 import type { Candle } from "../types.ts";
 import {
@@ -26,9 +26,6 @@ const OR_MIN_ATR = 0.35;             // opening range width, as a multiple of th
 const OR_MAX_ATR = 1.20;
 // Last entry minute: 13:30 IST.
 export const ENTRY_CUTOFF_MIN = 13 * 60 + 30;
-const DRAIN_FROM_MIN = 10 * 60;      // 10:00 IST: the hour the stored history lost in
-const DRAIN_TO_MIN = 11 * 60;        // 11:00 IST
-const A_PLUS_SCORE = 85;
 // Signals below this score (grades B and C) are dropped before they reach the ledger.
 const MIN_SCORE = 75;
 const MIN_SCORE_NO_VOLUME = 72;
@@ -45,7 +42,11 @@ const PATTERN_VOLUME = 1.3;
 
 type Direction = "LONG" | "SHORT";
 
-export function scanCandle5m(session: Candle[], daily: DailyContext | null = null): LabSignal[] {
+// Per-gate counts for the latest-check line. Each count is one bar (or one lapsed breakout) that failed at that gate, not a trade.
+export interface CandleGates { no_daily_ctx: number; or_width: number; no_pullback: number; htf_15m: number; score_gate: number; rvol_gate: number }
+export const emptyCandleGates = (): CandleGates => ({ no_daily_ctx: 0, or_width: 0, no_pullback: 0, htf_15m: 0, score_gate: 0, rvol_gate: 0 });
+
+export function scanCandle5m(session: Candle[], daily: DailyContext | null = null, gates: CandleGates = emptyCandleGates()): LabSignal[] {
   if (session.length === 0) return [];
   const date = istDate(session[0]!.timestamp);
   const opening = session.filter((c) => istMinute(c.timestamp) < OR_END);
@@ -53,7 +54,9 @@ export function scanCandle5m(session: Candle[], daily: DailyContext | null = nul
   const orbHigh = Math.max(...opening.map((c) => c.high));
   const orbLow = Math.min(...opening.map((c) => c.low));
   // The opening range must be 0.35x to 1.20x the daily ATR(14). Without daily context the width cannot be checked: no signal.
-  if (!daily || orbHigh - orbLow < OR_MIN_ATR * daily.atr14 || orbHigh - orbLow > OR_MAX_ATR * daily.atr14) return [];
+  if (!daily) { gates.no_daily_ctx += 1; return []; }
+  const width = orbHigh - orbLow;
+  if (width < OR_MIN_ATR * daily.atr14 || width > OR_MAX_ATR * daily.atr14) { gates.or_width += 1; return []; }
   const ind = sessionIndicators(session);
   const htf = htfSeries(session, 5);
   // Cooldown per direction and pattern: an inside-bar fire on the breakout bar must not block the ORB pullback that follows it.
@@ -70,9 +73,7 @@ export function scanCandle5m(session: Candle[], daily: DailyContext | null = nul
     // Execution is not known until the collector has the option quote, so the scanner scores the first four parts only.
     const scored = finishScore(scoreSetup(setup), executionPoints({ timeframe: "5m", minute: istMinute(bar.timestamp), spreadPct: undefined, eventRisk: null }));
     // Without futures volume the volume points are missing, so the same setup tops out in the 70s: the bar is judged at 72.
-    if (scored.score < (bar.volume === null ? MIN_SCORE_NO_VOLUME : MIN_SCORE)) return;
-    const m = istMinute(bar.timestamp);
-    if (m >= DRAIN_FROM_MIN && m < DRAIN_TO_MIN && scored.score < A_PLUS_SCORE) return;
+    if (scored.score < (bar.volume === null ? MIN_SCORE_NO_VOLUME : MIN_SCORE)) { gates.score_gate += 1; return; }
     lastBar[key] = i;
     lastStop[direction] = stop;
     out.push({
@@ -123,12 +124,17 @@ export function scanCandle5m(session: Candle[], daily: DailyContext | null = nul
     const crossDown = prev.close >= orbLow && bar.close < orbLow && bar.close < bar.open && body >= 0.55 &&
       rsi >= 24 && rsi <= 48 && orbLow - bar.close <= ANTI_CHASE_ATR * atr && volumeOk(PATTERN_VOLUME);
     const lapsed = (d: Direction, level: number) => (d === "LONG" ? bar.close < level : bar.close > level);
-    if (armed.LONG !== null && (i - armed.LONG > PULLBACK_WAIT_BARS || lapsed("LONG", orbHigh))) armed.LONG = null;
-    if (armed.SHORT !== null && (i - armed.SHORT > PULLBACK_WAIT_BARS || lapsed("SHORT", orbLow))) armed.SHORT = null;
+    if (armed.LONG !== null && (i - armed.LONG > PULLBACK_WAIT_BARS || lapsed("LONG", orbHigh))) { armed.LONG = null; gates.no_pullback += 1; }
+    if (armed.SHORT !== null && (i - armed.SHORT > PULLBACK_WAIT_BARS || lapsed("SHORT", orbLow))) { armed.SHORT = null; gates.no_pullback += 1; }
     const longPullback = armed.LONG !== null && i > armed.LONG && bar.low <= orbHigh + PULLBACK_ATR * atr &&
       bar.low >= orbHigh - PULLBACK_ATR * atr && bar.close > bar.open && bar.close > orbHigh && body >= 0.55 && longTrend && volumeOk(PATTERN_VOLUME);
     const shortPullback = armed.SHORT !== null && i > armed.SHORT && bar.high >= orbLow - PULLBACK_ATR * atr &&
       bar.high <= orbLow + PULLBACK_ATR * atr && bar.close < bar.open && bar.close < orbLow && body >= 0.55 && shortTrend && volumeOk(PATTERN_VOLUME);
+    // Gate counts: a breakout bar whose price structure passes but fails on volume, or on the 15m trend.
+    const upStructure = bar.close > orbHigh && bar.close > bar.open && body >= 0.55 && rsi >= 52 && rsi <= 76 && bar.close - orbHigh <= ANTI_CHASE_ATR * atr;
+    const downStructure = bar.close < orbLow && bar.close < bar.open && body >= 0.55 && rsi >= 24 && rsi <= 48 && orbLow - bar.close <= ANTI_CHASE_ATR * atr;
+    if ((upStructure || downStructure) && !volumeOk(PATTERN_VOLUME)) gates.rvol_gate += 1;
+    if ((upStructure || downStructure) && !htfPasses(htf[i] ?? null, upStructure ? "LONG" : "SHORT")) gates.htf_15m += 1;
     if (longPullback) {
       fire("LONG", "OR_BREAKOUT", "ORB_5M_BREAKOUT", bar, i, boundStop("LONG", bar.low, bar.close, atr, ORB_STOP_CAP_ATR), longReasons, setupFor("LONG", PATTERN_VOLUME, (bar.close - orbHigh) / atr));
       armed.LONG = null;

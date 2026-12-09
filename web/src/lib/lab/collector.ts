@@ -8,7 +8,7 @@ import { r2 } from "../paperMath.ts";
 import { averageVolume, completedBars, istDate, SESSION_OPEN_MIN, sessionIndicators, type DailyContext } from "./bars.ts";
 import { istMinutes, istToday } from "../time.ts";
 import { scoreAtCreation } from "./scoring.ts";
-import { scanCandle5m } from "./candle5m.ts";
+import { emptyCandleGates, scanCandle5m, type CandleGates } from "./candle5m.ts";
 import { scanPullback5m } from "./pullback5m.ts";
 import { atmRow, buildLabAnalysis } from "./premium.ts";
 import { scanAfternoonRunner } from "./runner.ts";
@@ -64,13 +64,14 @@ const CHART_BARS = 80;
 
 // Same windows as the scanners: candle5m.ts and pullback5m.ts average 20 bars of volume. Used only for the latest-check line.
 const VOLUME_LOOKBACK: Record<LabProfile, number> = { "lab-candle-5m": 20, "lab-scalp-2m": 20, "lab-options-runner": 20, "lab-stocks-intraday": 20 };
+const NEEDS_DAILY_CONTEXT = new Set<LabProfile>(["lab-candle-5m", "lab-options-runner"]);
 const NO_SIGNAL: Record<LabProfile, string> = {
   "lab-candle-5m": "no breakout", "lab-scalp-2m": "no trend pullback", "lab-options-runner": "no afternoon break", "lab-stocks-intraday": "no equity break",
 };
 
 // The daily context (prior 3 sessions, ATR14) gates the candle and runner scanners. Null blocks them: see deps.dailyContext.
-const SCANNERS: Record<LabProfile, (session: Candle[], daily: DailyContext | null) => LabSignal[]> = {
-  "lab-candle-5m": (session, daily) => scanCandle5m(session, daily),
+const SCANNERS: Record<LabProfile, (session: Candle[], daily: DailyContext | null, gates: CandleGates) => LabSignal[]> = {
+  "lab-candle-5m": (session, daily, gates) => scanCandle5m(session, daily, gates),
   "lab-scalp-2m": (session) => scanPullback5m(session),
   "lab-options-runner": (session, daily) => scanAfternoonRunner(session, LAB_RULES["lab-options-runner"], daily),
   // Equities are scanned and paper-traded by stocksLive.ts, never as index options.
@@ -118,10 +119,10 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
       if (profile === "lab-stocks-intraday") continue; // equities: stocksLive.ts
       if (!isLiveLabProfile(profile)) continue; // disabled for live trading (profiles.ts LIVE_DISABLED_PROFILES)
       const timeframe = LAB_RULES[profile].timeframe;
-      // Last write wins per index and timeframe: the bar state the scan ended with.
-      const key = `${underlying}|${timeframe}`;
+      // Last write wins per index, timeframe and lane: the bar state the scan ended with. Lanes sharing a timeframe keep separate rows.
+      const key = `${underlying}|${timeframe}|${profile}`;
       const note = (bars: number, firstBar: string | null, blocker: string | null, latest = readiness.get(key)?.latest ?? null) =>
-        readiness.set(key, { index: underlying, timeframe, bars, firstBar, blocker, latest });
+        readiness.set(key, { index: underlying, timeframe, lane: profile, bars, firstBar, blocker, latest });
       try {
         const rules = LAB_RULES[profile];
         // Completed bars only: a bar still forming has partial volume. The check is repeated here so every feed is covered.
@@ -136,7 +137,9 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
         const firstBar = session[0] ? istHHMM(session[0].timestamp) : null;
         // Bars that start after the open leave the opening range (and its volume history) incomplete for the day.
         const lateStart = session[0] !== undefined && istMinutes(new Date(session[0].timestamp)).minutes > SESSION_OPEN_MIN;
-        const signals = SCANNERS[profile](session, deps.dailyContext?.(index) ?? null);
+        const daily = deps.dailyContext?.(index) ?? null;
+        const gates = emptyCandleGates();
+        const signals = SCANNERS[profile](session, daily, gates);
         const lastIndex = session.length - 1;
         const last = session[lastIndex]!;
         const indicators = sessionIndicators(session);
@@ -146,7 +149,9 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
         const atLast = signals.find((s) => s.signalTime === last.timestamp);
         const latest: LabLatestCheck = {
           barTime: istHHMM(last.timestamp),
-          outcome: atLast ? `${atLast.patternName} signal` : NO_SIGNAL[profile],
+          // A missing daily context is reported as such, never as a quiet market (both scanners return nothing without it).
+          outcome: atLast ? `${atLast.patternName} signal` : daily === null && NEEDS_DAILY_CONTEXT.has(profile) ? "no daily context" : NO_SIGNAL[profile],
+          gates: profile === "lab-candle-5m" ? { ...gates } : undefined,
           volRatio: last.volume !== null && avgVolume ? r2(last.volume / avgVolume) : null,
           rsi: indicators.rsi[lastIndex] ?? null,
           trend: ema9 === null || ema21 === null ? null : ema9 >= ema21 ? "EMA9>EMA21" : "EMA9<EMA21",

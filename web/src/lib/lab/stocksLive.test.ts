@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Candle } from "../types.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
-import { FETCH_CONCURRENCY, runLabStocksCycle, type LabStocksDeps, type LabStocksLedger } from "./stocksLive.ts";
+import { FETCH_CONCURRENCY, niftySpotSideOf, runLabStocksCycle, type LabStocksDeps, type LabStocksLedger } from "./stocksLive.ts";
 import { LAB_STOCK_LIVE, LAB_STOCK_UNIVERSE } from "./stockUniverse.ts";
 import { breakoutBars, istStamp, PRIOR_SESSION } from "./testFixtures/stockBreakout.ts";
 import { STOCK_MAX_OPEN } from "./stocks.ts";
@@ -81,12 +81,29 @@ describe("runLabStocksCycle: entries", () => {
     assert.equal(calls.length, 0);
   });
 
-  it("fails closed when NIFTY has no volume to build its VWAP: no stock is entered", async () => {
-    const { ledger, calls } = fakeLedger();
-    const noVolume: Candle[] = breakoutBars().map((b) => ({ ...b, volume: null }));
-    const result = await runLabStocksCycle(deps({ ledger, niftyBars: async () => noVolume }));
-    assert.deepEqual(result.opened, []);
-    assert.equal(calls.length, 0);
+  it("NIFTY with no volume falls back to its spot trend: the same long setup opens as on the VWAP path", async () => {
+    const withVwap = await runLabStocksCycle(deps({ ledger: fakeLedger().ledger, niftyBars: async () => niftyTrend(1, 1000) }));
+    const { ledger } = fakeLedger();
+    const result = await runLabStocksCycle(deps({ ledger, niftyBars: async () => niftyTrend(1, null) }));
+    assert.ok(withVwap.opened.length > 0, "the VWAP path opens the long setup");
+    assert.deepEqual(result.opened, withVwap.opened, "the spot fallback reaches the same LONG side");
+  });
+});
+
+// NIFTY bars that rise or fall steadily from the open, so the spot side and the 15m trend are unambiguous.
+function niftyTrend(direction: 1 | -1, volume: number | null, count = 40): Candle[] {
+  return Array.from({ length: count }, (_, k) => {
+    const o = 100 + direction * 0.1 * k;
+    const c = o + direction * 0.1;
+    return { timestamp: istStamp(9 * 60 + 15 + 5 * k), open: o, high: Math.max(o, c) + 0.05, low: Math.min(o, c) - 0.05, close: c, volume };
+  });
+}
+
+describe("niftySpotSideOf", () => {
+  it("reads the spot side of the session open, confirmed by the 15m EMA 20", () => {
+    assert.equal(niftySpotSideOf(niftyTrend(1, null)), "LONG");
+    assert.equal(niftySpotSideOf(niftyTrend(-1, null)), "SHORT");
+    assert.equal(niftySpotSideOf([]), null);
   });
 });
 

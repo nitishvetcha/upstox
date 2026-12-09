@@ -1,5 +1,6 @@
 // NAV history maths for one mutual fund. Pure: no I/O, and every date comes from the series itself.
-// Rates are decimals (0.12 = 12%); the UI formats them as percentages.
+// Rates are decimals (0.12 = 12%); the UI formats them as percentages. applicableNavDate maps a purchase time to its NAV date.
+import { istMinutes, istToday, isTradingDay } from "../time.ts";
 
 export interface NavPoint {
   date: string; // YYYY-MM-DD
@@ -18,11 +19,26 @@ const dayMs = (date: string) => Date.parse(`${date}T00:00:00Z`);
 
 export const yearsBetween = (from: string, to: string) => (dayMs(to) - dayMs(from)) / (YEAR_DAYS * DAY_MS);
 
-// The calendar date `years` years away from `date`.
+// The calendar date `years` years away from `date`. 29 February in a non-leap year falls back to 28 February.
 export function shiftYears(date: string, years: number): string {
   const d = new Date(dayMs(date));
+  const month = d.getUTCMonth();
   d.setUTCFullYear(d.getUTCFullYear() + years);
+  if (d.getUTCMonth() !== month) d.setUTCDate(0);
   return d.toISOString().slice(0, 10);
+}
+
+// Mutual fund purchases placed at or after 15:00 IST take the next NAV. Trading days come from time.ts: shortcut: AMFI
+// business days can differ on special (Muhurat/Budget) sessions; align them when that calendar is available.
+export const MF_CUTOFF_MIN = 15 * 60;
+const nextDay = (ymd: string) => new Date(dayMs(ymd) + DAY_MS).toISOString().slice(0, 10);
+
+// The date whose NAV a purchase at `now` receives: the same IST day before 15:00 on a trading day, else the next trading day.
+export function applicableNavDate(now: Date): string {
+  const today = istToday(now);
+  let ymd = isTradingDay(today) && istMinutes(now).minutes < MF_CUTOFF_MIN ? today : nextDay(today);
+  while (!isTradingDay(ymd)) ymd = nextDay(ymd);
+  return ymd;
 }
 
 // Drops malformed or non-positive rows, sorts oldest first, and keeps one NAV per date.

@@ -30,21 +30,26 @@ export function isLabSessionActivity(opp: PaperOpportunity, today: string): bool
 export function latestCheckLine(rows: LabBarReadiness[]): string {
   if (rows.length === 0) return "Latest check: no lab scan yet in this process";
   const parts = rows.map((r) => {
-    if (!r.latest) return r.blocker ? `${r.index} ${r.timeframe} ✗ ${r.blocker}` : `${r.index} ${r.timeframe} no completed bar yet`;
-    const { barTime, outcome, volRatio, rsi, trend } = r.latest;
+    if (!r.latest) return r.blocker ? `${r.index} ${laneLabel(r)} ✗ ${r.blocker}` : `${r.index} ${laneLabel(r)} no completed bar yet`;
+    const { barTime, outcome, volRatio, rsi, trend, gates } = r.latest;
     const detail = [volRatio === null ? "vol n/a" : `vol ${volRatio.toFixed(1)}x`, rsi === null ? null : `RSI ${Math.round(rsi)}`, trend]
       .filter((d): d is string => d !== null)
       .join(", ");
-    return `${r.index} ${r.timeframe} ${barTime} bar ${outcome} (${detail})`;
+    // Gate counts list only the gates that rejected something, so a quiet bar stays one short line.
+    const rejects = gates ? Object.entries(gates).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(", ") : "";
+    return `${r.index} ${laneLabel(r)} ${barTime} bar ${outcome} (${detail})${rejects ? ` · rejects: ${rejects}` : ""}`;
   });
   return `Latest check: ${parts.join(" · ")}`;
 }
 
 // Header line for the lanes: "Bars ready: NIFTY 5m ✓ 2m ✓ · BANKNIFTY 5m ✓ 2m ✓", or the blocker that held one lane back.
+// The lane's short name when the row carries one, else its timeframe (rows built without a lane keep the old text).
+const laneLabel = (r: { timeframe: string; lane?: string }) => (r.lane && SHORT_PROFILE[r.lane as LabProfile]) || r.timeframe;
+
 export function barReadinessLine(rows: LabBarReadiness[]): string {
   if (rows.length === 0) return "Bars: no live lab scan yet in this process";
   const byIndex = new Map<string, string[]>();
-  for (const r of rows) byIndex.set(r.index, [...(byIndex.get(r.index) ?? []), r.blocker ? `${r.timeframe} ✗ ${r.blocker}` : `${r.timeframe} ✓`]);
+  for (const r of rows) byIndex.set(r.index, [...(byIndex.get(r.index) ?? []), r.blocker ? `${laneLabel(r)} ✗ ${r.blocker}` : `${laneLabel(r)} ✓`]);
   return `Bars ready: ${[...byIndex].map(([index, parts]) => `${index} ${parts.join(" ")}`).join(" · ")}`;
 }
 
