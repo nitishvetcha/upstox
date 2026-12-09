@@ -17,6 +17,7 @@ import {
   type TopUp,
 } from "@/lib/mutualFunds/scenario";
 import { pct } from "./FundComparisonTable";
+import { FundRuleNotes, NavCutoffNote } from "./FundNotes";
 
 type Mode = "HISTORY" | "FUTURE";
 interface HistoryResponse {
@@ -71,7 +72,19 @@ function bestIndex(cells: (ScenarioResult | null)[]): number {
   return valued.reduce((a, b) => (b.v > a.v ? b : a)).i;
 }
 
-export function SipLumpsumPanel({ code, fundName, cagr3y }: { code: number | null; fundName: string | null; cagr3y: number | null }) {
+export function SipLumpsumPanel({
+  code,
+  fundName,
+  cagr3y,
+  category = null,
+  now,
+}: {
+  code: number | null;
+  fundName: string | null;
+  cagr3y: number | null;
+  category?: string | null;
+  now?: Date; // for tests; the page reads the clock
+}) {
   const nextId = useRef(3); // "p1" and "p2" are the default plans
   const newId = () => `p${nextId.current++}`;
   const [plans, setPlans] = useState<MutualFundScenario[]>(() => [
@@ -160,6 +173,7 @@ export function SipLumpsumPanel({ code, fundName, cagr3y }: { code: number | nul
           </button>
         ))}
       </div>
+      <NavCutoffNote now={now} />
 
       <div className="mb-3 flex flex-wrap gap-2">
         {PRESETS.map((p) => (
@@ -218,7 +232,7 @@ export function SipLumpsumPanel({ code, fundName, cagr3y }: { code: number | nul
               })}
             />
           )}
-          {history && <p className="text-xs text-zinc-500">Pre-tax. Each purchase uses the first NAV on or after its date. Windows the history does not cover show n/a.</p>}
+          {history && <p className="text-xs text-zinc-500">Pre-tax. Each purchase uses the first NAV on or after its date, as if placed before the 15:00 IST cut-off. Windows the history does not cover show n/a.</p>}
         </div>
       ) : (
         <div className="mt-4 space-y-3">
@@ -249,6 +263,7 @@ export function SipLumpsumPanel({ code, fundName, cagr3y }: { code: number | nul
           <p className="text-xs text-zinc-500">Projection only: no fund&apos;s future return is known. LTCG assumes one exit at the horizon, with the ₹1.25 lakh exemption applied once.</p>
         </div>
       )}
+      {code !== null && fundName && <FundRuleNotes category={category} name={fundName} />}
     </Card>
   );
 }

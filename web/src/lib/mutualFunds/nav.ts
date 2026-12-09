@@ -101,26 +101,105 @@ export interface RollingStats {
   avg: number;
   min: number;
   max: number;
-  median: number; // median 3-year CAGR across windows
-  positiveShare: number; // share of 3-year windows that ended with a positive CAGR
+  median: number; // median CAGR across the windows
+  positiveShare: number; // share of windows that ended with a positive CAGR
 }
 
-// Every point that has a point three years earlier gives one 3-year CAGR.
-export function rollingWindowCagrs(series: readonly NavPoint[]): number[] {
-  const values: number[] = [];
+export interface RollingPoint {
+  date: string; // end date of the window
+  cagr: number;
+}
+
+// Every point that has a point `years` earlier gives one CAGR over that window, dated at its end.
+export function rollingCagrPoints(series: readonly NavPoint[], years: number): RollingPoint[] {
+  const out: RollingPoint[] = [];
   for (const p of series) {
-    const i = indexOnOrBefore(series, shiftYears(p.date, -3));
+    const i = indexOnOrBefore(series, shiftYears(p.date, -years));
     if (i < 0) continue;
     const s = series[i]!;
-    values.push(cagrOf(s.nav, p.nav, yearsBetween(s.date, p.date)));
+    out.push({ date: p.date, cagr: cagrOf(s.nav, p.nav, yearsBetween(s.date, p.date)) });
   }
-  return values;
+  return out;
+}
+
+export function rollingWindowCagrs(series: readonly NavPoint[], years = 3): number[] {
+  return rollingCagrPoints(series, years).map((p) => p.cagr);
 }
 
 // Share of 3-year windows whose CAGR beat `rate`. Null when no window exists yet.
 export function rollingShareAbove(series: readonly NavPoint[], rate: number): number | null {
   const values = rollingWindowCagrs(series);
   return values.length ? values.filter((v) => v > rate).length / values.length : null;
+}
+
+const median = (sorted: readonly number[]) => (sorted.length % 2 ? sorted[sorted.length >> 1]! : (sorted[sorted.length / 2 - 1]! + sorted[sorted.length / 2]!) / 2);
+
+// Share of this fund's `years`-rolling windows whose CAGR beat the median of the peers' CAGR over the same end date.
+// Peers with no window on that date are skipped; a window with no peer on that date is not counted. Null when none is counted.
+export function beatShareAgainst(own: readonly NavPoint[], peers: readonly (readonly NavPoint[])[], years: number): number | null {
+  const peerMaps = peers.map((p) => new Map(rollingCagrPoints(p, years).map((r) => [r.date, r.cagr] as const)));
+  let counted = 0;
+  let beat = 0;
+  for (const pt of rollingCagrPoints(own, years)) {
+    const vals = peerMaps.flatMap((m) => (m.has(pt.date) ? [m.get(pt.date)!] : [])).sort((a, b) => a - b);
+    if (vals.length === 0) continue;
+    counted++;
+    if (pt.cagr > median(vals)) beat++;
+  }
+  return counted ? beat / counted : null;
+}
+
+// Risk-free rate for Sortino. shortcut: fixed 6%, not the live G-sec yield; refresh when rates move.
+export const RISK_FREE_RATE = 0.06;
+
+// Annualised downside deviation of log returns: only the negative moves count, so a rising fund has none.
+export function downsideDeviation(series: readonly NavPoint[]): number | null {
+  if (series.length < 3) return null;
+  const span = yearsBetween(series[0]!.date, series[series.length - 1]!.date);
+  if (!(span > 0)) return null;
+  const n = series.length - 1;
+  let sumSq = 0;
+  for (let i = 1; i < series.length; i++) {
+    const r = Math.log(series[i]!.nav / series[i - 1]!.nav);
+    if (r < 0) sumSq += r * r;
+  }
+  return Math.sqrt(sumSq / n) * Math.sqrt(n / span);
+}
+
+// Sortino over the trailing 3 years: (3-year CAGR - risk-free rate) / downside deviation. Null when there is no downside
+// (the ratio is unbounded) or the history is shorter than three years.
+export function sortinoRatio(series: readonly NavPoint[]): number | null {
+  if (series.length < 2) return null;
+  const end = series[series.length - 1]!;
+  const i = indexOnOrBefore(series, shiftYears(end.date, -3));
+  if (i < 0) return null;
+  const dd = downsideDeviation(series.slice(i));
+  const c = trailingCagr(series, 3);
+  if (dd === null || dd === 0 || c === null) return null;
+  return (c - RISK_FREE_RATE) / dd;
+}
+
+// What a purchase placed at `now` gets. `cutoffPassed` is true at or after 15:00 IST on a trading day; a non-trading day
+// is its own status, because the NAV date then comes from the next trading day, not from today.
+export interface NavCutoff {
+  applicableDate: string;
+  status: "BEFORE_CUTOFF" | "AT_OR_AFTER_CUTOFF" | "NON_TRADING_DAY";
+}
+
+export function navCutoffStatus(now: Date): NavCutoff {
+  const today = istToday(now);
+  const status = !isTradingDay(today)
+    ? "NON_TRADING_DAY"
+    : istMinutes(now).minutes < MF_CUTOFF_MIN
+      ? "BEFORE_CUTOFF"
+      : "AT_OR_AFTER_CUTOFF";
+  return { applicableDate: applicableNavDate(now), status };
+}
+
+// One line for the user: which NAV a purchase placed now gets, and why. Used by the page and the Telegram text.
+export function describeCutoff(c: NavCutoff): string {
+  const when = c.status === "BEFORE_CUTOFF" ? "before the 15:00 IST cut-off" : c.status === "AT_OR_AFTER_CUTOFF" ? "after the 15:00 IST cut-off" : "market closed";
+  return `A purchase placed now (${when}) takes the NAV dated ${c.applicableDate}`;
 }
 
 // Latest move against the previous NAV, in rupees and as a fraction. Null with fewer than two NAVs.
@@ -151,7 +230,12 @@ export function calendarYearReturns(series: readonly NavPoint[], count: number):
 }
 
 export function rollingThreeYear(series: readonly NavPoint[]): RollingStats | null {
-  const values = rollingWindowCagrs(series);
+  return rollingStats(series, 3);
+}
+
+// Distribution of the `years`-rolling CAGRs: average, median, min, max and the share of positive windows. Null with no window.
+export function rollingStats(series: readonly NavPoint[], years: number): RollingStats | null {
+  const values = rollingWindowCagrs(series, years);
   if (values.length === 0) return null;
   const sum = values.reduce((a, b) => a + b, 0);
   const sorted = [...values].sort((a, b) => a - b);

@@ -1,7 +1,25 @@
 // NAV maths: parsing, CAGR, rolling 3-year returns, maximum drawdown and volatility. Synthetic series, so every answer is known.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { annualisedVolatility, applicableNavDate, calendarYearReturns, dayChange, maxDrawdown, parseNavRows, rollingShareAbove, rollingThreeYear, shiftYears, trailingCagr, type NavPoint } from "./nav.ts";
+import {
+  annualisedVolatility,
+  applicableNavDate,
+  beatShareAgainst,
+  calendarYearReturns,
+  dayChange,
+  describeCutoff,
+  downsideDeviation,
+  maxDrawdown,
+  navCutoffStatus,
+  parseNavRows,
+  rollingShareAbove,
+  rollingStats,
+  rollingThreeYear,
+  shiftYears,
+  sortinoRatio,
+  trailingCagr,
+  type NavPoint,
+} from "./nav.ts";
 
 // Points every `stepDays` days from `start`, with NAV given by `navAt(i)`.
 function series(start: string, count: number, navAt: (i: number) => number, stepDays = 7): NavPoint[] {
@@ -130,4 +148,58 @@ test("share of 3-year windows that beat a hurdle rate", () => {
   assert.ok(Math.abs((rollingShareAbove(steady, 0.06) ?? 0) - 1) < 1e-9, "every window beats 6%");
   assert.equal(rollingShareAbove(steady, 0.08), 0, "no window beats 8%");
   assert.equal(rollingShareAbove(series("2025-01-01", 40, () => 100), 0.06), null, "no 3-year window yet");
+});
+
+test("rolling 5-year stats: a steady 7% fund has a median 5-year CAGR of about 7%, and windows only from year five", () => {
+  const s = series("2015-01-07", 400, (i) => 100 * 1.07 ** (i / 52));
+  const r = rollingStats(s, 5);
+  assert.ok(r && r.count > 0);
+  assert.ok(Math.abs(r!.median - 0.07) < 0.002, `median ${r!.median}`);
+  assert.equal(rollingStats(series("2024-01-01", 100, () => 100), 5), null, "under five years of history: no window");
+});
+
+test("category beat: a fund growing 12% beats peers at 8% in every window, and loses to peers at 15%", () => {
+  const own = series("2019-01-07", 300, (i) => 100 * 1.12 ** (i / 52));
+  const slow = series("2019-01-07", 300, (i) => 100 * 1.08 ** (i / 52));
+  const fast = series("2019-01-07", 300, (i) => 100 * 1.15 ** (i / 52));
+  assert.equal(beatShareAgainst(own, [slow], 3), 1);
+  assert.equal(beatShareAgainst(own, [fast], 3), 0);
+  assert.equal(beatShareAgainst(own, [], 3), null, "no peers, no comparison");
+});
+
+test("category beat compares on the same end dates: the median of peers, and a peer with no window on a date is skipped", () => {
+  const own = series("2019-01-07", 300, (i) => 100 * 1.12 ** (i / 52));
+  const slow = series("2019-01-07", 300, (i) => 100 * 1.08 ** (i / 52));
+  const fast = series("2019-01-07", 300, (i) => 100 * 1.15 ** (i / 52));
+  // Median of (8%, 15%) is 11.5%: the 12% fund beats the median in every window.
+  assert.equal(beatShareAgainst(own, [slow, fast], 3), 1);
+  // A peer that only starts after the fund's windows end gives no comparison at all.
+  assert.equal(beatShareAgainst(own, [series("2030-01-01", 10, () => 100)], 3), null);
+});
+
+test("downside deviation: only falling log returns count, so an alternating 1% fund has about half the volatility", () => {
+  const s = series("2024-01-01", 800, (i) => (i % 2 === 0 ? 100 : 101), 1);
+  const expected = Math.log(101 / 100) * Math.sqrt(0.5) * Math.sqrt(365.25);
+  assert.ok(Math.abs((downsideDeviation(s) ?? NaN) - expected) < 0.01, `got ${downsideDeviation(s)}`);
+  assert.equal(downsideDeviation(series("2024-01-01", 40, (i) => 100 * 1.01 ** i, 1)), 0, "a rising fund has no downside");
+});
+
+test("Sortino: needs three years of history, and is null when the fund never falls", () => {
+  assert.equal(sortinoRatio(series("2025-01-01", 40, (i) => 100 + (i % 2), 7)), null, "under three years");
+  assert.equal(sortinoRatio(series("2019-01-07", 300, (i) => 100 * 1.1 ** (i / 52))), null, "no downside");
+  const dipping = series("2019-01-07", 300, (i) => 100 * 1.15 ** (i / 52) * (i % 3 === 2 ? 0.96 : 1));
+  const sortino = sortinoRatio(dipping);
+  assert.ok(sortino !== null && sortino > 0, `sortino ${sortino}`);
+});
+
+test("cut-off: before 15:00 IST on a trading day takes that day; at 15:00 it moves on; a weekend or holiday is its own status", () => {
+  assert.deepEqual(navCutoffStatus(new Date("2026-12-09T14:59:00+05:30")), { applicableDate: "2026-12-09", status: "BEFORE_CUTOFF" });
+  assert.deepEqual(navCutoffStatus(new Date("2026-12-09T15:00:00+05:30")), { applicableDate: "2026-12-10", status: "AT_OR_AFTER_CUTOFF" });
+  assert.deepEqual(navCutoffStatus(new Date("2026-12-12T10:00:00+05:30")), { applicableDate: "2026-12-14", status: "NON_TRADING_DAY" });
+  assert.deepEqual(navCutoffStatus(new Date("2026-12-25T10:00:00+05:30")), { applicableDate: "2026-12-28", status: "NON_TRADING_DAY" });
+});
+
+test("cut-off wording: the sentence names the NAV date and why", () => {
+  assert.equal(describeCutoff({ applicableDate: "2026-12-10", status: "AT_OR_AFTER_CUTOFF" }), "A purchase placed now (after the 15:00 IST cut-off) takes the NAV dated 2026-12-10");
+  assert.match(describeCutoff({ applicableDate: "2026-12-14", status: "NON_TRADING_DAY" }), /market closed\) takes the NAV dated 2026-12-14/);
 });

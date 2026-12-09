@@ -1,5 +1,5 @@
 // Per-fund research figures, gross growth and the 0-100 Consistency Score. Pure.
-import { calendarYearReturns, dayChange, annualisedVolatility, maxDrawdown, rollingShareAbove, rollingThreeYear, trailingCagr, yearsBetween, type NavPoint, type RollingStats, type YearReturn } from "./nav.ts";
+import { calendarYearReturns, dayChange, annualisedVolatility, downsideDeviation, maxDrawdown, rollingShareAbove, rollingStats, rollingThreeYear, sortinoRatio, trailingCagr, yearsBetween, type NavPoint, type RollingStats, type YearReturn } from "./nav.ts";
 import { classifyPlan, type MfPlan } from "./schemes.ts";
 import { simulatePlan } from "./simulate.ts";
 
@@ -32,6 +32,13 @@ export interface GrossHorizon {
   sip: { invested: number; value: number; xirr: number | null } | null;
 }
 
+// Share of a fund's rolling windows whose CAGR beat the median of its category peers over the same end dates.
+// Null for a window length when no peer has a window there (a fund alone in its category has no comparison).
+export interface CategoryBeat {
+  threeYear: number | null;
+  fiveYear: number | null;
+}
+
 export interface FundAnalytics {
   schemeCode: number;
   schemeName: string;
@@ -48,9 +55,13 @@ export interface FundAnalytics {
   annualReturns: YearReturn[];
   gross: GrossHorizon[];
   rolling3y: RollingStats | null;
+  rolling5y: RollingStats | null;
   rollingBeatShare: number | null;
+  categoryBeat: CategoryBeat | null; // filled in by the watchlist loader, which has the peers' NAVs
   maxDrawdown: number | null;
   volatility: number | null;
+  downsideDeviation: number | null; // annualised, over the whole history: only falling moves count
+  sortino: number | null; // trailing 3 years: (CAGR - risk-free rate) / downside deviation
   consistencyScore: number | null;
   consistencyParts: ConsistencyParts | null;
 }
@@ -152,9 +163,13 @@ export function analyseFund(meta: SchemeMeta, series: readonly NavPoint[]): Fund
     annualReturns: calendarYearReturns(series, 6),
     gross: grossHorizons(series),
     rolling3y: rollingThreeYear(series),
+    rolling5y: rollingStats(series, 5),
     rollingBeatShare: rollingShareAbove(series, ROLLING_BEAT_HURDLE),
+    categoryBeat: null,
     maxDrawdown: maxDrawdown(series),
     volatility: annualisedVolatility(series),
+    downsideDeviation: downsideDeviation(series),
+    sortino: sortinoRatio(series),
     consistencyScore: null,
     consistencyParts: null,
   };

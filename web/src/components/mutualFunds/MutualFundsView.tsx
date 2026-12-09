@@ -178,7 +178,12 @@ export function MutualFundsView() {
       {!loading && !error && funds.length > 0 && <FundComparisonTable funds={funds} bestCode={best} />}
       {!error && funds.length === 0 && !loading && <div className="text-sm text-zinc-400">Select a fund to see its history.</div>}
 
-      <SipLumpsumPanel code={selected[0] ?? null} fundName={funds[0]?.schemeName ?? null} cagr3y={funds[0]?.cagr3y ?? null} />
+      <SipLumpsumPanel
+        code={selected[0] ?? null}
+        fundName={funds[0]?.schemeName ?? null}
+        category={funds[0]?.category ?? null}
+        cagr3y={funds[0]?.cagr3y ?? null}
+      />
     </div>
   );
 }

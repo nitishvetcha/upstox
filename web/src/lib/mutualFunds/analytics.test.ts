@@ -83,12 +83,33 @@ test("reasons quote the same benchmarks as the score: the equity hurdle, and the
 test("Best risk-adjusted pick: the highest score wins; with fewer than two scored funds there is no pick", () => {
   const make = (code: number, score: number | null): FundAnalytics => ({
     schemeCode: code, schemeName: `F${code}`, category: null, plan: "DIRECT", latestNav: 1, latestNavDate: "2026-01-01", historyYears: 5,
-    navChange: null, annualReturns: [], gross: [], rollingBeatShare: null,
-    cagr1y: null, cagr3y: null, cagr5y: null, cagr10y: null, rolling3y: null, maxDrawdown: null, volatility: null,
-    consistencyScore: score, consistencyParts: null,
+    navChange: null, annualReturns: [], gross: [], rollingBeatShare: null, categoryBeat: null,
+    cagr1y: null, cagr3y: null, cagr5y: null, cagr10y: null, rolling3y: null, rolling5y: null, maxDrawdown: null, volatility: null,
+    downsideDeviation: null, sortino: null, consistencyScore: score, consistencyParts: null,
   });
   assert.equal(bestRiskAdjusted([make(1, 40), make(2, 75), make(3, null)]), 2);
   assert.equal(bestRiskAdjusted([make(1, 40), make(2, null)]), null);
+});
+
+test("a fund that only rises has no downside: zero downside deviation and no Sortino ratio", () => {
+  const f = analyseFund(meta(5, "Rise Fund - Direct Plan - Growth"), weekly("2019-01-07", 300, (i) => 100 * 1.1 ** (i / 52)));
+  assert.equal(f.downsideDeviation, 0);
+  assert.equal(f.sortino, null, "the ratio is unbounded with no downside, so it is not shown");
+  assert.equal(f.categoryBeat, null, "category beats are filled in by the watchlist loader, not here");
+});
+
+test("a fund that falls now and then gets a finite Sortino: its 3-year CAGR above the 6% risk-free rate, over its downside deviation", () => {
+  const s = weekly("2019-01-07", 300, (i) => 100 * 1.15 ** (i / 52) * (i % 3 === 2 ? 0.96 : 1));
+  const f = analyseFund(meta(6, "Dip Fund - Direct Plan - Growth"), s);
+  assert.ok(f.downsideDeviation !== null && f.downsideDeviation > 0);
+  assert.ok(f.sortino !== null && Number.isFinite(f.sortino) && f.sortino > 0, `sortino ${f.sortino}`);
+});
+
+test("rolling 5-year stats need a window: a 300-week history (about 5.7 years) has some, a 100-week one has none", () => {
+  const long = analyseFund(meta(7, "Long Fund - Direct Plan - Growth"), weekly("2019-01-07", 300, (i) => 100 * 1.1 ** (i / 52)));
+  assert.ok(long.rolling5y !== null && long.rolling5y.count > 0, "about 0.8 years of 5-year windows exist");
+  const short = analyseFund(meta(8, "Short Fund - Direct Plan - Growth"), weekly("2024-01-07", 100, (i) => 100 * 1.1 ** (i / 52)));
+  assert.equal(short.rolling5y, null);
 });
 
 test("Plan detection: Direct and Regular plans are read from the scheme name, and a name with neither is UNKNOWN", () => {

@@ -1,7 +1,9 @@
 // Side-by-side comparison of up to three funds, then per-category detail cards: NAV, year-by-year returns, gross growth,
 // reasons and any better alternative. Figures come from lib/mutualFunds; nothing is recomputed here.
 import { Badge, Card, SectionTitle, num } from "@/components/ui";
+import { holdingsOverlapPct, OVERLAP_FLAG_PCT } from "@/lib/mutualFunds/holdings";
 import type { FundReport } from "@/lib/mutualFunds/reports";
+import { FundRuleNotes } from "./FundNotes";
 
 // Fractions in, percentages out. A missing figure shows as "—", never NaN.
 export const pct = (v: number | null | undefined, d = 2) => (typeof v === "number" && Number.isFinite(v) ? `${num(v * 100, d)}%` : "—");
@@ -33,6 +35,9 @@ function Comparison({ funds, bestCode }: { funds: FundReport[]; bestCode: number
               <th className="py-2 pr-3 text-right font-medium">3Y CAGR</th>
               <th className="py-2 pr-3 text-right font-medium">5Y CAGR</th>
               <th className="py-2 pr-3 text-right font-medium">3Y rolling avg</th>
+              <th className="py-2 pr-3 text-right font-medium">5Y rolling median</th>
+              <th className="py-2 pr-3 text-right font-medium" title="Share of rolling windows whose CAGR beat the category median on the same end dates">Beats category</th>
+              <th className="py-2 pr-3 text-right font-medium" title="Trailing 3 years: excess CAGR over 6% per unit of downside risk">Sortino (3Y)</th>
               <th className="py-2 pr-3 text-right font-medium">Max drawdown</th>
               <th className="py-2 text-right font-medium">Consistency</th>
             </tr>
@@ -61,6 +66,15 @@ function Comparison({ funds, bestCode }: { funds: FundReport[]; bestCode: number
                     {f.rolling3y ? `${pct(f.rolling3y.avg)}` : "—"}
                     {f.rolling3y && <div className="text-xs text-zinc-500">{pct(f.rolling3y.min)} to {pct(f.rolling3y.max)}</div>}
                   </td>
+                  <td className="py-2 pr-3 text-right">
+                    {f.rolling5y ? pct(f.rolling5y.median) : "—"}
+                    {f.rolling5y && <div className="text-xs text-zinc-500">{pct(f.rolling5y.min)} to {pct(f.rolling5y.max)}</div>}
+                  </td>
+                  <td className="py-2 pr-3 text-right">
+                    {`3Y ${pct(f.categoryBeat?.threeYear)}`}
+                    <div className="text-xs text-zinc-500">{`5Y ${pct(f.categoryBeat?.fiveYear)}`}</div>
+                  </td>
+                  <td className="py-2 pr-3 text-right">{f.sortino === null ? "—" : num(f.sortino, 2)}</td>
                   <td className="py-2 pr-3 text-right text-red-300">{pct(f.maxDrawdown)}</td>
                   <td className="py-2 text-right font-semibold text-zinc-100" title="Equal thirds: positive 3-year windows, risk-adjusted return, and drawdown resilience">
                     {f.consistencyScore ?? "—"}
@@ -134,12 +148,39 @@ function FundDetail({ f }: { f: FundReport }) {
         </ul>
       )}
 
+      <FundRuleNotes category={f.category} name={f.schemeName} />
+
       {alt && (
         <div className="mt-3 rounded-md border border-sky-700/50 bg-sky-950/30 px-3 py-2 text-xs text-sky-200">
           <span className="font-semibold">Better alternative:</span> {alt.schemeName} · +{alt.scoreDelta} pts
           {alt.extraSipValue5y !== null && ` · about ${inr(alt.extraSipValue5y)} more gross on ₹10,000/month SIP over 5 years`}
         </div>
       )}
+    </div>
+  );
+}
+
+// Stock overlap for every pair. Missing holdings show as unavailable, never as 0%.
+function HoldingsOverlap({ funds }: { funds: FundReport[] }) {
+  if (funds.length < 2) return null;
+  const pairs = funds.flatMap((a, i) => funds.slice(i + 1).map((b) => ({ a, b, overlap: holdingsOverlapPct(a.holdings, b.holdings) })));
+  return (
+    <div className="mt-5">
+      <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-400">Holdings overlap</h3>
+      <ul className="space-y-1 text-sm text-zinc-300">
+        {pairs.map(({ a, b, overlap }) => (
+          <li key={`${a.schemeCode}-${b.schemeCode}`}>
+            {a.schemeName} vs {b.schemeName}:{" "}
+            {overlap === null ? (
+              <span className="text-zinc-500">Holdings data unavailable</span>
+            ) : (
+              <span className={overlap > OVERLAP_FLAG_PCT ? "text-amber-300" : ""}>
+                {`${num(overlap, 1)}%${overlap > OVERLAP_FLAG_PCT ? ` · above ${OVERLAP_FLAG_PCT}%: mostly the same stocks` : ""}`}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -156,6 +197,7 @@ export function FundComparisonTable({ funds, bestCode }: { funds: FundReport[]; 
     <Card className="p-4">
       <SectionTitle hint="Historical figures from real NAV history. Past returns do not predict future returns.">Fund comparison</SectionTitle>
       <Comparison funds={funds} bestCode={bestCode} />
+      <HoldingsOverlap funds={funds} />
       {[...sections.entries()].map(([category, list]) => (
         <section key={category} className="mt-5">
           <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-400">{category}</h3>

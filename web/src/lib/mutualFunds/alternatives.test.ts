@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { FundAnalytics } from "./analytics.ts";
-import { findBetterAlternative, optionOf, rankSearchHits } from "./alternatives.ts";
+import { directSwitchName, findBetterAlternative, optionOf, rankSearchHits } from "./alternatives.ts";
 import type { NavPoint } from "./nav.ts";
 
 function weekly(start: string, count: number, navAt: (i: number) => number): NavPoint[] {
@@ -18,10 +18,16 @@ function fund(code: number, name: string, score: number | null, category: string
   return {
     schemeCode: code, schemeName: name, category, plan: /\bdirect\b/i.test(name) ? "DIRECT" : /\bregular\b/i.test(name) ? "REGULAR" : "UNKNOWN",
     latestNav: 10, latestNavDate: "2024-10-01", navChange: null, historyYears: 5.8, cagr1y: null, cagr3y: null, cagr5y: null, cagr10y: null,
-    annualReturns: [], gross: [], rolling3y: null, rollingBeatShare: null, maxDrawdown: null, volatility: null,
-    consistencyScore: score, consistencyParts: null,
+    annualReturns: [], gross: [], rolling3y: null, rolling5y: null, rollingBeatShare: null, categoryBeat: null, maxDrawdown: null, volatility: null,
+    downsideDeviation: null, sortino: null, consistencyScore: score, consistencyParts: null,
   };
 }
+
+test("the Direct switch check names the Direct twin of a Regular plan, and nothing for other plans", () => {
+  assert.equal(directSwitchName("Parag Parikh Flexi Cap Fund - Regular Plan - Growth"), "Parag Parikh Flexi Cap Fund - Direct Plan - Growth");
+  assert.equal(directSwitchName("Parag Parikh Flexi Cap Fund - Direct Plan - Growth"), null);
+  assert.equal(directSwitchName("Some Fund - Growth"), null, "an unknown plan is not a Regular plan");
+});
 
 test("option is GROWTH unless the name says IDCW or dividend", () => {
   assert.equal(optionOf("Parag Parikh Flexi Cap Fund - Direct Plan - Growth"), "GROWTH");

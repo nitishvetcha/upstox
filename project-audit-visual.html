@@ -409,6 +409,68 @@
   </div>
 </section>
 
+<section>
+  <h2>11. Phase 3: mutual funds layer (2026-12-09)</h2>
+  <p class="note">Scope: <code>web/src/lib/mutualFunds/*</code>, <code>web/src/components/mutualFunds/*</code>, <code>/mutual-funds</code>, <code>/api/mutual-funds</code>, <code>/api/cron/monthly-mf-pick</code>. Verified by <code>npm run typecheck</code> (0 errors), <code>npm test</code> (4307/4307), <code>npm run test:dom</code> (57/57) and <code>npm run build</code> (exit 0). Browser rendering was not checked.</p>
+
+  <div class="panel">
+    <h3>1. 15:00 IST cut-off, wired into the page and the picks (done)</h3>
+    <ul>
+      <li><b>New:</b> <code>navCutoffStatus(now)</code> in <code>nav.ts</code> gives the NAV date a purchase placed now gets, and one of three states: before cut-off, at or after 15:00, or market closed (weekend or NSE holiday). It builds on <code>applicableNavDate</code>, which already handled weekends and holidays.</li>
+      <li><b>Shown in:</b> the SIP panel and the monthly spotlight (refreshed once a minute on the client, with no server call), and the Telegram text and the cron response.</li>
+      <li><b>History replays</b> still take the first NAV on or after each date. They do not take a purchase time, so they match a 10:00 purchase. The footnote says so.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>2. Rolling windows, Sortino, drawdown and category beat (done)</h3>
+    <ul>
+      <li><b>Rolling 5Y</b> median, min and max are shown beside the 3Y figures. The rolling helpers now take any window length.</li>
+      <li><b>Beats category</b> is the share of 3Y and 5Y windows whose CAGR beat the median of the other watchlist funds in the same category, on the same end dates. The benchmark is the category median because no index series is loaded.</li>
+      <li><b>Downside deviation</b> (whole history, falling log returns only) and <b>Sortino</b> (trailing 3 years: CAGR minus a fixed 6% risk-free rate, over downside deviation). Sortino is null when the fund never falls, because the ratio has no bound.</li>
+      <li><b>Max drawdown</b> was already computed from the NAV series, and is unchanged.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>3. Direct or Regular, ELSS and exit load (done, with limits)</h3>
+    <ul>
+      <li><b>Plan</b> is read from the scheme name only. mfapi returns no plan metadata.</li>
+      <li><b>Regular:</b> the table keeps its "higher expense drag" line. The card adds that the expense ratio is not in the data, so the drag is not quantified, and names the Direct twin for the switch check (<code>directSwitchName</code> in <code>alternatives.ts</code>). No TER number is invented.</li>
+      <li><b>ELSS:</b> each SIP instalment is locked for 3 years from its own date. The panel's note also shows the unlock date for a purchase made today.</li>
+      <li><b>Exit load:</b> 1% within 365 days for equity schemes, excluding ELSS. This is the usual term. It is not read from each scheme's document, and the card says so.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>4. Holdings overlap (wired, no data yet)</h3>
+    <ul>
+      <li><b>Overlap</b> is the sum, over stocks both funds hold, of the smaller weight. Pairs above 35% are flagged.</li>
+      <li><b>Unavailable, not zero:</b> mfapi publishes no portfolio, so every pair shows "Holdings data unavailable" today. A holdings source has to be added to turn this on. The field is <code>holdings</code> on <code>FundReport</code>, and it is always <code>null</code> for now.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>5. Monthly pick ranking (done)</h3>
+    <ul>
+      <li><b>Order:</b> Consistency Score, then 3Y windows beating the category, then Sortino, then the 5Y rolling median, then the smaller maximum drawdown. The 1-year return does not enter the ranking.</li>
+      <li>Direct-Growth eligibility and the three-year history rule are unchanged. The Telegram text now shows Sortino and the category beat share.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>Open items</h3>
+    <ul>
+      <li>A holdings source for overlap. Without one, overlap stays "unavailable".</li>
+      <li>Expense ratios, if the drag should be a number rather than a warning.</li>
+      <li>Confirm the exit-load and ELSS terms against the scheme documents for the watchlist funds.</li>
+      <li>The 6% risk-free rate is fixed. It should follow the G-sec yield.</li>
+      <li>The category beat compares against 2 to 5 peers per category, so one peer's moves weigh heavily on the share.</li>
+      <li>Browser check of the cut-off note, the comparison columns and the overlap line has not been done.</li>
+    </ul>
+  </div>
+</section>
+
 <script>
 const READINESS = [
   { area: "Stocks", items: [["Intraday stock lane (lab)", 0.5], ["NIFTY-missing fallback", 0.5], ["Costs and charges", 1], ["Swing (stockV2)", 0.5]] },

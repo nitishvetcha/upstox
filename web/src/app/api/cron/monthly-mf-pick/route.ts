@@ -4,6 +4,7 @@ export const dynamic = "force-dynamic";
 import { timingSafeEqual, createHash } from "node:crypto";
 import { sendTelegramMessage } from "@/lib/services/notificationService";
 import { runMonthlyPick } from "@/lib/mutualFunds/monthlyPick";
+import { navCutoffStatus } from "@/lib/mutualFunds/nav";
 import { loadWatchlist } from "@/lib/mutualFunds/reports";
 
 function equal(a: string, b: string): boolean {
@@ -15,9 +16,11 @@ export async function POST(request: Request) {
   const supplied = request.headers.get("x-scheduler-token") ?? "";
   if (!token || !supplied || !equal(token, supplied)) return Response.json({ error: "unauthorized" }, { status: 401 });
 
-  const result = await runMonthlyPick(new Date(), {
+  const now = new Date();
+  const result = await runMonthlyPick(now, {
     loadFunds: async () => (await loadWatchlist()).map((c) => c.fund),
     send: (text) => sendTelegramMessage(text),
   });
-  return Response.json(result);
+  // The NAV date a purchase placed at this moment would get, so the scheduler log shows the 15:00 IST cut-off outcome.
+  return Response.json({ ...result, navCutoff: navCutoffStatus(now) });
 }

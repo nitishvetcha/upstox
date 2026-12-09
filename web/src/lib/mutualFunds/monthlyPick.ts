@@ -4,6 +4,7 @@ import { istMinutes, istToday } from "../time.ts";
 import { durableIo, type DurableIo } from "../services/durableState.ts";
 import { explainFund, type FundAnalytics } from "./analytics.ts";
 import { optionOf } from "./alternatives.ts";
+import { describeCutoff, navCutoffStatus, type NavCutoff } from "./nav.ts";
 import { classifyPlan, MF_WATCHLIST, WHY_CONSERVATIVE_PICK, WHY_EQUITY_PICK, type MfCategory } from "./schemes.ts";
 
 export const MONTHLY_DURABLE = "mf_monthly_markers";
@@ -23,21 +24,30 @@ export interface MonthlyPicks {
 
 const bucketOf = (code: number): MfCategory | undefined => MF_WATCHLIST.find((w) => w.code === code)?.category;
 
-// Direct-Growth, at least three years of NAVs, and a score. Ties: higher 3Y rolling average, then the smaller maximum drawdown.
+// Direct-Growth, at least three years of NAVs, and a score. No 1-year figure enters the ranking: it is a point-to-point
+// winner, so it rewards luck over the last twelve months.
 function eligible(f: FundAnalytics): boolean {
   return classifyPlan(f.schemeName) === "DIRECT" && optionOf(f.schemeName) === "GROWTH" && f.historyYears >= 3 && f.consistencyScore !== null && f.cagr3y !== null;
 }
 
+// Ranking, best first: Consistency Score, then 3-year rolling windows that beat the category median, then Sortino (downside
+// protection), then the 5-year rolling median, then the smaller maximum drawdown.
+const desc = (x: number | null | undefined) => x ?? -Infinity;
 export function selectMonthlyTopMutualFund(funds: readonly FundAnalytics[]): MonthlyPicks {
   const pool = funds.filter(eligible);
-  const rolling = (f: FundAnalytics) => f.rolling3y?.avg ?? -Infinity;
-  const drawdown = (f: FundAnalytics) => Math.abs(f.maxDrawdown ?? 1);
   const top = (buckets: readonly MfCategory[]) => {
     const inBucket = pool.filter((f) => {
       const b = bucketOf(f.schemeCode);
       return b !== undefined && buckets.includes(b);
     });
-    inBucket.sort((a, b) => b.consistencyScore! - a.consistencyScore! || rolling(b) - rolling(a) || drawdown(a) - drawdown(b));
+    inBucket.sort(
+      (a, b) =>
+        b.consistencyScore! - a.consistencyScore! ||
+        desc(b.categoryBeat?.threeYear) - desc(a.categoryBeat?.threeYear) ||
+        desc(b.sortino) - desc(a.sortino) ||
+        desc(b.rolling5y?.median) - desc(a.rolling5y?.median) ||
+        Math.abs(a.maxDrawdown ?? 1) - Math.abs(b.maxDrawdown ?? 1),
+    );
     return inBucket[0] ?? null;
   };
   return { equity: top(EQUITY_BUCKETS), conservative: top(CONSERVATIVE_BUCKETS) };
@@ -65,6 +75,7 @@ function pickBlock(pick: FundAnalytics, peers: readonly FundAnalytics[], heading
     `<b>Latest NAV:</b> ₹${pick.latestNav?.toFixed(4) ?? "n/a"} (${pick.latestNavDate ?? "n/a"})`,
     `<b>Returns &amp; Gross Growth:</b>`,
     `• 1Y: ${pctOf(pick.cagr1y)} | 3Y CAGR: ${pctOf(pick.cagr3y)} | 5Y CAGR: ${pctOf(pick.cagr5y)}`,
+    `• Sortino (3Y): ${pick.sortino === null ? "n/a" : pick.sortino.toFixed(2)} | 3Y rolling beats category in: ${pctOf(pick.categoryBeat?.threeYear ?? null)}`,
     `• ₹1,00,000 One-Time (3Y Gross): ${lump}`,
     `• ₹10,000/mo SIP (3Y Gross): ${sip}`,
     `<b>Why It Is Better:</b>`,
@@ -73,8 +84,8 @@ function pickBlock(pick: FundAnalytics, peers: readonly FundAnalytics[], heading
 }
 
 // The Telegram text for both picks. A missing pick says so rather than disappearing.
-export function formatMonthlyPicks(picks: MonthlyPicks, peers: readonly FundAnalytics[], label: string): string {
-  const lines = [`🏆 <b>Monthly Top Mutual Fund Picks (${label})</b>`, ``];
+export function formatMonthlyPicks(picks: MonthlyPicks, peers: readonly FundAnalytics[], label: string, cutoff?: NavCutoff): string {
+  const lines = [`🏆 <b>Monthly Top Mutual Fund Picks (${label})</b>`, ...(cutoff ? [`<i>${esc(describeCutoff(cutoff))}</i>`] : []), ``];
   lines.push(
     ...(picks.equity
       ? pickBlock(picks.equity, peers, "1. Equity Wealth Pick", WHY_EQUITY_PICK)
@@ -135,7 +146,7 @@ export async function runMonthlyPick(now: Date, deps: MonthlyPickDeps): Promise<
   const picks = selectMonthlyTopMutualFund(funds);
   if (!picks.equity && !picks.conservative) return { sent: false, reason: "NO_ELIGIBLE_FUND", key };
 
-  const res = await deps.send(formatMonthlyPicks(picks, funds, monthLabel(ymd)));
+  const res = await deps.send(formatMonthlyPicks(picks, funds, monthLabel(ymd), navCutoffStatus(now)));
   if (!res.success) return { sent: false, reason: `SEND_FAILED: ${res.error ?? "unknown"}`, key };
   sentMonths.add(key);
   void persistMonthKey(key, now, io).catch(() => false);

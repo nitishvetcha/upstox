@@ -18,7 +18,8 @@ const fund = (over: Partial<FundReport>): FundReport => ({
   rollingBeatShare: 0.94,
   rolling3y: { count: 2000, avg: 0.17, min: -0.02, max: 0.34, median: 0.17, positiveShare: 0.93 },
   maxDrawdown: -0.31, volatility: 0.16, consistencyScore: 72, consistencyParts: null,
-  reasons: ["Beat 10.0% CAGR in 94% of 3-year rolling windows"], betterAlternative: null, ...over,
+  rolling5y: null, categoryBeat: { threeYear: 0.62, fiveYear: null }, sortino: 1.23, downsideDeviation: 0.12,
+  reasons: ["Beat 10.0% CAGR in 94% of 3-year rolling windows"], betterAlternative: null, holdings: null, ...over,
 });
 
 test("the comparison table names the best risk-adjusted pick, flags a Regular plan, and shows the Direct badge", () => {
@@ -81,4 +82,76 @@ test("the spotlight shows both picks with their use case, and says so when a pic
   assert.match(html, /5-year-plus SIP/);
   assert.match(html, /#1 Conservative \/ Lumpsum Parking Pick/);
   assert.match(html, /No fund qualifies this month/);
+});
+
+test("the comparison shows Sortino and the category beat share, and the holdings overlap says unavailable, never 0%", () => {
+  const html = renderToStaticMarkup(React.createElement(FundComparisonTable, {
+    funds: [
+      fund({ schemeCode: 1, schemeName: "A - Direct Plan - Growth" }),
+      fund({ schemeCode: 2, schemeName: "B - Direct Plan - Growth" }),
+    ],
+    bestCode: null,
+  }));
+  assert.match(html, />3Y 62\.00%</); // category beat, 3Y
+  assert.match(html, />1\.23</); // Sortino
+  // One pair, no holdings: it says unavailable, and no percentage appears in the overlap list.
+  assert.equal(html.split("Holdings data unavailable").length - 1, 1);
+});
+
+test("holdings overlap above 35% is flagged, and a pair below it is not", () => {
+  const holds = (names: [string, number][]) => names.map(([name, weightPct]) => ({ name, weightPct }));
+  const html = renderToStaticMarkup(React.createElement(FundComparisonTable, {
+    funds: [
+      fund({ schemeCode: 1, schemeName: "A - Direct Plan - Growth", holdings: holds([["HDFC Bank", 30], ["ICICI Bank", 20]]) }),
+      fund({ schemeCode: 2, schemeName: "B - Direct Plan - Growth", holdings: holds([["HDFC Bank", 25], ["ICICI Bank", 15]]) }),
+      fund({ schemeCode: 3, schemeName: "C - Direct Plan - Growth", holdings: holds([["Infosys", 40]]) }),
+    ],
+    bestCode: null,
+  }));
+  // A and B share HDFC (25) and ICICI (15): 40% overlap, flagged. A and C share nothing: 0.0%, not flagged.
+  assert.match(html, /40\.0% · above 35%: mostly the same stocks/);
+  assert.match(html, />0\.0%</);
+  assert.equal(html.split("above 35%").length - 1, 1, "only the A and B pair is flagged");
+});
+
+test("ELSS shows the per-instalment lock-in and no exit load; an equity fund shows the 1% exit load and no lock-in", () => {
+  const elss = renderToStaticMarkup(React.createElement(FundComparisonTable, {
+    funds: [fund({ schemeCode: 1, schemeName: "Tax Saver - Direct Plan - Growth", category: "Equity Scheme - ELSS" })],
+    bestCode: null,
+  }));
+  assert.match(elss, /ELSS: each SIP instalment is locked for 3 years from its own purchase date/);
+  assert.doesNotMatch(elss, /Exit load/);
+
+  const flexi = renderToStaticMarkup(React.createElement(FundComparisonTable, {
+    funds: [fund({ schemeCode: 2, schemeName: "Flexi - Direct Plan - Growth" })],
+    bestCode: null,
+  }));
+  assert.match(flexi, /Exit load: 1% if redeemed within 365 days of purchase/);
+  assert.doesNotMatch(flexi, /ELSS:/);
+});
+
+test("a Regular plan says the expense drag is not quantified, and names its Direct twin for the switch check", () => {
+  const html = renderToStaticMarkup(React.createElement(FundComparisonTable, {
+    funds: [fund({ schemeCode: 1, schemeName: "Parag Parikh Flexi Cap Fund - Regular Plan - Growth", plan: "REGULAR" })],
+    bestCode: null,
+  }));
+  assert.match(html, /Expense ratio is not in this data, so the drag is not quantified\. Switch check: compare with Parag Parikh Flexi Cap Fund - Direct Plan - Growth/);
+});
+
+test("the spotlight shows the NAV date a purchase placed at 15:30 IST gets, after the cut-off", () => {
+  const html = renderToStaticMarkup(React.createElement(MonthlySpotlight, {
+    equity: fund({ schemeName: "Mid Fund - Direct Plan - Growth", category: "Equity Scheme - Mid Cap Fund" }),
+    conservative: null,
+    now: new Date("2026-12-09T15:30:00+05:30"),
+  }));
+  assert.match(html, /after the 15:00 IST cut-off\) takes the NAV dated 2026-12-10/);
+  assert.match(html, /Sortino \(3Y\) 1\.23/);
+});
+
+test("the plan builder shows the cut-off outcome for a purchase placed before 15:00 on a trading day", () => {
+  const html = renderToStaticMarkup(React.createElement(SipLumpsumPanel, {
+    code: 122639, fundName: "Tax Saver - Direct Plan - Growth", cagr3y: null, category: "Equity Scheme - ELSS", now: new Date("2026-12-09T10:00:00+05:30"),
+  }));
+  assert.match(html, /before the 15:00 IST cut-off\) takes the NAV dated 2026-12-09/);
+  assert.match(html, /ELSS: each SIP instalment is locked for 3 years/);
 });

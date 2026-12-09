@@ -11,6 +11,12 @@ export function optionOf(schemeName: string): OptionKind {
   return /\bIDCW\b|\bdividend\b/i.test(schemeName) ? "IDCW" : "GROWTH";
 }
 
+// The Direct twin of a Regular scheme's name, for the switch check: same fund, lower expense ratio. Null when not a Regular plan.
+export function directSwitchName(schemeName: string): string | null {
+  if (classifyPlan(schemeName) !== "REGULAR") return null;
+  return schemeName.replace(/\bRegular\b/i, "Direct");
+}
+
 export interface SearchResult {
   schemeCode: number;
   schemeName: string;

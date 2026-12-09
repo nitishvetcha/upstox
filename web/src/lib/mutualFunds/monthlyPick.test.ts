@@ -13,6 +13,7 @@ function fund(over: Partial<FundAnalytics> & { schemeCode: number; schemeName: s
     category: "Equity Scheme - Flexi Cap Fund", plan: "DIRECT", latestNav: 96.3596, latestNavDate: "2026-12-04", navChange: null, historyYears: 13,
     cagr1y: 0.12, cagr3y: 0.18, cagr5y: 0.2, cagr10y: null, annualReturns: [], gross: [],
     rolling3y: { count: 100, avg: 0.17, min: -0.02, max: 0.34, median: 0.17, positiveShare: 0.9 }, rollingBeatShare: 0.9,
+    rolling5y: null, categoryBeat: null, sortino: null, downsideDeviation: null,
     maxDrawdown: -0.2, volatility: 0.16, consistencyScore: 70, consistencyParts: null, ...over,
   };
 }
@@ -42,17 +43,45 @@ test("regular plans, IDCW plans and funds under three years are never picked", (
   assert.equal(picks.equity?.consistencyScore, 60);
 });
 
-test("a tie on score goes to the higher 3-year rolling average, then the smaller maximum drawdown", () => {
-  const rolling = selectMonthlyTopMutualFund([
-    fund({ schemeCode: 122639, schemeName: GROWTH, consistencyScore: 80, rolling3y: { count: 1, avg: 0.12, min: 0, max: 0, median: 0.12, positiveShare: 1 } }),
-    fund({ schemeCode: 119807, schemeName: GROWTH, consistencyScore: 80, rolling3y: { count: 1, avg: 0.16, min: 0, max: 0, median: 0.16, positiveShare: 1 } }),
+test("a tie on score goes to the 3-year rolling windows that beat the category, then Sortino, then the 5-year median, then the smaller drawdown", () => {
+  const beats = selectMonthlyTopMutualFund([
+    fund({ schemeCode: 122639, schemeName: GROWTH, consistencyScore: 80, categoryBeat: { threeYear: 0.4, fiveYear: null }, sortino: 2 }),
+    fund({ schemeCode: 119807, schemeName: GROWTH, consistencyScore: 80, categoryBeat: { threeYear: 0.7, fiveYear: null }, sortino: 1 }),
   ]);
-  assert.equal(rolling.equity?.schemeCode, 119807);
+  assert.equal(beats.equity?.schemeCode, 119807, "category consistency outranks a higher Sortino");
+  const sortino = selectMonthlyTopMutualFund([
+    fund({ schemeCode: 122639, schemeName: GROWTH, consistencyScore: 80, sortino: 0.8 }),
+    fund({ schemeCode: 119807, schemeName: GROWTH, consistencyScore: 80, sortino: 1.4 }),
+  ]);
+  assert.equal(sortino.equity?.schemeCode, 119807);
+  const fiveYear = selectMonthlyTopMutualFund([
+    fund({ schemeCode: 122639, schemeName: GROWTH, consistencyScore: 80, rolling5y: { count: 1, avg: 0.1, min: 0, max: 0, median: 0.1, positiveShare: 1 } }),
+    fund({ schemeCode: 119807, schemeName: GROWTH, consistencyScore: 80, rolling5y: { count: 1, avg: 0.15, min: 0, max: 0, median: 0.15, positiveShare: 1 } }),
+  ]);
+  assert.equal(fiveYear.equity?.schemeCode, 119807);
   const drawdown = selectMonthlyTopMutualFund([
     fund({ schemeCode: 122639, schemeName: GROWTH, consistencyScore: 80, maxDrawdown: -0.3 }),
     fund({ schemeCode: 119807, schemeName: GROWTH, consistencyScore: 80, maxDrawdown: -0.1 }),
   ]);
   assert.equal(drawdown.equity?.schemeCode, 119807);
+});
+
+test("a fund that only wins over one year is not picked: the 1-year figure does not enter the ranking", () => {
+  const picks = selectMonthlyTopMutualFund([
+    fund({ schemeCode: 122639, schemeName: GROWTH, consistencyScore: 80, cagr1y: 0.9, categoryBeat: { threeYear: 0.2, fiveYear: null } }),
+    fund({ schemeCode: 119807, schemeName: GROWTH, consistencyScore: 80, cagr1y: 0.01, categoryBeat: { threeYear: 0.8, fiveYear: null } }),
+  ]);
+  assert.equal(picks.equity?.schemeCode, 119807);
+});
+
+test("the Telegram text states which NAV a purchase placed now gets, when the cut-off is given", () => {
+  const pick = fund({ schemeCode: 119807, schemeName: GROWTH, consistencyScore: 80 });
+  const text = formatMonthlyPicks({ equity: pick, conservative: null }, [pick], "Dec 2026", {
+    applicableDate: "2026-12-10",
+    status: "AT_OR_AFTER_CUTOFF",
+  });
+  assert.match(text, /after the 15:00 IST cut-off\) takes the NAV dated 2026-12-10/);
+  assert.doesNotMatch(formatMonthlyPicks({ equity: pick, conservative: null }, [pick], "Dec 2026"), /cut-off/);
 });
 
 test("a missing bucket leaves its pick empty and the other pick still stands", () => {
