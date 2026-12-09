@@ -12,7 +12,7 @@ import {
   primaryLeg,
 } from "./recommendationEnricher.ts";
 import { analyze } from "./engine/strategy.ts";
-import { mockSnapshotTradeInputs as mockSnapshot } from "./testFixtures/mockSnapshotTradeInputs.ts";
+import { mockSnapshotTradeInputs as mockSnapshot, mockSnapshotVerifiedTradeInputs } from "./testFixtures/mockSnapshotTradeInputs.ts";
 import type { IndexId, Snapshot } from "./types.ts";
 
 console.info = () => {};
@@ -26,7 +26,7 @@ function snap(index: IndexId = "nifty") {
 }
 
 function liveSnap(index: IndexId = "nifty"): Snapshot {
-  const s = snap(index);
+  const s = mockSnapshotVerifiedTradeInputs(index, T); // live legs need the chain's price verification (fail closed)
   return {
     ...s,
     sources: Object.fromEntries(Object.entries(s.sources).map(([k, v]) => [k, { ...v, source: "LIVE" }])) as Snapshot["sources"],
@@ -220,7 +220,8 @@ test("REC15. blockers pass through from analysis; a simulated snapshot adds only
   const r = buildRecommendationResponse(a);
   assert.deepEqual(r.blockers.filter((b) => a.blockers.includes(b)), a.blockers, "every analysis blocker is kept, in order");
   const extra = r.blockers.filter((b) => !a.blockers.includes(b));
-  assert.ok(extra.every((b) => b.startsWith("MOCK_DATA")), `unexpected additions: ${extra.join(" | ")}`);
+  // A simulated snapshot adds MOCK_DATA, and its unverified option legs add NO_VALID_OPTION (fail closed).
+  assert.ok(extra.every((b) => b.startsWith("MOCK_DATA") || b.startsWith("NO_VALID_OPTION")), `unexpected additions: ${extra.join(" | ")}`);
 });
 
 // ── TRADE scenario ─────────────────────────────────────────────────────────────

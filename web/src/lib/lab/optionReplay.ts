@@ -8,6 +8,7 @@ import { scanPullback5m } from "./pullback5m.ts";
 import { LAB_RULES, type LabProfile, type LabRules, type LabSignal, type RunnerRules } from "./profiles.ts";
 import { runnerEntryRisk, runnerGapExit, runnerStop, runnerTimeExit, runnerTrailingActive, scanAfternoonRunner } from "./runner.ts";
 import type { Candle } from "../types.ts";
+import { BASIC_PLAN_COSTS, costsFor } from "../services/transactionCosts.ts";
 
 export type IndexId = "NIFTY" | "BANKNIFTY";
 export type Moneyness = "ATM" | "OTM1";
@@ -18,16 +19,18 @@ export const INDEX_OPTION_SPECS: Record<IndexId, { step: number; lot: number; vo
   NIFTY: { step: 50, lot: 75, vol: 0.13, expiryWeekday: 4 },      // weekly Thursday
   BANKNIFTY: { step: 100, lot: 30, vol: 0.16, expiryWeekday: 3 }, // weekly Wednesday
 };
+// Charges come from the options schedule in services/transactionCosts.ts, Upstox Basic plan (single source).
+const TC = BASIC_PLAN_COSTS;
 export const OPTION_ASSUMPTIONS = {
   rate: 0.065,        // risk-free, continuously compounded
   spreadPct: 0.01,    // bid-ask gap as a fraction of premium, half paid on each side
   spreadMinRupees: 0.1,
-  brokeragePerOrder: 20,
-  sttOnSell: 0.000625,   // on sell premium value
-  exchangeTxn: 0.0003503, // on both sides
-  sebi: 0.000001,
-  stampOnBuy: 0.00003,
-  gst: 0.18,             // on brokerage, exchange charge and SEBI fee
+  brokeragePerOrder: TC.brokeragePerOrder,
+  sttOnSell: TC.sttRate,        // on sell premium value
+  exchangeTxn: TC.exchangeTxnRate, // on both sides
+  sebi: TC.sebiRate,
+  stampOnBuy: TC.stampDutyRate,
+  gst: TC.gstRate,             // on brokerage, exchange charge and SEBI fee
 };
 
 const DAY_MS = 86_400_000;
@@ -61,18 +64,12 @@ export const SPREAD_LIQUID = 0.0035;
 export const SPREAD_STRESS = OPTION_ASSUMPTIONS.spreadPct;
 const halfSpread = (premium: number, spreadPct: number) => Math.max(OPTION_ASSUMPTIONS.spreadMinRupees, spreadPct * premium) / 2;
 
-// NSE option charges for one round trip of `qty` units: brokerage per order, STT on the sell, exchange, SEBI, stamp, GST.
+// NSE option charges for one round trip of `qty` units (brokerage per order, STT on the sell, exchange, SEBI, stamp, GST).
 export function optionChargesRupees(buyPremium: number, sellPremium: number, qty: number): number {
-  const A = OPTION_ASSUMPTIONS;
-  const buyValue = buyPremium * qty;
-  const sellValue = sellPremium * qty;
-  const brokerage = 2 * A.brokeragePerOrder;
-  const txn = A.exchangeTxn * (buyValue + sellValue);
-  const sebi = A.sebi * (buyValue + sellValue);
-  const stt = A.sttOnSell * sellValue;
-  const stamp = A.stampOnBuy * buyValue;
-  const gst = A.gst * (brokerage + txn + sebi);
-  return brokerage + txn + sebi + stt + stamp + gst;
+  return costsFor(
+    [{ side: "BUY", price: buyPremium, quantity: qty }, { side: "SELL", price: sellPremium, quantity: qty }],
+    BASIC_PLAN_COSTS,
+  ).totalCosts;
 }
 
 export interface OptionTrade {

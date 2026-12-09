@@ -109,6 +109,7 @@ export function snapshotFromRound(r: Round): StoredSnapshot {
     target: null,
     eventRisk: null, // no event-risk history is stored
     chainTimestamp: r.at, // local collection time; the chain has no exchange generation time
+    ivPercentile: null, // no IV history is stored with the research samples
   };
   return {
     index: r.index,

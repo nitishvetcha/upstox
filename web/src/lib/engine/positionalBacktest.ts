@@ -2,6 +2,7 @@
 // No look-ahead: the signal for day t sees candles[0..t] only; the entry fills at day t+1's open.
 import type { Candle } from "../types.ts";
 import { evaluatePositional, MIN_BARS } from "./positionalTrend.ts";
+import { EQUITY_DELIVERY_COSTS } from "../services/transactionCosts.ts";
 
 export interface Costs {
   brokeragePerOrder: number; // ₹
@@ -14,10 +15,16 @@ export interface Costs {
   slippagePct: number;       // each side, against us
 }
 
-// ponytail: approximate Indian delivery charges (2025-26); check your broker's current schedule.
+// Delivery schedule from services/transactionCosts.ts (decimal rates × 100 = this file's percent units).
 export const DEFAULT_COSTS: Costs = {
-  brokeragePerOrder: 20, sttPct: 0.1, exchangePct: 0.00297, sebiPct: 0.0001, stampBuyPct: 0.015,
-  gstPct: 18, dpPerSell: 18.5, slippagePct: 0.05,
+  brokeragePerOrder: EQUITY_DELIVERY_COSTS.brokerageFlatPerOrder,
+  sttPct: EQUITY_DELIVERY_COSTS.sttSellPct * 100,
+  exchangePct: EQUITY_DELIVERY_COSTS.exchangePct * 100,
+  sebiPct: EQUITY_DELIVERY_COSTS.sebiPct * 100,
+  stampBuyPct: EQUITY_DELIVERY_COSTS.stampBuyPct * 100,
+  gstPct: EQUITY_DELIVERY_COSTS.gstPct * 100,
+  dpPerSell: EQUITY_DELIVERY_COSTS.dpChargePerSell,
+  slippagePct: 0.05,
 };
 
 export interface BacktestConfig {

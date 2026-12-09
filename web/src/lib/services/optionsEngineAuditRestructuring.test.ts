@@ -276,20 +276,27 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
     });
   });
 
-  // ── 5. Wide spread rejection (spread > 12% rejected, spread > 5% capped at Grade C) ──
+  // ── 5. Wide spread rejection (single 5% of mid ceiling; no watch-only tier) ──
   describe("5. Wide spread rejection and capping", () => {
-    it("rejects quote when bid-ask spread exceeds 12%", () => {
-      // 14% spread (bid 93, ask 107 on ltp 100)
-      const res = validateExecutableQuote({ ltp: 100, bid: 93, ask: 107 }, "BUY", 12.0);
+    it("rejects quote when bid-ask spread exceeds 5% of mid", () => {
+      // 14% spread (bid 93, ask 107 on mid 100)
+      const res = validateExecutableQuote({ ltp: 100, bid: 93, ask: 107 }, "BUY");
       assert.equal(res.valid, false);
-      assert.match(res.rejectionReason ?? "", /Wide bid-ask spread: 14% exceeds maximum/);
+      assert.match(res.rejectionReason ?? "", /Wide bid-ask spread: 14% exceeds maximum allowed 5%/);
     });
 
-    it("allows spread between 5% and 12% in quote validator but engine caps grade at C", () => {
-      // 8% spread (bid 96, ask 104 on ltp 100)
-      const quoteVal = validateExecutableQuote({ ltp: 100, bid: 96, ask: 104 }, "BUY", 12.0);
-      assert.equal(quoteVal.valid, true);
+    it("rejects an 8% spread outright (no 5-12% watch-only tier)", () => {
+      // 8% spread (bid 96, ask 104 on mid 100)
+      const quoteVal = validateExecutableQuote({ ltp: 100, bid: 96, ask: 104 }, "BUY");
+      assert.equal(quoteVal.valid, false);
       assert.equal(quoteVal.spreadPct, 8.0);
+      assert.match(quoteVal.rejectionReason ?? "", /exceeds maximum allowed 5%/);
+    });
+
+    it("accepts a 4.8% spread on mid, the ceiling is inclusive below 5%", () => {
+      const quoteVal = validateExecutableQuote({ ltp: 100, bid: 97.6, ask: 102.4 }, "BUY");
+      assert.equal(quoteVal.valid, true);
+      assert.equal(quoteVal.spreadPct, 4.8);
     });
   });
 
@@ -517,7 +524,7 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
           strike: 24000,
           call: makeQuote({
             ltp: 15,
-            bid: 14.5,
+            bid: 15,
             ask: 15.5,
             oi: 5000,
             volume: 1000,
@@ -532,7 +539,7 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
           }),
           put: makeQuote({
             ltp: 15,
-            bid: 14.5,
+            bid: 15,
             ask: 15.5,
             oi: 5000,
             volume: 1000,
@@ -661,9 +668,9 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         lotSize: 75,
         wingWidth: 100,
         shortCall: { strike: 24200, quote: { ltp: 46, bid: 45, ask: 47, instrumentKey: "NSE_FO|SC" } },
-        longCall: { strike: 24300, quote: { ltp: 23, bid: 22, ask: 24, instrumentKey: "NSE_FO|LC" } },
+        longCall: { strike: 24300, quote: { ltp: 23, bid: 23, ask: 24, instrumentKey: "NSE_FO|LC" } },
         shortPut: { strike: 23800, quote: { ltp: 49, bid: 48, ask: 50, instrumentKey: "NSE_FO|SP" } },
-        longPut: { strike: 23700, quote: { ltp: 25, bid: 24, ask: 26, instrumentKey: "NSE_FO|LP" } },
+        longPut: { strike: 23700, quote: { ltp: 25, bid: 25, ask: 26, instrumentKey: "NSE_FO|LP" } },
         costConfig: BASIC_PLAN_COSTS,
       });
 
@@ -724,9 +731,9 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         spot: 24000,
         lotSize: 75,
         shortCall: { strike: 24200, quote: { ltp: 46, bid: 45, ask: 47, instrumentKey: "NSE_FO|SC" } },
-        longCall: { strike: 24300, quote: { ltp: 23, bid: 22, ask: 24, instrumentKey: "NSE_FO|LC" } },
+        longCall: { strike: 24300, quote: { ltp: 23, bid: 23, ask: 24, instrumentKey: "NSE_FO|LC" } },
         shortPut: { strike: 23800, quote: { ltp: 49, bid: 48, ask: 50, instrumentKey: "NSE_FO|SP" } },
-        longPut: { strike: 23650, quote: { ltp: 19, bid: 18, ask: 20, instrumentKey: "NSE_FO|LP" } },
+        longPut: { strike: 23650, quote: { ltp: 19.75, bid: 19.5, ask: 20, instrumentKey: "NSE_FO|LP" } },
         costConfig: BASIC_PLAN_COSTS,
       });
 
@@ -771,9 +778,9 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
             lastTradeTime: "2026-10-05T06:55:00Z", // 5 min old (> 60s stale)
           },
         },
-        longCall: { strike: 24300, quote: { ltp: 23, bid: 22, ask: 24, lastTradeTime: FIXED_NOW_ISO } },
+        longCall: { strike: 24300, quote: { ltp: 23, bid: 23, ask: 24, lastTradeTime: FIXED_NOW_ISO } },
         shortPut: { strike: 23800, quote: { ltp: 49, bid: 48, ask: 50, lastTradeTime: FIXED_NOW_ISO } },
-        longPut: { strike: 23700, quote: { ltp: 25, bid: 24, ask: 26, lastTradeTime: FIXED_NOW_ISO } },
+        longPut: { strike: 23700, quote: { ltp: 25, bid: 25, ask: 26, lastTradeTime: FIXED_NOW_ISO } },
         now: FIXED_NOW,
       });
 
@@ -789,7 +796,7 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         lotSize: 75,
         wingWidth: 100,
         shortCall: { strike: 24200, quote: { ltp: 46, bid: 45, ask: 47 } },
-        longCall: { strike: 24300, quote: { ltp: 23, bid: 22, ask: 24 } },
+        longCall: { strike: 24300, quote: { ltp: 23, bid: 23, ask: 24 } },
         shortPut: { strike: 23800, quote: { ltp: 49, bid: 48, ask: 50 } },
         longPut: { strike: 23700, quote: { ltp: 25, bid: 24, ask: null } }, // Missing ask
       });
@@ -806,9 +813,9 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         lotSize: 75,
         wingWidth: 100,
         shortCall: { strike: 24200, quote: { ltp: 46, bid: 45, ask: 47 } },
-        longCall: { strike: 24300, quote: { ltp: 23, bid: 22, ask: 24 } },
+        longCall: { strike: 24300, quote: { ltp: 23, bid: 23, ask: 24 } },
         shortPut: { strike: 23800, quote: { ltp: 49, bid: 52, ask: 48 } }, // Crossed market: ask 48 < bid 52
-        longPut: { strike: 23700, quote: { ltp: 25, bid: 24, ask: 26 } },
+        longPut: { strike: 23700, quote: { ltp: 25, bid: 25, ask: 26 } },
       });
 
       assert.equal(icRes.success, false);
@@ -824,9 +831,9 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         lotSize: 0,
         wingWidth: 100,
         shortCall: { strike: 24200, quote: { ltp: 46, bid: 45, ask: 47 } },
-        longCall: { strike: 24300, quote: { ltp: 23, bid: 22, ask: 24 } },
+        longCall: { strike: 24300, quote: { ltp: 23, bid: 23, ask: 24 } },
         shortPut: { strike: 23800, quote: { ltp: 49, bid: 48, ask: 50 } },
-        longPut: { strike: 23700, quote: { ltp: 25, bid: 24, ask: 26 } },
+        longPut: { strike: 23700, quote: { ltp: 25, bid: 25, ask: 26 } },
       });
       assert.equal(zeroLot.success, false);
       assert.ok(zeroLot.rejectionReason?.includes("Invalid lot size"));
@@ -837,9 +844,9 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         lotSize: 75,
         wingWidth: 100,
         shortCall: { strike: 23800, quote: { ltp: 46, bid: 45, ask: 47 } }, // short call below short put
-        longCall: { strike: 24300, quote: { ltp: 23, bid: 22, ask: 24 } },
+        longCall: { strike: 24300, quote: { ltp: 23, bid: 23, ask: 24 } },
         shortPut: { strike: 24200, quote: { ltp: 49, bid: 48, ask: 50 } },
-        longPut: { strike: 23700, quote: { ltp: 25, bid: 24, ask: 26 } },
+        longPut: { strike: 23700, quote: { ltp: 25, bid: 25, ask: 26 } },
       });
       assert.equal(invertedGeometry.success, false);
       assert.ok(invertedGeometry.rejectionReason?.includes("short put strike"));
@@ -1219,8 +1226,8 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         strike: 24150,
         spot: 24000,
         quote: {
-          ltp: 24,
-          bid: 23,
+          ltp: 24.5,
+          bid: 24,
           ask: 25,
           iv: 16,
           gamma: 0.001,
@@ -1538,7 +1545,7 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         strategy: "LONG_CALL",
         strike: 24000,
         spot: 24000,
-        quote: { ltp: 15, bid: 14.5, ask: 15.5, iv: 16 },
+        quote: { ltp: 15.25, bid: 15, ask: 15.5, iv: 16 },
         delta: 0.5,
         srRoom: 200,
         atr: 120,
@@ -1707,7 +1714,7 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         srRoom: 200,
         atr: 100,
         longLeg: { strike: 24000, expiry: "2026-11-19", expiryYears: dtYears, quote: { ltp: 59, bid: 58, ask: 60 } },
-        shortLeg: { strike: 24100, expiry: "2026-11-19", expiryYears: dtYears, quote: { ltp: 21, bid: 20, ask: 22 } },
+        shortLeg: { strike: 24100, expiry: "2026-11-19", expiryYears: dtYears, quote: { ltp: 20.5, bid: 20, ask: 21 } },
       });
 
       assert.equal(validCoincident.success, true);
@@ -1751,7 +1758,7 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         srRoom: 200,
         atr: 100,
         longLeg: { strike: 24000, expiry: "2026-11-19", quote: { ltp: 59, bid: 58, ask: 60 } },
-        shortLeg: { strike: 24100, expiry: "2026-11-19", quote: { ltp: 21, bid: 20, ask: 22 } },
+        shortLeg: { strike: 24100, expiry: "2026-11-19", quote: { ltp: 20.5, bid: 20, ask: 21 } },
       });
       assert.equal(subHorizon.success, true);
       assert.equal(subHorizon.payoff?.estimatedValues.horizonStatus, "EXPIRES_BEFORE_HORIZON");
@@ -1791,7 +1798,7 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         srRoom: 200,
         atr: 100,
         longLeg: { strike: 24000, expiry: "2026-11-19", expiryYears: dtYears, quote: { ltp: 54, bid: 53, ask: 55 } },
-        shortLeg: { strike: 23900, expiry: "2026-11-19", expiryYears: dtYears, quote: { ltp: 21, bid: 20, ask: 22 } },
+        shortLeg: { strike: 23900, expiry: "2026-11-19", expiryYears: dtYears, quote: { ltp: 20.5, bid: 20, ask: 21 } },
       });
 
       assert.equal(validCoincident.success, true);
@@ -1833,10 +1840,10 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
       const icInconsistentStr = calculateIronCondorPayoff({
         spot: 24000,
         lotSize: 75,
-        shortCall: { strike: 24200, expiry: "2026-11-19", quote: { ltp: 30, bid: 29, ask: 31 } },
-        longCall: { strike: 24300, expiry: "2026-11-19", quote: { ltp: 15, bid: 14, ask: 16 } },
-        shortPut: { strike: 23800, expiry: "2026-11-19", quote: { ltp: 28, bid: 27, ask: 29 } },
-        longPut: { strike: 23700, expiry: "2026-11-26", quote: { ltp: 14, bid: 13, ask: 15 } }, // Mismatched!
+        shortCall: { strike: 24200, expiry: "2026-11-19", quote: { ltp: 29.5, bid: 29, ask: 30 } },
+        longCall: { strike: 24300, expiry: "2026-11-19", quote: { ltp: 15.5, bid: 15, ask: 16 } },
+        shortPut: { strike: 23800, expiry: "2026-11-19", quote: { ltp: 27.5, bid: 27, ask: 28 } },
+        longPut: { strike: 23700, expiry: "2026-11-26", quote: { ltp: 14.5, bid: 14, ask: 15 } }, // Mismatched!
       });
       assert.equal(icInconsistentStr.success, false);
       assert.ok(icInconsistentStr.rejectionReason?.includes("Inconsistent leg expiries across Iron Condor legs"));
@@ -1845,10 +1852,10 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
       const icInconsistentNum = calculateIronCondorPayoff({
         spot: 24000,
         lotSize: 75,
-        shortCall: { strike: 24200, expiryYears: 0.01, quote: { ltp: 30, bid: 29, ask: 31 } },
-        longCall: { strike: 24300, expiryYears: 0.01, quote: { ltp: 15, bid: 14, ask: 16 } },
-        shortPut: { strike: 23800, expiryYears: 0.01, quote: { ltp: 28, bid: 27, ask: 29 } },
-        longPut: { strike: 23700, expiryYears: 0.02, quote: { ltp: 14, bid: 13, ask: 15 } }, // Mismatched!
+        shortCall: { strike: 24200, expiryYears: 0.01, quote: { ltp: 29.5, bid: 29, ask: 30 } },
+        longCall: { strike: 24300, expiryYears: 0.01, quote: { ltp: 15.5, bid: 15, ask: 16 } },
+        shortPut: { strike: 23800, expiryYears: 0.01, quote: { ltp: 27.5, bid: 27, ask: 28 } },
+        longPut: { strike: 23700, expiryYears: 0.02, quote: { ltp: 14.5, bid: 14, ask: 15 } }, // Mismatched!
       });
       assert.equal(icInconsistentNum.success, false);
       assert.ok(icInconsistentNum.rejectionReason?.includes("Inconsistent leg expiryYears across Iron Condor legs"));
@@ -1871,10 +1878,10 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         holdingHours: 2.0,
         srRoom: 100,
         atr: 80,
-        shortCall: { strike: 24200, expiry: "2026-11-19", expiryYears: dtYears, quote: { ltp: 30, bid: 29, ask: 31 } },
-        longCall: { strike: 24300, expiry: "2026-11-19", expiryYears: dtYears, quote: { ltp: 15, bid: 14.5, ask: 15.5 } },
-        shortPut: { strike: 23800, expiry: "2026-11-19", expiryYears: dtYears, quote: { ltp: 28, bid: 27, ask: 29 } },
-        longPut: { strike: 23700, expiry: "2026-11-19", expiryYears: dtYears, quote: { ltp: 14, bid: 13.5, ask: 14.5 } },
+        shortCall: { strike: 24200, expiry: "2026-11-19", expiryYears: dtYears, quote: { ltp: 29.5, bid: 29, ask: 30 } },
+        longCall: { strike: 24300, expiry: "2026-11-19", expiryYears: dtYears, quote: { ltp: 15.25, bid: 15, ask: 15.5 } },
+        shortPut: { strike: 23800, expiry: "2026-11-19", expiryYears: dtYears, quote: { ltp: 27.5, bid: 27, ask: 28 } },
+        longPut: { strike: 23700, expiry: "2026-11-19", expiryYears: dtYears, quote: { ltp: 14.25, bid: 14, ask: 14.5 } },
       });
 
       assert.equal(validIC.success, true);
@@ -1906,10 +1913,10 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         expiryYears: 0.25 / 8760, // 15 minutes remaining
         expiry: "2026-11-19",
         holdingHours: 2.0,
-        shortCall: { strike: 24200, quote: { ltp: 30, bid: 29, ask: 31 } },
-        longCall: { strike: 24300, quote: { ltp: 15, bid: 14.5, ask: 15.5 } },
-        shortPut: { strike: 23800, quote: { ltp: 28, bid: 27, ask: 29 } },
-        longPut: { strike: 23700, quote: { ltp: 14, bid: 13.5, ask: 14.5 } },
+        shortCall: { strike: 24200, quote: { ltp: 29.5, bid: 29, ask: 30 } },
+        longCall: { strike: 24300, quote: { ltp: 15.25, bid: 15, ask: 15.5 } },
+        shortPut: { strike: 23800, quote: { ltp: 27.5, bid: 27, ask: 28 } },
+        longPut: { strike: 23700, quote: { ltp: 14.25, bid: 14, ask: 14.5 } },
       });
       assert.equal(subHorizonIC.success, true);
       assert.equal(subHorizonIC.payoff?.estimatedValues.horizonStatus, "EXPIRES_BEFORE_HORIZON");
@@ -2208,10 +2215,10 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         spot: 24000,
         lotSize: 75,
         expiryYears: 7 / 365,
-        shortCall: { strike: 24200, quote: { ltp: 30, bid: 29, ask: 31 } },
-        longCall: { strike: 24300, quote: { ltp: 15, bid: 14.5, ask: 15.5 } },
-        shortPut: { strike: 23800, quote: { ltp: 28, bid: 27, ask: 29 } },
-        longPut: { strike: 23700, quote: { ltp: 14, bid: 13.5, ask: 14.5 } },
+        shortCall: { strike: 24200, quote: { ltp: 29.5, bid: 29, ask: 30 } },
+        longCall: { strike: 24300, quote: { ltp: 15.25, bid: 15, ask: 15.5 } },
+        shortPut: { strike: 23800, quote: { ltp: 27.5, bid: 27, ask: 28 } },
+        longPut: { strike: 23700, quote: { ltp: 14.25, bid: 14, ask: 14.5 } },
       });
 
       assert.equal(res.success, true);
@@ -2222,10 +2229,10 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
       assert.equal(p.calculatedValues.executableEntry, 26.00);
       assert.deepEqual(p.entryZone, [24.70, 27.30]);
 
-      // 2. Pre-expiry buyback liquidation cost: (31 + 29) - (14.50 + 13.50) = 60 - 28 = 32.00
-      assert.equal(p.calculatedValues.currentLiquidationCost, 32.00);
-      assert.equal(p.calculatedValues.immediateUnrealizedPnL, -6.00, "Unrealized P&L is -6.00 (-sum of all 4 spreads)");
-      assert.equal(p.calculatedValues.immediateUnrealizedPnLPerLot, -450.00);
+      // 2. Pre-expiry buyback liquidation cost: (30 + 28) - (15 + 14) = 58 - 29 = 29.00
+      assert.equal(p.calculatedValues.currentLiquidationCost, 29.00);
+      assert.equal(p.calculatedValues.immediateUnrealizedPnL, -3.00, "Unrealized P&L is -3.00 (credit 26.00 - liquidation 29.00)");
+      assert.equal(p.calculatedValues.immediateUnrealizedPnLPerLot, -225.00);
 
       // 3. Max Profit & Loss
       assert.equal(p.maxTheoreticalProfit, 26.00);
@@ -2247,29 +2254,29 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
       // 6. 8-fill transaction costs (DEFAULT: Plus ₹30/order)
       assert.equal(p.estimatedValues.orderCount, 8);
       assert.equal(p.estimatedValues.brokeragePerOrder, 30);
-      assert.equal(p.estimatedValues.targetSlippagePerLot, 324.00);
+      assert.equal(p.estimatedValues.targetSlippagePerLot, 210.00);
       const costs = p.estimatedValues.transactionCosts;
       assert.equal(costs.brokerage, 240.00, "8 fills * ₹30 = ₹240 brokerage");
-      assert.equal(costs.totalCosts, 295.23);
-      assert.equal(p.estimatedValues.netProfitTarget1PerLot, 355.77);
+      assert.equal(costs.totalCosts, 295.26);
+      assert.equal(p.estimatedValues.netProfitTarget1PerLot, 469.74);
 
       // 7. Configurable BASIC plan (₹20/order)
       const resBasic = calculateIronCondorPayoff({
         spot: 24000,
         lotSize: 75,
         expiryYears: 7 / 365,
-        shortCall: { strike: 24200, quote: { ltp: 30, bid: 29, ask: 31 } },
-        longCall: { strike: 24300, quote: { ltp: 15, bid: 14.5, ask: 15.5 } },
-        shortPut: { strike: 23800, quote: { ltp: 28, bid: 27, ask: 29 } },
-        longPut: { strike: 23700, quote: { ltp: 14, bid: 13.5, ask: 14.5 } },
+        shortCall: { strike: 24200, quote: { ltp: 29.5, bid: 29, ask: 30 } },
+        longCall: { strike: 24300, quote: { ltp: 15.25, bid: 15, ask: 15.5 } },
+        shortPut: { strike: 23800, quote: { ltp: 27.5, bid: 27, ask: 28 } },
+        longPut: { strike: 23700, quote: { ltp: 14.25, bid: 14, ask: 14.5 } },
         costConfig: BASIC_PLAN_COSTS,
       });
       const pB = resBasic.payoff!;
       assert.equal(pB.estimatedValues.orderCount, 8);
       assert.equal(pB.estimatedValues.brokeragePerOrder, 20);
       assert.equal(pB.estimatedValues.transactionCosts.brokerage, 160.00, "8 fills * ₹20 = ₹160 brokerage");
-      assert.equal(pB.estimatedValues.transactionCosts.totalCosts, 200.83);
-      assert.equal(pB.estimatedValues.netProfitTarget1PerLot, 450.17);
+      assert.equal(pB.estimatedValues.transactionCosts.totalCosts, 200.86);
+      assert.equal(pB.estimatedValues.netProfitTarget1PerLot, 564.14);
     });
 
     // 19.6: Asymmetric Iron Condor (unequal wings) known-answer calculation
@@ -2278,10 +2285,10 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         spot: 24000,
         lotSize: 75,
         expiryYears: 7 / 365,
-        shortCall: { strike: 24200, quote: { ltp: 30, bid: 29, ask: 31 } },
-        longCall: { strike: 24300, quote: { ltp: 15, bid: 14.5, ask: 15.5 } }, // Call wing = 100
-        shortPut: { strike: 23800, quote: { ltp: 28, bid: 27, ask: 29 } },
-        longPut: { strike: 23650, quote: { ltp: 9, bid: 8.5, ask: 9.5 } },   // Put wing = 150
+        shortCall: { strike: 24200, quote: { ltp: 29.5, bid: 29, ask: 30 } },
+        longCall: { strike: 24300, quote: { ltp: 15.25, bid: 15, ask: 15.5 } }, // Call wing = 100
+        shortPut: { strike: 23800, quote: { ltp: 27.5, bid: 27, ask: 28 } },
+        longPut: { strike: 23650, quote: { ltp: 9.3, bid: 9.1, ask: 9.5 } },   // Put wing = 150
       });
 
       assert.equal(res.success, true);
@@ -2290,10 +2297,10 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
       // 1. Entry Net Credit: (29 + 27) - (15.50 + 9.50) = 56 - 25 = 31.00
       assert.equal(p.netEntryPrice, 31.00);
 
-      // 2. Pre-expiry buyback liquidation cost: (31 + 29) - (14.50 + 8.50) = 60 - 23 = 37.00
-      assert.equal(p.calculatedValues.currentLiquidationCost, 37.00);
-      assert.equal(p.calculatedValues.immediateUnrealizedPnL, -6.00);
-      assert.equal(p.calculatedValues.immediateUnrealizedPnLPerLot, -450.00);
+      // 2. Pre-expiry buyback liquidation cost: (30 + 28) - (15 + 9.10) = 58 - 24.10 = 33.90
+      assert.equal(p.calculatedValues.currentLiquidationCost, 33.90);
+      assert.equal(p.calculatedValues.immediateUnrealizedPnL, -2.90);
+      assert.equal(p.calculatedValues.immediateUnrealizedPnLPerLot, -217.50);
 
       // 3. Max Loss: max(100 - 31, 150 - 31) = max(69, 119) = 119.00
       assert.equal(p.maxTheoreticalLoss, 119.00);
@@ -2314,37 +2321,37 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
       // 6. 8-fill transaction costs (DEFAULT: Plus ₹30/order)
       assert.equal(p.estimatedValues.orderCount, 8);
       assert.equal(p.estimatedValues.brokeragePerOrder, 30);
-      assert.equal(p.estimatedValues.targetSlippagePerLot, 318.00);
+      assert.equal(p.estimatedValues.targetSlippagePerLot, 201.00);
       const costs = p.estimatedValues.transactionCosts;
       assert.equal(costs.brokerage, 240.00, "8 fills * ₹30 = ₹240 brokerage");
-      assert.equal(costs.totalCosts, 294.71);
-      assert.equal(p.estimatedValues.netProfitTarget1PerLot, 549.79);
+      assert.equal(costs.totalCosts, 294.75);
+      assert.equal(p.estimatedValues.netProfitTarget1PerLot, 666.75);
 
       // 7. Configurable BASIC plan (₹20/order)
       const resBasic = calculateIronCondorPayoff({
         spot: 24000,
         lotSize: 75,
         expiryYears: 7 / 365,
-        shortCall: { strike: 24200, quote: { ltp: 30, bid: 29, ask: 31 } },
-        longCall: { strike: 24300, quote: { ltp: 15, bid: 14.5, ask: 15.5 } },
-        shortPut: { strike: 23800, quote: { ltp: 28, bid: 27, ask: 29 } },
-        longPut: { strike: 23650, quote: { ltp: 9, bid: 8.5, ask: 9.5 } },
+        shortCall: { strike: 24200, quote: { ltp: 29.5, bid: 29, ask: 30 } },
+        longCall: { strike: 24300, quote: { ltp: 15.25, bid: 15, ask: 15.5 } },
+        shortPut: { strike: 23800, quote: { ltp: 27.5, bid: 27, ask: 28 } },
+        longPut: { strike: 23650, quote: { ltp: 9.3, bid: 9.1, ask: 9.5 } },
         costConfig: BASIC_PLAN_COSTS,
       });
       const pB = resBasic.payoff!;
       assert.equal(pB.estimatedValues.orderCount, 8);
       assert.equal(pB.estimatedValues.brokeragePerOrder, 20);
       assert.equal(pB.estimatedValues.transactionCosts.brokerage, 160.00, "8 fills * ₹20 = ₹160 brokerage");
-      assert.equal(pB.estimatedValues.transactionCosts.totalCosts, 200.31);
-      assert.equal(pB.estimatedValues.netProfitTarget1PerLot, 644.19);
+      assert.equal(pB.estimatedValues.transactionCosts.totalCosts, 200.35);
+      assert.equal(pB.estimatedValues.netProfitTarget1PerLot, 761.15);
     });
 
     // 19.7: Rejection of wide, missing, and crossed quotes
-    it("19.7 strictly rejects wide (>12%), missing, zero, negative, and crossed quotes across all strategies", () => {
-      // 1. Wide spread (>12%)
+    it("19.7 strictly rejects wide (>5%), missing, zero, negative, and crossed quotes across all strategies", () => {
+      // 1. Wide spread (>5% of mid)
       const wide = validateExecutableQuote({ ltp: 100, bid: 80, ask: 95 }, "BUY");
       assert.equal(wide.valid, false);
-      assert.ok(wide.rejectionReason?.includes("exceeds maximum allowed 12%"));
+      assert.ok(wide.rejectionReason?.includes("exceeds maximum allowed 5%"));
 
       // 2. Missing bid
       const missingBid = validateExecutableQuote({ ltp: 100, bid: null, ask: 102 }, "BUY");
@@ -2375,10 +2382,10 @@ describe("Master Implementation Directive — Phase 2: Options Engine Audit & Re
         spot: 24000,
         lotSize: 75,
         now,
-        shortCall: { strike: 24200, quote: { ltp: 30, bid: 29, ask: 31, lastTradeTime: staleLtt } },
-        longCall: { strike: 24300, quote: { ltp: 15, bid: 14.5, ask: 15.5, lastTradeTime: now.toISOString() } },
-        shortPut: { strike: 23800, quote: { ltp: 28, bid: 27, ask: 29, lastTradeTime: now.toISOString() } },
-        longPut: { strike: 23700, quote: { ltp: 14, bid: 13.5, ask: 14.5, lastTradeTime: now.toISOString() } },
+        shortCall: { strike: 24200, quote: { ltp: 29.5, bid: 29, ask: 30, lastTradeTime: staleLtt } },
+        longCall: { strike: 24300, quote: { ltp: 15.25, bid: 15, ask: 15.5, lastTradeTime: now.toISOString() } },
+        shortPut: { strike: 23800, quote: { ltp: 27.5, bid: 27, ask: 28, lastTradeTime: now.toISOString() } },
+        longPut: { strike: 23700, quote: { ltp: 14.25, bid: 14, ask: 14.5, lastTradeTime: now.toISOString() } },
       });
 
       assert.equal(staleIC.success, false);

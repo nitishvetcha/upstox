@@ -183,8 +183,9 @@ export function evaluateTradeRisk(
     for (const leg of plan.legs) {
       const row = snapshot.chain.find((r) => r.strike === leg.strike);
       const q = leg.type === "CE" ? row?.call : row?.put;
-      if (q && q.ltp > 0 && q.bid !== null && q.ask !== null) {
-        const pct = ((q.ask - q.bid) / q.ltp) * 100;
+      if (q && q.bid !== null && q.ask !== null && q.bid + q.ask > 0) {
+        // Spread on the mid price, the same basis as options/recommend.ts (ask − bid) / mid.
+        const pct = ((q.ask - q.bid) / ((q.bid + q.ask) / 2)) * 100;
         if (pct > 5.0) {
           hasWideSpread = true;
           break;

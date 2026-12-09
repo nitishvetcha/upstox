@@ -86,3 +86,40 @@ export function chronologicalSplit(dates: string[], devCount: number, valCount: 
   if (dates.length < devCount + valCount) throw new Error(`need ${devCount + valCount} sessions, have ${dates.length}`);
   return { development: dates.slice(0, devCount), validation: dates.slice(devCount, devCount + valCount) };
 }
+
+// Back-adjustment for splits and bonuses. A VERIFIED event rescales every bar before its ex-date: price × factor and
+// volume ÷ factor (a 1:2 split is factor 0.5). Any other verdict is counted as skipped, never applied (fail closed).
+export interface CorporateActionEvent {
+  symbol: string;
+  exDate: string; // YYYY-MM-DD, IST
+  factor: number;
+  verdict: string;
+}
+
+export function adjustBackward(bars: Bar[], symbol: string, events: CorporateActionEvent[]): { bars: Bar[]; applied: number; skipped: number } {
+  const mine = events.filter((e) => e.symbol === symbol);
+  const verified = mine.filter((e) => e.verdict === "VERIFIED" && Number.isFinite(e.factor) && e.factor > 0);
+  let out = bars;
+  for (const e of verified) {
+    const cut = Date.parse(`${e.exDate}T00:00:00+05:30`);
+    out = out.map((b) => (Date.parse(b.timestamp) < cut
+      ? { ...b, open: b.open * e.factor, high: b.high * e.factor, low: b.low * e.factor, close: b.close * e.factor, volume: b.volume / e.factor }
+      : b));
+  }
+  return { bars: out, applied: verified.length, skipped: mine.length - verified.length };
+}
+
+// Verified events from the corporate-actions validation file (`tests` rows: "24-Apr-2006" dates, one verdict each).
+const MONTHS: Record<string, string> = { Jan: "01", Feb: "02", Mar: "03", Apr: "04", May: "05", Jun: "06", Jul: "07", Aug: "08", Sep: "09", Oct: "10", Nov: "11", Dec: "12" };
+export function verifiedCorporateActions(json: unknown): CorporateActionEvent[] {
+  const rows = (json as { tests?: unknown }).tests;
+  if (!Array.isArray(rows)) return [];
+  const out: CorporateActionEvent[] = [];
+  for (const r of rows as Record<string, unknown>[]) {
+    const m = /^(\d{2})-([A-Za-z]{3})-(\d{4})$/.exec(String(r.exDate ?? ""));
+    const mm = m ? MONTHS[m[2]] : undefined;
+    if (!m || !mm || r.verdict !== "VERIFIED" || typeof r.symbol !== "string" || typeof r.factor !== "number") continue;
+    out.push({ symbol: r.symbol, exDate: `${m[3]}-${mm}-${m[1]}`, factor: r.factor, verdict: "VERIFIED" });
+  }
+  return out;
+}

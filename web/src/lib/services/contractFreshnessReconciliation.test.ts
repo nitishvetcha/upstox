@@ -252,14 +252,14 @@ describe("Phase 2.2 — Contract Freshness Reconciliation Unit Tests", () => {
 
   // ── 2. Spread threshold reconciliation ─────────────────────────────────────
   describe("2. Spread threshold reconciliation (5% strategy vs 12% discovery)", () => {
-    it("T02: a candidate with a 6.2% bid-ask spread passes the 12% discovery filter but is rejected by frozen Strategy 11.4's 5% rule", () => {
+    it("T02: a candidate with a 6.2% bid-ask spread is rejected by the single 5% ceiling (discovery filter and Strategy 11.4 agree)", () => {
       // Strike with LTP=100, bid=96.9, ask=103.1 -> spread = (103.1 - 96.9) / 100 = 6.2%
       const spreadPct = ((103.1 - 96.9) / 100) * 100;
       assert.ok(Math.abs(spreadPct - 6.2) < 0.001);
 
-      // 1. Opportunity Engine filter check: maxSpreadPct is 12%
-      assert.equal(FILTERS.maxSpreadPct, 12, "Opportunity engine discovery limit must be 12%");
-      assert.ok(spreadPct <= FILTERS.maxSpreadPct, "6.2% spread must pass the 12% discovery filter");
+      // 1. Opportunity Engine filter check: maxSpreadPct is the same 5% ceiling
+      assert.equal(FILTERS.maxSpreadPct, 5, "Opportunity engine spread ceiling must be 5% of mid");
+      assert.ok(spreadPct > FILTERS.maxSpreadPct, "6.2% spread must fail the 5% ceiling");
 
       // 2. Strategy 11.4 execution check: MAX_BID_ASK_PCT is 5%
       const rows = [

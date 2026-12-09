@@ -31,7 +31,7 @@ function chain(overrides: (row: ChainRow) => ChainRow = (r) => r): ChainRow[] {
 }
 const underlying = (o: Partial<UnderlyingState> = {}): UnderlyingState => ({
   index: "NIFTY", spot: SPOT, asOf: NOW, marketState: "OPEN", trend: "LONG", vwap: 23990, swingLow: 23950, swingHigh: 24050, target: 24200,
-  eventRisk: "NONE", chainTimestamp: NOW, ...o,
+  eventRisk: "NONE", chainTimestamp: NOW, ivPercentile: 40, ...o,
 });
 const risk = (o: Partial<RiskContext> = {}): RiskContext => ({ capital: 1_000_000, dailyLossSoFar: 0, dailyLossLimitPct: 2, openRecommendations: 0, maxConcurrent: 3, ...o });
 
@@ -176,7 +176,9 @@ describe("sizing, reward-to-risk and costs", () => {
   it("charges are positive and the sell side carries STT", () => {
     const c = chargesFor(200, 210, 75);
     assert.ok(c.total > 0);
-    assert.ok(Math.abs(c.stt - 0.001 * 210 * 75) < 1e-9);
+    // 2026 options STT is 0.15% on the sell side (rounded to paise by costsFor).
+    assert.ok(Math.abs(c.stt - 0.0015 * 210 * 75) < 0.01);
+    // Upstox Basic plan: ₹20 per executed order, two orders per round trip.
     assert.ok(c.brokerage <= 40 + 1e-9);
   });
 });

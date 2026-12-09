@@ -3,7 +3,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { analyze } from "./engine/strategy.ts";
-import { mockSnapshotTradeInputs as mockSnapshot } from "./testFixtures/mockSnapshotTradeInputs.ts";
+import { mockSnapshotVerifiedTradeInputs as mockSnapshot } from "./testFixtures/mockSnapshotTradeInputs.ts";
 import type { Snapshot } from "./types.ts";
 import { classifyEngineBlocker, classifyEngineBlockers, diagnose, type RecommendationDiagnostic } from "./recommendationDiagnostic.ts";
 

@@ -3,7 +3,7 @@
 // prices. They prove the plumbing, not that any live data was observed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mockSnapshotTradeInputs as mockSnapshot } from "./testFixtures/mockSnapshotTradeInputs.ts";
+import { mockSnapshotVerifiedTradeInputs as mockSnapshot } from "./testFixtures/mockSnapshotTradeInputs.ts";
 import { analyze } from "./engine/strategy.ts";
 import { diagnose } from "./recommendationDiagnostic.ts";
 import { PaperTradingEngine } from "./paperEngine.ts";

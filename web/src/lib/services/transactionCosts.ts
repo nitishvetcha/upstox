@@ -361,3 +361,19 @@ export function costsForAsset(
     taxType: profile.taxType,
   };
 }
+
+// -----------------------------------------------------------------------------
+// Equity DELIVERY schedule (NSE cash). Single source for stockV2/risk.ts and positionalBacktest.ts.
+// Decimal fractions. GST applies to brokerage, exchange, SEBI and the DP charge; STT and stamp duty are excluded.
+// Futures rates are not modelled: no futures engine consumes them.
+// -----------------------------------------------------------------------------
+export const EQUITY_DELIVERY_COSTS = {
+  brokerageFlatPerOrder: 20, // flat ₹20 per executed order
+  exchangePct: 0.0000307, // NSE transaction charge 0.00307%
+  sebiPct: 0.000001, // SEBI ₹10/crore (0.0001%)
+  sttBuyPct: 0.001, // delivery STT 0.1% buy-side
+  sttSellPct: 0.001, // delivery STT 0.1% sell-side
+  stampBuyPct: 0.00015, // stamp duty 0.015% buy-side
+  dpChargePerSell: 20, // DP charge ₹20 per sell (+ 18% GST)
+  gstPct: 0.18,
+} as const;

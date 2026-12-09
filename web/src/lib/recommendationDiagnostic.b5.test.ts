@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { analyze } from "./engine/strategy.ts";
 import { mockSnapshot } from "./services/mock.ts";
+import { withVerifiedChain } from "./testFixtures/mockSnapshotTradeInputs.ts";
 import type { DataSource, Snapshot } from "./types.ts";
 import type { TechnicalReasonCode } from "./services/candleFreshness.ts";
 import { diagnose, type RecommendationDiagnostic } from "./recommendationDiagnostic.ts";
@@ -25,7 +26,7 @@ function live(now: Date, opts: { technical?: DataSource; reason?: TechnicalReaso
   }
   s.technicalReasonCode = opts.reason ?? null;
   s.technicalReason = opts.reasonText ?? null;
-  return s;
+  return withVerifiedChain(s, now);
 }
 const run = (s: Snapshot, now: Date): RecommendationDiagnostic => diagnose(analyze(s, now, RISK, undefined), now);
 const codes = (d: RecommendationDiagnostic) => d.blockers.map((b) => b.code);

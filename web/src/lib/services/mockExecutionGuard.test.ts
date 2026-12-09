@@ -1,7 +1,7 @@
 // Simulated inputs are never executable: the enricher downgrades them and the helper defines them. Offline.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mockSnapshotTradeInputs as mockSnapshot } from "../testFixtures/mockSnapshotTradeInputs.ts";
+import { mockSnapshotVerifiedTradeInputs as mockSnapshot } from "../testFixtures/mockSnapshotTradeInputs.ts";
 import { hasMockInput } from "./mockInputs.ts";
 import { analyze } from "../engine/strategy.ts";
 import { buildRecommendationResponse } from "../recommendationEnricher.ts";

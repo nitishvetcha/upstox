@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { analyze, MIN_STRATEGY_SCORE } from "./engine/strategy.ts";
-import { mockSnapshotTradeInputs as mockSnapshot } from "./testFixtures/mockSnapshotTradeInputs.ts";
+import { mockSnapshotVerifiedTradeInputs as mockSnapshot } from "./testFixtures/mockSnapshotTradeInputs.ts";
 import type { Analysis, Snapshot } from "./types.ts";
 import { classifyEngineBlocker, diagnose, isRecommendationEligible, type RecommendationDiagnostic } from "./recommendationDiagnostic.ts";
 import { chartPoints, HISTORY_INTERVALS, HISTORY_RANGES, loadHistory, planHistoryChunks, PROVIDER_PLAN, rangeStart, type HistoryChunk } from "./marketHistory.ts";

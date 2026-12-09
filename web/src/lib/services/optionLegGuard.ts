@@ -3,8 +3,7 @@
 // (b) have its own contract quote LIVE and independently price-consistent. Otherwise the recommendation is blocked
 // with a reason for each rejected leg. Pure: reads the snapshot, changes nothing.
 //
-// Applicability: the guard runs only when the snapshot carries the live chain's price verification. Snapshots without
-// it (mock or fixture data) are reported as not applicable; they are never live recommendations.
+// Fail closed: a snapshot without the live chain's price verification (mock or fixture data) rejects every leg.
 import type { OptionRow, Snapshot } from "../types.ts";
 import { candidateWindow, CANDIDATE_MAX_STRIKES_ATM } from "./optionCandidateWindow.ts";
 
@@ -31,7 +30,12 @@ export interface LegGuardResult {
 
 export function checkPlanLegs(s: Snapshot, legs: PlanLeg[]): LegGuardResult {
   if (!s.optionPriceVerification || !s.chain.length) {
-    return { applicable: false, atmStrike: null, maxStrikesAtm: CANDIDATE_MAX_STRIKES_ATM, windowStrikes: [], verdicts: [], blockers: [] };
+    const reason = "option price verification is missing from the snapshot";
+    const verdicts: LegVerdict[] = legs.map((leg) => ({ ...leg, instrumentKey: null, ok: false, reason }));
+    return {
+      applicable: true, atmStrike: null, maxStrikesAtm: CANDIDATE_MAX_STRIKES_ATM, windowStrikes: [], verdicts,
+      blockers: verdicts.map((v) => `NO_VALID_OPTION: ${v.side} ${v.type} ${v.strike} leg rejected — ${reason}`),
+    };
   }
   const win = candidateWindow(s.chain, s.spot, CANDIDATE_MAX_STRIKES_ATM);
   const verdicts: LegVerdict[] = legs.map((leg) => {

@@ -40,7 +40,7 @@ export const WEIGHTS = {
 export const FILTERS = {
   minOi:           50,
   minVolume:        5,
-  maxSpreadPct:    12,   // as % of LTP
+  maxSpreadPct:     5,   // as % of mid (bid+ask)/2, same ceiling as Strategy 11.4 and validateExecutableQuote
   maxStrikesAtm:    CANDIDATE_MAX_STRIKES_ATM, // shared with the chain verifier and per-leg guard (optionCandidateWindow.ts)
   minDeltaAbs:    0.10,
   maxDeltaAbs:    0.80,
@@ -320,9 +320,10 @@ function contractPriceDiagnostics(summary: OptionPriceVerificationSummary | unde
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-function calcSpreadPct(ltp: number, bid: number | null, ask: number | null): number | null {
-  if (bid === null || ask === null || ltp <= 0) return null;
-  return r2(((ask - bid) / ltp) * 100);
+// Spread on the mid price, the basis used by every option gate.
+function calcSpreadPct(bid: number | null, ask: number | null): number | null {
+  if (bid === null || ask === null || bid <= 0 || ask < bid) return null;
+  return r2(((ask - bid) / ((bid + ask) / 2)) * 100);
 }
 
 // ── OI signal intelligence ────────────────────────────────────────────────────
@@ -708,7 +709,7 @@ export function evaluateOptionsOpportunity(
     const legacyVerifiedFixture = !s.optionPriceVerification && dq.optionChain === "LIVE";
     const greeksUsable = legacyVerifiedFixture || q.greeksProvenance === "INDEPENDENTLY_DERIVED" || q.greeksProvenance === "VERIFIED";
     const ivUsable = legacyVerifiedFixture || q.ivProvenance === "INDEPENDENTLY_DERIVED" || q.ivProvenance === "VERIFIED";
-    const sp = calcSpreadPct(q.ltp, q.bid, q.ask);
+    const sp = calcSpreadPct(q.bid, q.ask);
     const rawDelta = typeof q.delta === "number" && Number.isFinite(q.delta) ? q.delta : null;
 
     const rej = (reason: string) => rejected.push({ strike: row.strike, optionType: type, reason });

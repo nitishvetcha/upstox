@@ -1,6 +1,7 @@
 // Options successor recommendation engine (recommendation-only). Independent of Strategy 11.4, which is not modified.
 // Every recommendation passes all gates; otherwise the result is NO_TRADE with explicit reasons.
 import { greeks, impliedVol, yearsBetween, type OptionType } from "./greeks.ts";
+import { BASIC_PLAN_COSTS, costsFor } from "../services/transactionCosts.ts";
 
 export const OPT_GATES = {
   quoteMaxAgeSeconds: 60, // a contract quote older than this is stale
@@ -10,6 +11,8 @@ export const OPT_GATES = {
   minDaysToExpiry: 2, // calendar days; expiry day is excluded
   deltaWindow: { min: 0.3, max: 0.6 }, // absolute delta window for the selected strike
   minRewardToRisk: 1.5,
+  // Single-leg longs only at IV percentile <= this (matches engine/strategy.ts IV_LONG_OPTION_MAX). Missing IVP fails closed.
+  ivPercentileMaxLongOption: 55,
   maxRiskPctOfCapital: 1,
   rate: 0.065, // assumption: risk-free rate, to verify against a current T-bill yield
 } as const;
@@ -44,6 +47,7 @@ export interface UnderlyingState {
   target: number | null; // underlying target level in the trend direction
   eventRisk: "NONE" | "LOW" | "MEDIUM" | "HIGH" | "EXTREME" | null;
   chainTimestamp: string | null; // local receipt time; NOT an exchange snapshot time
+  ivPercentile: number | null; // null = no IV history: fails closed
 }
 
 export interface RiskContext {
@@ -104,17 +108,13 @@ export type Decision = Recommendation | NoTrade;
 const MS_PER_DAY = 86_400_000;
 const daysBetween = (fromIso: string, toDate: string) => Math.floor((Date.parse(`${toDate}T15:30:00+05:30`) - Date.parse(fromIso)) / MS_PER_DAY);
 
+// Round-trip charges from the shared 2026 options schedule, Upstox Basic plan (₹20 per order).
 export function chargesFor(entry: number, exit: number, quantity: number): Charges {
-  const buy = entry * quantity;
-  const sell = exit * quantity;
-  const turnover = buy + sell;
-  const brokerage = Math.min(0.0003 * buy, 20) + Math.min(0.0003 * sell, 20);
-  const exchange = 0.0003503 * turnover; // assumption: NSE options premium transaction charge, to verify
-  const sebi = 0.000001 * turnover;
-  const stt = 0.001 * sell; // assumption: STT on the sell side of options premium, to verify
-  const stamp = 0.00003 * buy; // assumption
-  const gst = 0.18 * (brokerage + exchange + sebi);
-  return { brokerage, exchange, sebi, stt, stamp, gst, total: brokerage + exchange + sebi + stt + stamp + gst };
+  const c = costsFor(
+    [{ side: "BUY", price: entry, quantity }, { side: "SELL", price: exit, quantity }],
+    BASIC_PLAN_COSTS,
+  );
+  return { brokerage: c.brokerage, exchange: c.exchangeCharges, sebi: c.sebiCharges, stt: c.stt, stamp: c.stampDuty, gst: c.gst, total: c.totalCosts };
 }
 
 function sideValid(q: QuoteSide | null, now: string, reasons: string[], label: string): q is QuoteSide {
@@ -208,6 +208,8 @@ export function evaluate(input: { underlying: UnderlyingState; chain: ChainRow[]
   if (u.eventRisk === null) reasons.push("event risk data unavailable: no event gate can be evaluated");
   else if (u.eventRisk === "HIGH" || u.eventRisk === "EXTREME") reasons.push(`event risk ${u.eventRisk}`);
   if (u.trend === "NONE") reasons.push("no underlying trend direction");
+  if (u.ivPercentile === null) reasons.push("IV percentile unavailable: single-leg long options fail closed");
+  else if (u.ivPercentile > OPT_GATES.ivPercentileMaxLongOption) reasons.push(`IV percentile ${u.ivPercentile} is above ${OPT_GATES.ivPercentileMaxLongOption}: single-leg long options skipped`);
   if (u.vwap === null) reasons.push("VWAP unavailable");
   if (risk.openRecommendations >= risk.maxConcurrent) reasons.push("maximum concurrent recommendations reached");
   if (risk.dailyLossSoFar >= (risk.dailyLossLimitPct / 100) * risk.capital) reasons.push("daily loss limit reached");

@@ -14,7 +14,7 @@ import {
 import { withFallback, type FallbackDeps } from "./services/market.ts";
 import { normalizeChain, normalizeOptionContracts } from "./services/upstoxMarket.ts";
 import { UpstoxError } from "./services/errors.ts";
-import { mockSnapshotTradeInputs as mockSnapshot } from "./testFixtures/mockSnapshotTradeInputs.ts";
+import { mockSnapshotVerifiedTradeInputs as mockSnapshot } from "./testFixtures/mockSnapshotTradeInputs.ts";
 import { evaluateBoth, evaluateIndex, evaluationLines } from "./postLogin.ts";
 import { diagnose } from "./recommendationDiagnostic.ts";
 import { analyze, MIN_STRATEGY_SCORE } from "./engine/strategy.ts";

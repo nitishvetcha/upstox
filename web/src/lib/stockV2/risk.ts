@@ -1,3 +1,4 @@
+import { EQUITY_DELIVERY_COSTS } from "../services/transactionCosts.ts";
 // Stock V2 & V3 risk, sizing, costs and market gates.
 // Cost rates match verified 2026 Upstox schedule for equity intraday & delivery.
 export const COSTS = {
@@ -11,17 +12,8 @@ export const COSTS = {
   slippagePct: 0.0005,
 } as const;
 
-// 2026 Upstox Equity Delivery schedule
-export const DELIVERY_COSTS = {
-  brokerageFlatPerOrder: 20, // Flat ₹20 per executed order
-  exchangePct: 0.0000307, // NSE Txn 0.00307%
-  sebiPct: 0.000001, // SEBI 0.0001%
-  sttBuyPct: 0.001, // Delivery STT 0.1% buy-side
-  sttSellPct: 0.001, // Delivery STT 0.1% sell-side
-  stampBuyPct: 0.00015, // Stamp 0.015% buy-side
-  dpChargePerSell: 20, // Depository Participant charge ₹20 (+ 18% GST = ₹23.60)
-  gstPct: 0.18,
-} as const;
+// 2026 Upstox Equity Delivery schedule: single source is services/transactionCosts.ts.
+export const DELIVERY_COSTS = EQUITY_DELIVERY_COSTS;
 
 export const RISK = {
   defaultCapital: 1_000_000, // assumption, not user-supplied

@@ -527,7 +527,7 @@ export function summarizeSwingTrades(trades: SwingTrade[]): SwingMetrics {
     if (t.netPnl > 0) {
       wins++;
       winSumPnl += t.netPnl;
-    } else if (t.netPnl < -25) { // Meaningful loss beyond basic roundtrip friction
+    } else if (t.netPnl < 0) { // every net loss, including small ones, counts in the profit-factor denominator
       losses++;
       lossSumPnl += Math.abs(t.netPnl);
     } else {

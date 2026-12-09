@@ -823,9 +823,9 @@ describe("Phase 1.9 — Contract-Level Freshness Safeguards", () => {
       assert.ok(analysis.candidates.length > 0, "Candidate should be evaluated");
     });
 
-    it("DV-05: Spread above 5% and up to 12% remains watch-only (Grade C) and cannot enter collector or ledger", async () => {
+    it("DV-05: Spread above 5% of mid is rejected outright (no watch-only tier) and cannot enter collector or ledger", async () => {
       const freshLttIso = new Date(NOW.getTime() - 4_000).toISOString();
-      // LTP 100, bid 96.9, ask 103.1 -> spread = 6.2%
+      // LTP 100, bid 96.9, ask 103.1 -> spread = 6.2% of mid
       const rows: OptionRow[] = [
         makeRow(22000, {
           instrumentKey: "NSE_FO|STRIKE_WIDE_SPREAD",
@@ -842,14 +842,9 @@ describe("Phase 1.9 — Contract-Level Freshness Safeguards", () => {
       const res = evaluateOptionsOpportunity(snap, "NIFTY", NOW);
 
       const opp = res.topOpportunities.find((o) => o.strike === 22000);
-      assert.ok(opp, "6.2% spread must pass discovery filter (<= 12%)");
-      assert.equal(opp?.grade, "C", "6.2% spread must be capped at watch-only Grade C");
-      assert.ok(
-        opp?.gradeReasons?.some((r) => r.includes("5.0% actionable limit") && r.includes("watch-only grade C")),
-        "Grade reasons must explain wide spread cap",
-      );
+      assert.equal(opp, undefined, "6.2% spread must not reach the opportunity list (single 5% ceiling, no Grade C tier)");
 
-      // Now pass to live opportunity collector
+      // Collector receives nothing actionable from this snapshot
       const mockResult = async () => res;
       const mockEmpty = async () => ({
         spot: 52000, topOpportunities: [], rejectedContracts: [],
@@ -858,12 +853,8 @@ describe("Phase 1.9 — Contract-Level Freshness Safeguards", () => {
       const mockStockEmpty = async () => ({ source: "UPSTOX" as const, topOpportunities: [] } as any);
 
       const colRes = await runLiveOpportunityCollection(mockResult, mockEmpty, mockStockEmpty, NOW);
-      assert.equal(colRes.accepted, 0, "Watch-only Grade C contract must be rejected by collector");
+      assert.equal(colRes.accepted, 0, "Wide-spread contract must not be accepted by collector");
       assert.equal(colRes.created, 0, "No paper opportunity or ledger entry created");
-      assert.ok(
-        colRes.errors.some((e) => e.includes("watch-only") || e.includes("exceeds 5.0% actionable limit")),
-        "Collector must log rejection for wide spread / watch-only grade",
-      );
     });
 
     it("DV-06: Stale quotes, missing timestamps, and LTP mismatch above 2% remain rejected", () => {

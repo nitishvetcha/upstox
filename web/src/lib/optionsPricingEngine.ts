@@ -28,14 +28,14 @@ export interface ExecutableQuoteValidation {
   entryPrice: number | null; // Ask for BUY, Bid for SELL
   exitPrice: number | null;  // Bid for BUY, Ask for SELL
   spread: number | null;     // Ask - Bid
-  spreadPct: number | null;  // (Ask - Bid) / ltp * 100
+  spreadPct: number | null;  // (Ask - Bid) / mid * 100
   rejectionReason: string | null;
 }
 
 export function validateExecutableQuote(
   q: { ltp: number; bid: number | null; ask: number | null },
   side: OptionSide,
-  maxSpreadPct = 12.0,
+  maxSpreadPct = 5.0,
 ): ExecutableQuoteValidation {
   if (q.bid === null || q.ask === null || typeof q.bid !== "number" || typeof q.ask !== "number") {
     return {
@@ -70,9 +70,10 @@ export function validateExecutableQuote(
     };
   }
 
-  const ltpBase = q.ltp > 0 ? q.ltp : (q.bid + q.ask) / 2;
+  // Spread on the mid price (bid and ask are both positive here), the same basis as options/recommend.ts.
+  const mid = (q.bid + q.ask) / 2;
   const spread = r2Strict(q.ask - q.bid);
-  const spreadPct = r2Strict((spread / ltpBase) * 100);
+  const spreadPct = r2Strict((spread / mid) * 100);
 
   if (spreadPct > maxSpreadPct) {
     return {

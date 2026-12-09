@@ -205,12 +205,13 @@ describe("B3/B7 — per-leg guard (single and multi-leg plans)", () => {
     assert.match(g.blockers[0], /strike 25000 is not in the option chain/);
   });
 
-  it("G-9. without live verification the guard is not applicable and blocks nothing (mock or fixture data)", () => {
+  it("G-9. without live verification the guard fails closed: every leg is rejected (mock or fixture data)", () => {
     const s = structuredClone(mockSnapshot("nifty", NOW));
     s.optionPriceVerification = undefined;
     const g = checkPlanLegs(s, [leg("BUY", "CE", 24000), leg("SELL", "CE", 24500)]);
-    assert.equal(g.applicable, false);
-    assert.deepEqual(g.blockers, []);
+    assert.equal(g.applicable, true);
+    assert.equal(g.verdicts.every((v) => !v.ok), true);
+    assert.equal(g.blockers.length, 2);
   });
 
   it("G-10. every rejected leg produces its own line", () => {

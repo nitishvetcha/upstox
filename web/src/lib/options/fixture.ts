@@ -23,5 +23,5 @@ export function syntheticChain(now: string, spot: number, expiry: string, vol = 
 export const syntheticRisk: RiskContext = { capital: 1_000_000, dailyLossSoFar: 0, dailyLossLimitPct: 2, openRecommendations: 0, maxConcurrent: 3 };
 
 export function syntheticUnderlying(now: string, spot: number, o: Partial<UnderlyingState> = {}): UnderlyingState {
-  return { index: "NIFTY", spot, asOf: now, marketState: "OPEN", trend: "LONG", vwap: spot - 10, swingLow: spot - 50, swingHigh: spot + 50, target: spot + 200, eventRisk: "NONE", chainTimestamp: now, ...o };
+  return { index: "NIFTY", spot, asOf: now, marketState: "OPEN", trend: "LONG", vwap: spot - 10, swingLow: spot - 50, swingHigh: spot + 50, target: spot + 200, eventRisk: "NONE", chainTimestamp: now, ivPercentile: 40, ...o };
 }
