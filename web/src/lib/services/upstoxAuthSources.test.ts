@@ -7,7 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
   classifyToken, evidenceAuthStatus, getAccessToken, markTokenInvalid, resolveCredential, stateAfterVerification,
-  tokenStatus, verifyCurrentCredential,
+  tokenStatus, verifyCurrentCredential, verifyCurrentCredentialCached,
 } from "./upstoxAuth.ts";
 import { defaultFallbackDeps, withFallback } from "./market.ts";
 import { GET as statusGET } from "../../app/api/auth/status/route.ts";
@@ -260,3 +260,14 @@ test("A18. collect endpoint: a rejected verification blocks collection with an e
   assert.equal(body.generated, 0);
   assert.ok(!JSON.stringify(body).includes("analytics-test-value"));
 })));
+
+// Mock provider with a stored credential: no request is made, the status is UNKNOWN (not a failure), and the cached path
+// agrees. This is what lets every dashboard page render in mock mode.
+test("A9. mock provider with a stored credential: UNKNOWN, no Upstox request, cached path agrees", () => withEnv({ UPSTOX_ANALYTICS_TOKEN: "analytics-test-value", MARKET_DATA_PROVIDER: "mock" }, async () => {
+  const file = path.join(tmpDir(), "absent.json");
+  const r = await verifyCurrentCredential(new Date(), file, forbidden);
+  assert.equal(r.status, "UNKNOWN");
+  assert.equal(r.connection, null);
+  const cached = await verifyCurrentCredentialCached(new Date(), file, forbidden);
+  assert.equal(cached.status, "UNKNOWN");
+}));

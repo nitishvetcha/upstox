@@ -7,6 +7,8 @@ import { isLabProfile, LAB_ACCOUNT_CAPITAL, LAB_RULES, profileOf } from "@/lib/l
 import { numText } from "@/lib/displayNumbers";
 import { Card, Stat } from "@/components/ui";
 import { ProfileFilterBar } from "@/components/lab/ProfileFilterBar";
+import { LedgerHealthStrip } from "@/components/lab/LedgerHealthStrip";
+import { grossToNetText } from "@/lib/paperHealth";
 
 const finite = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n);
 // Whole rupees, grouped as in India (1,00,000). Missing values show as "—".
@@ -93,6 +95,8 @@ export function PaperTradingView({ title, filter }: { title: string; filter: Pro
         <ProfileFilterBar basePath="/paper-trading" active={filter} />
       </div>
 
+      <LedgerHealthStrip profile={filter} />
+
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card className="p-4">
           <Stat label="Capital" value={capital.value} sub={capital.sub} />
@@ -102,7 +106,7 @@ export function PaperTradingView({ title, filter }: { title: string; filter: Pro
             label="Net P&L"
             value={pnlText(summary.totalPnL)}
             tone={(summary.totalPnL ?? 0) >= 0 ? "bull" : "bear"}
-            sub={`Realized ${pnlText(summary.realizedPnL)} · open ${pnlText(summary.unrealizedPnL)}`}
+            sub={`${grossToNetText({ grossPnL: summary.grossPnL, totalCosts: summary.totalCosts, netPnL: summary.realizedPnL })} · open ${pnlText(summary.unrealizedPnL)} (net of costs)`}
           />
         </Card>
         <Card className="p-4">

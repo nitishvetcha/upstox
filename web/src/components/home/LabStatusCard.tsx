@@ -19,7 +19,7 @@ function SetupRow({ s }: { s: HomeLabSetup }) {
       </div>
       <p className="mt-1 text-xs text-zinc-300">{s.grade}</p>
       <dl className="mt-2 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-        <div><dt className="text-zinc-500">Max entry</dt><dd className="font-medium text-zinc-400">not recorded</dd></div>
+        <div><dt className="text-zinc-500">Max entry</dt><dd className="font-medium text-zinc-200">{rupees(s.maxEntry)}</dd></div>
         <div><dt className="text-zinc-500">Premium entry</dt><dd className="font-medium text-zinc-200">{rupees(s.premiumEntry)}</dd></div>
         <div><dt className="text-zinc-500">Premium stop · T1</dt><dd className="font-medium text-zinc-200">{rupees(s.premiumStop)} · {rupees(s.premiumT1)}</dd></div>
         <div><dt className="text-zinc-500">Net ₹ at stop (1 lot)</dt><dd className="font-medium text-rose-300">{signedRupees(s.netAtStop)}</dd></div>

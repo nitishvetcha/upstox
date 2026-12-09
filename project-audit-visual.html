@@ -533,6 +533,89 @@
   </div>
 </section>
 
+<section>
+  <h2>13. Phase 5: paper lifecycle, lab cost alignment, sweep and production sign-off (2026-12-09)</h2>
+  <p class="note">Scope: lab card money (<code>web/src/lib/lab/cardMoney.ts</code>), ledger health on <code>/paper-trading</code> and <code>/readiness</code> (<code>paperHealth.ts</code>, <code>LedgerHealthStrip.tsx</code>), Home symbol lookup into <code>/long-term?symbol=</code>, the Upstox provider guard in <code>upstoxAuth.ts</code>, the market stream hydration fix in <code>useMarketStream.ts</code>, and the Playwright sweep in <code>web/e2e/phase5-sweep.spec.ts</code>. Verified in this session: <code>npm run typecheck</code> (no errors), <code>npm test</code> (4325/4325), <code>npm run test:dom</code> (63/63), <code>npx playwright test e2e/phase5-sweep.spec.ts</code> (12/12, six pages at desktop and mobile), and <code>rm -rf .next-verify &amp;&amp; npm run build</code> (exit 0).</p>
+
+  <div class="panel">
+    <h3>1. Lab card money matches Exec-V1 (done)</h3>
+    <ul>
+      <li><b>Max entry</b> is now 1.5× the net risk per lot, and <b>net ₹ at stop</b> is the one-lot net, both from <code>labCardMoney</code>. The fills are rounded to paise the same way Exec-V1 rounds them.</li>
+      <li><b>Parity test:</b> <code>cardMoney.test.ts</code> checks LONG_CALL and LONG_PUT against <code>calculateSingleLegPayoff</code> (<code>estimatedValues.netRiskPerLot</code> and <code>transactionCosts.totalCosts</code>). It also checks that both fields are null when the lot size is unknown. 3/3 pass.</li>
+      <li><b>Double counting:</b> <code>fixedCostsInr</code> is added once, in <code>evaluateTradeRisk</code>. The lab card reads that figure and does not add it again.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>2. Ledger health on paper and readiness (done)</h3>
+    <ul>
+      <li><b>Persistence line:</b> shows "Ephemeral disk only" when <code>DATABASE_URL</code> is not set, a restore block when one is active, a cloud problem when the cloud write fails, and "Cloud persistence on" when it works. Tested in <code>paperHealth.test.ts</code> (8/8).</li>
+      <li><b>Breaker line:</b> names the scope (Exec-V1 or the lab profile), its state and whether new trades are allowed.</li>
+      <li><b>Gross to net:</b> Net P&amp;L reads "Gross ₹x − charges ₹y = net ₹z" on <code>/paper-trading</code>. <code>/readiness</code> shows the same breakdown from the ledger report.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>3. Full paper session, restart and restore (verified in tests)</h3>
+    <ul>
+      <li><b>Test:</b> <code>paperSessionLifecycle.test.ts</code> (1/1). It runs the 09:15 gate, a 10:00 signal open, the SL, T1 and T2 exit path, the 15:15 square-off, a SQLite restore into a fresh disk, and a Supabase restore through a fake cloud that implements the SQL shapes the app uses.</li>
+      <li><b>Result:</b> no duplicate positions after restore, and the square-off closes what is still open.</li>
+      <li><b>Limits:</b> the test does not cover a 5-minute lab signal. The fake cloud is not a real Supabase instance, so the live compare-and-swap path is not exercised against a database.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>4. Home symbol lookup into long-term (done)</h3>
+    <ul>
+      <li><b>On-demand checks</b> on Home has a symbol box that opens <code>/long-term?symbol=</code>. The symbol is limited to 20 characters of letters, digits, &amp; and -, is uppercased, and the calculator runs once when it opens.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>5. Upstox provider guard (fixed in this phase)</h3>
+    <ul>
+      <li><b>Bug:</b> with <code>MARKET_DATA_PROVIDER=mock</code>, the layout's auth check called Upstox and the blocked request was rethrown. Every dashboard page showed "This section could not be loaded".</li>
+      <li><b>Fix:</b> <code>verifyCurrentCredential</code> and the cached variant return <code>UNKNOWN</code> before any request when the provider is not Upstox. Test A9 in <code>upstoxAuthSources.test.ts</code> covers it (19/19 pass).</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>6. Hydration mismatch on Market Pulse (fixed in this phase)</h3>
+    <ul>
+      <li><b>Bug:</b> on a mobile load of <code>/</code>, React reported a hydration mismatch in <code>MarketPulseTable</code>. The server HTML showed the mock spot, and the client showed a streamed price that had arrived before that component hydrated.</li>
+      <li><b>Fix:</b> <code>useMarketStream</code> starts from the initial state and copies the shared state in an effect, so the first client render matches the server HTML. The DOM suite stays at 63/63 after the change.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>7. Browser sweep (12/12)</h3>
+    <ul>
+      <li><b>Pages:</b> <code>/</code>, <code>/opportunities</code>, <code>/mutual-funds</code>, <code>/long-term</code>, <code>/paper-trading</code> and <code>/readiness</code>, each at 1440×900 and 390×844.</li>
+      <li><b>Checks:</b> no page error, no console error, no 5xx outside <code>/api/long-term/</code>, no leaked <code>undefined</code> or <code>[object Object]</code>, no horizontal scroll on the phone size, and the page's own landmark text is visible.</li>
+      <li><b>Allowed:</b> 503 responses from <code>/api/long-term/*</code> while no <code>DATABASE_URL</code> is set. They are listed as annotations on each run.</li>
+      <li><b>Limits:</b> the run used the mock market provider, so the figures are not live data. The screenshots were not reviewed by eye in this phase. The mock MCX resolver logs "provider is not upstox" lines as info, which the sweep does not treat as errors.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>Production sign-off (conditional)</h3>
+    <ul>
+      <li><b>Code and tests:</b> ready. All suites pass and the production build exits 0.</li>
+      <li><b>Persistence:</b> not proven on this deployment. <code>/paper-trading</code> shows an ephemeral-disk warning until <code>DATABASE_URL</code> is set. Set it, then confirm the line reads "Cloud persistence on".</li>
+      <li><b>Live market data:</b> not checked. Confirm one live session on the real Upstox feed before relying on the figures.</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>Decisions for you</h3>
+    <ul>
+      <li><b>Lab cost plan:</b> the lab uses the ₹30 default, the same as Exec-V1, because the account plan is not confirmed. <code>optionReplay.ts</code> uses the ₹20 Basic plan, so replay and live differ. Recommendation: keep ₹30 until the plan is confirmed, then set <code>UPSTOX_ACCOUNT_PLAN</code>.</li>
+      <li><b>Target 2 on linked trades:</b> only stop, target 1 and the 15:15 square-off close a linked trade. Target 2 does not. Closing at T2 changes the exit rules, so it needs your decision.</li>
+      <li><b>Long-term card data:</b> whether to add P/E, P/B and Net ₹ levels, and which source supplies them (carried over from Phase 4).</li>
+    </ul>
+  </div>
+</section>
+
 <script>
 const READINESS = [
   { area: "Stocks", items: [["Intraday stock lane (lab)", 0.5], ["NIFTY-missing fallback", 0.5], ["Costs and charges", 1], ["Swing (stockV2)", 0.5]] },

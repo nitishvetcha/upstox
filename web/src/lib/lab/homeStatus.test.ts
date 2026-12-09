@@ -27,7 +27,7 @@ const working = (over: Partial<Record<string, unknown>> = {}) =>
     target1: 140,
     labMeta: {
       patternName: "VWAP_ENGULFING_5M",
-      sizing: { lots: 2, quantity: 150, riskRupees: 1500, oneLotRiskRupees: 750 },
+      sizing: { lots: 2, quantity: 150, lotSize: 75, riskRupees: 1500, oneLotRiskRupees: 750 },
     },
     ...over,
   }) as unknown as PaperOpportunity;
@@ -44,14 +44,16 @@ describe("labHomeStatus", () => {
     assert.equal(s.premiumEntry, 120.5);
     assert.equal(s.premiumStop, 108);
     assert.equal(s.premiumT1, 140);
-    assert.equal(s.netAtStop, -750, "net at stop is the negative one-lot risk");
+    assert.ok(s.netAtStop !== null && s.netAtStop < -1300 && s.netAtStop > -1420, `post-tax one-lot risk at stop, got ${s.netAtStop}`);
+    assert.ok(s.maxEntry !== null && s.maxEntry > 108 && s.maxEntry < 121, `max entry sits between stop and signal, got ${s.maxEntry}`);
     assert.deepEqual(status.why, [], "no gate lines when a setup is working");
   });
 
-  it("leaves net at stop null when no whole lot fits", () => {
+  it("shows no max entry or net at stop when the lot size is not recorded", () => {
     const opp = working({ labMeta: { patternName: "VWAP_ENGULFING_5M", sizing: { lots: 0, quantity: 0, riskRupees: 0, oneLotRiskRupees: 900 } } });
     const [s] = labHomeStatus([opp], NOW, READY as never, null).setups;
     assert.equal(s.netAtStop, null);
+    assert.equal(s.maxEntry, null);
   });
 
   it("drops B-grade, exec-v1, fixture, closed and unlinked setups", () => {

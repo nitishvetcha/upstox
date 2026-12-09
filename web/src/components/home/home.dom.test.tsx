@@ -22,6 +22,7 @@ const setup: HomeLabStatus = {
       premiumEntry: 120.5,
       premiumStop: 108,
       premiumT1: 140,
+      maxEntry: 131.4,
       netAtStop: -750,
       sizing: "2 lots · qty 150 · risk ₹1,500 of ₹2,000",
     },
@@ -33,12 +34,12 @@ const empty: HomeLabStatus = {
   why: ["Why 0 setups right now · last scan 09:45 IST", "Candle 5m NIFTY: gate 3 of 6 failed"],
 };
 
-test("the lab card shows the working setup with its premium levels, 'not recorded' max entry and net rupees at stop", () => {
+test("the lab card shows the working setup with its premium levels, max entry and post-tax net rupees at stop", () => {
   const html = renderToStaticMarkup(React.createElement(LabStatusCard, { status: setup }));
   assert.match(html, /1 working A\/A\+ setup/);
   assert.match(html, /NIFTY 24500 CE/);
   assert.match(html, /5m Candle · VWAP Engulfing/);
-  assert.match(html, /Max entry<\/dt><dd[^>]*>not recorded<\/dd>/, "max entry is not recorded, never invented");
+  assert.match(html, /Max entry<\/dt><dd[^>]*>₹131\.40<\/dd>/);
   assert.match(html, /Net ₹ at stop \(1 lot\)<\/dt><dd[^>]*>−₹750\.00<\/dd>/);
   assert.match(html, /href="\/opportunities"/);
 });
@@ -48,7 +49,7 @@ test("the lab card explains an empty lane with the last scan and gate lines inst
   assert.match(html, /No working A\/A\+ setup right now/);
   assert.match(html, /Why 0 setups right now · last scan 09:45 IST/);
   assert.match(html, /Candle 5m NIFTY: gate 3 of 6 failed/);
-  assert.doesNotMatch(html, /not recorded/);
+  assert.doesNotMatch(html, /Max entry/);
 });
 
 const analysis = (index: string, spot: number, prevClose: number, fetchedAt: string | null, regime = "RANGE") =>
@@ -90,4 +91,13 @@ test("the Research / Shadow section is badged and collapsed, and the swing card 
   assert.equal(SWING_RESEARCH_LABEL, "RESEARCH ONLY · 2021–2026 PF 0.58");
   assert.match(html, /aria-expanded="false"/);
   assert.doesNotMatch(html, /10k Swing Pick/, "the swing card body is not rendered while collapsed");
+});
+
+// The Home lookup opens /long-term?symbol=X: the calculator must start with that symbol in its box.
+test("the long-term calculator opens with the symbol from Home already in its box", async () => {
+  const { LongTermTab } = await import("../LongTermTab.tsx");
+  const html = renderToStaticMarkup(React.createElement(LongTermTab, { initialSymbol: "PRESTIGE" }));
+  assert.match(html, /aria-label="Stock Symbol"[^>]*value="PRESTIGE"/);
+  const bare = renderToStaticMarkup(React.createElement(LongTermTab, {}));
+  assert.match(bare, /aria-label="Stock Symbol"[^>]*value=""/);
 });

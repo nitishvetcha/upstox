@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { grossPnl, longTermBufferPct, recalcLongTermReview } from "@/lib/levelRecalc";
 import { entryAction, horizonDisplay, stopLevels, whyBullets, zonePosition } from "@/lib/longTermExplain";
 
@@ -197,8 +197,8 @@ export function PickCard({ p, onSave, saving }: { p: Pick; onSave?: (p: Pick) =>
   );
 }
 
-function Calculator({ onSave }: { onSave: (p: Pick) => Promise<void> }) {
-  const [symbol, setSymbol] = useState("");
+function Calculator({ onSave, initialSymbol }: { onSave: (p: Pick) => Promise<void>; initialSymbol?: string }) {
+  const [symbol, setSymbol] = useState(initialSymbol ?? "");
   const [capital, setCapital] = useState("25000");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -226,6 +226,17 @@ function Calculator({ onSave }: { onSave: (p: Pick) => Promise<void> }) {
       setBusy(false);
     }
   }
+
+  // Opened from Home with ?symbol=: evaluate once on arrival. A symbol typed by hand is only run on submit.
+  const autoRan = useRef(false);
+  useEffect(() => {
+    if (initialSymbol && !autoRan.current) {
+      autoRan.current = true;
+      void run();
+    }
+    // run reads the current symbol and capital; it is meant to fire once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
@@ -318,7 +329,7 @@ function SavedHolding({ h, onChanged, onDeleted }: { h: Holding; onChanged: () =
   );
 }
 
-export function LongTermTab() {
+export function LongTermTab({ initialSymbol }: { initialSymbol?: string }) {
   const [snap, setSnap] = useState<Snapshot>(null);
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -420,7 +431,7 @@ export function LongTermTab() {
         <div className="grid gap-3 md:grid-cols-2">{snap?.picks.map((p) => <PickCard key={p.symbol} p={p} onSave={saveHolding} saving={saving === p.symbol} />)}</div>
       </section>
 
-      <Calculator onSave={saveHolding} />
+      <Calculator onSave={saveHolding} initialSymbol={initialSymbol} />
 
       <section>
         <h2 className="mb-3 text-lg font-semibold text-zinc-100">Saved Long-Term Stocks</h2>

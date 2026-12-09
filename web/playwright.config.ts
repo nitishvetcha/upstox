@@ -4,6 +4,9 @@
 // All tests use mock data; no live Upstox auth required.
 import { defineConfig, devices } from "@playwright/test";
 
+// A throwaway operator PIN for this run's local server only (never the user's PIN). The sweep signs in with it.
+process.env.E2E_PIN ??= String(100000 + Math.floor(Math.random() * 900000));
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false, // sequential to avoid port conflicts during dev
@@ -28,6 +31,9 @@ export default defineConfig({
     timeout: 120000,
     env: {
       MARKET_DATA_PROVIDER: "mock",
+      OPERATOR_PIN: process.env.E2E_PIN,
+      // One PIN file per run: a record left by an earlier run would otherwise win over this run's PIN.
+      OPERATOR_PIN_FILE: `.test-data/e2e-runtime/operator-pin-${process.env.E2E_PIN}.json`,
       TZ: "Asia/Kolkata",
       OPTION_QUOTE_LTT_ENABLED: "false",
       OPTION_QUOTE_CANARY_ENABLED: "false",

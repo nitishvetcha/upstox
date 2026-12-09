@@ -3,7 +3,7 @@
 import { UPSTOX_API_BASE } from "./upstoxEndpoints.ts";
 import { durableIo } from "./durableState.ts";
 import { logEvent } from "../ops/structuredLog.ts";
-import { assertUpstoxNetworkAllowed, UpstoxNetworkBlockedError } from "./upstoxNetworkGate.ts";
+import { assertUpstoxNetworkAllowed, UpstoxNetworkBlockedError, upstoxProviderActive } from "./upstoxNetworkGate.ts";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -222,6 +222,9 @@ export async function verifyCurrentCredential(now = new Date(), file = tokenFile
 }> {
   const local = await tokenStatus(now, file);
   if (local.status !== "CONFIGURED_UNVERIFIED") return { status: local.status, source: local.source, expiresAt: local.expiresAt, connection: null };
+  // Not the Upstox provider: the network gate would refuse the quote, so none is attempted. The status is unknown here,
+  // not failed, and the pages keep rendering (a refused request used to take down every dashboard page).
+  if (!upstoxProviderActive()) return { status: "UNKNOWN", source: local.source, expiresAt: local.expiresAt, connection: null };
   const cred = await resolveCredential(now, file);
   if (!cred) return { status: "MISSING", source: null, expiresAt: null, connection: null };
   const connection = await verifyConnection(cred.token, fetchImpl);
@@ -325,6 +328,8 @@ const verifiedCache = globalThis as unknown as { __upstoxVerified?: VerifiedCach
 export async function verifyCurrentCredentialCached(now = new Date(), file = tokenFile(), fetchImpl: typeof fetch = fetch) {
   const local = await tokenStatus(now, file);
   if (local.status !== "CONFIGURED_UNVERIFIED") return { status: local.status, source: local.source, expiresAt: local.expiresAt, connection: null };
+  // Checked before the cache: an Upstox result cached earlier must never be reported for the mock provider.
+  if (!upstoxProviderActive()) return { status: "UNKNOWN" as const, source: local.source, expiresAt: local.expiresAt, connection: null };
   const key = `${local.source}|${local.expiresAt}`;
   const c = verifiedCache.__upstoxVerified;
   if (c && c.key === key) {

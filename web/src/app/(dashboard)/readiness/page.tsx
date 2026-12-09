@@ -5,6 +5,7 @@ import type { StrategyReadinessReport } from "@/lib/services/strategyReadiness";
 import type { McxContractHealth } from "@/lib/services/mcxContractHealth";
 import type { LabComparisonRow } from "@/lib/lab/comparison";
 import { numText } from "@/lib/displayNumbers";
+import { breakerLine, grossToNetText, persistenceLine, type HealthLine } from "@/lib/paperHealth";
 
 type Payload = {
   generatedAt: string;
@@ -15,6 +16,9 @@ type Payload = {
   mcxContractHealth: McxContractHealth[];
   disclaimer: string;
   collectorFilterVersion?: string;
+  ledger?: { closedTrades: number; grossPnL: number; totalCosts: number; netPnL: number };
+  persistence?: { cloudConfigured: boolean; issue: string | null; restoreBlock: string | null };
+  breaker?: { status: string; isTradeAllowed: boolean; activeReasons: string[] };
 };
 
 const tone = (value: string) => value === "PAPER_EVIDENCE_SUFFICIENT" || value === "READY_FOR_LIVE_CHECK" || value === "LIVE_VERIFIED"
@@ -24,6 +28,12 @@ const tone = (value: string) => value === "PAPER_EVIDENCE_SUFFICIENT" || value =
   : "border-red-800/60 bg-red-950/30 text-red-300";
 
 // A whole number or a win rate as text; a missing value reads "—", never "NaN" or "undefined".
+const HEALTH_TONE: Record<HealthLine["tone"], string> = {
+  ok: "border-emerald-800/60 bg-emerald-950/30 text-emerald-300",
+  warn: "border-amber-700/60 bg-amber-950/30 text-amber-200",
+  bad: "border-red-800/60 bg-red-950/30 text-red-300",
+};
+
 const plain = (n: number | null | undefined) => (typeof n === "number" && Number.isFinite(n) ? String(n) : "—");
 const pct = (n: number | null | undefined) => (typeof n === "number" && Number.isFinite(n) ? `${Math.round(n * 100)}%` : "—");
 
@@ -53,6 +63,18 @@ export default function ReadinessPage() {
       <div><dt className="text-xs text-zinc-500">Minimum profit factor</dt><dd className="font-semibold text-zinc-100">{numText(data.requirements.minimumProfitFactor)}</dd></div>
       <div><dt className="text-xs text-zinc-500">Maximum drawdown</dt><dd className="font-semibold text-zinc-100">{`${plain(data.requirements.maximumDrawdownR)}R`}</dd></div>
     </dl>
+    {data.persistence && data.breaker && (
+      <section aria-label="Ledger health" className="space-y-2">
+        <ul className="grid gap-2 md:grid-cols-2">
+          {[persistenceLine(data.persistence), breakerLine(data.breaker, "Exec-V1 breaker")].map((line) => (
+            <li key={line.text} className={`rounded-lg border px-3 py-2 text-xs ${HEALTH_TONE[line.tone]}`}>{line.text}</li>
+          ))}
+        </ul>
+        {data.ledger && (
+          <p className="text-xs text-zinc-400">Exec-V1 money after charges, {data.ledger.closedTrades} closed trades: <span className="font-mono text-zinc-200">{grossToNetText(data.ledger)}</span></p>
+        )}
+      </section>
+    )}
     {data.collectorFilterVersion && (
       <details className="text-xs text-zinc-500">
         <summary className="cursor-pointer hover:text-zinc-300">About the collector filter</summary>

@@ -76,6 +76,21 @@ export default async function Dashboard() {
       {/* 3. On-demand checks: manual stock lookups and the long-term summary, kept apart from the actionable row */}
       <section aria-label="On-demand checks" className="space-y-3">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">On-demand checks</h2>
+        <form method="get" action="/long-term" className="flex flex-wrap items-end gap-2 rounded-xl border border-zinc-800 bg-zinc-950/50 p-3 text-xs">
+          <label className="flex flex-col gap-1 text-zinc-400">
+            Long-term stock check
+            <input
+              name="symbol"
+              required
+              maxLength={20}
+              pattern="[A-Za-z0-9&\-]{1,20}"
+              placeholder="e.g. PRESTIGE"
+              aria-label="Long-term stock symbol"
+              className="w-44 rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm uppercase text-zinc-100"
+            />
+          </label>
+          <button type="submit" className="rounded bg-zinc-100 px-3 py-1.5 font-medium text-zinc-900 hover:bg-white">Open long-term check</button>
+        </form>
         <div className="grid gap-4 lg:grid-cols-2">
           <SwingCheckCard />
           <LongTermOverviewCard />

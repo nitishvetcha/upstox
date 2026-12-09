@@ -142,10 +142,13 @@ function handleVisibilityChange() {
 }
 
 export function useMarketStream(): MarketStreamState & { ageMs: number | null } {
-  const [state, setState] = useState<MarketStreamState>(sharedState);
+  // Start from the initial state so the first render matches the server HTML; a component that mounts after the
+  // stream has already delivered a snapshot would otherwise hydrate with live prices (hydration mismatch).
+  const [state, setState] = useState<MarketStreamState>(INITIAL_STATE);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
+    setState(sharedState);
     subscribers.add(setState);
     if (teardownTimer) {
       clearTimeout(teardownTimer);

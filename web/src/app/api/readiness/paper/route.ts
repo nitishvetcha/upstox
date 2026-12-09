@@ -11,6 +11,10 @@ import { COLLECTOR_FILTER_VERSION } from "@/lib/services/executionFilters";
 import { execV1Records, labComparison } from "@/lib/lab/comparison";
 import { allNews } from "@/lib/services/newsApi";
 import { execGateStatus } from "@/lib/services/execGate";
+import { supabaseEnabled, supabasePersistenceIssue } from "@/lib/services/supabasePersistence";
+import { paperPersistenceBlockedReason } from "@/lib/services/paperValidationPersistence";
+import { circuitBreaker } from "@/lib/services/portfolioCircuitBreaker";
+import { buildPaperLedgerReport } from "@/lib/paperReport";
 
 // Read-only operator report. It cannot place orders or mark a strategy ready
 // for real money; see `realMoneyEligible: false` on every returned strategy.
@@ -33,9 +37,21 @@ export async function GET(request: Request) {
     gate: execGateStatus(new Date(), news),
     strategies,
     legacyPreExecV1: { effectiveFrom: cutoff, ...legacyPreExecV1 },
+    // Exec-V1 money in ₹ after charges (readiness itself is in R). Gross is before modelled charges.
+    ledger: pickLedgerMoney(buildPaperLedgerReport(exec.trades)),
+    persistence: {
+      cloudConfigured: supabaseEnabled(),
+      issue: supabasePersistenceIssue(),
+      restoreBlock: paperPersistenceBlockedReason(),
+    },
+    breaker: circuitBreaker.getState(),
     labComparison: labComparison(opportunities, trades),
     mcxContractHealth: mcxContractHealth(),
     collectorFilterVersion: COLLECTOR_FILTER_VERSION,
     disclaimer: "Readiness counts only closed, costed UPSTOX_LIVE ledger trades. Live-paper evidence is research only and does not authorize real-money trading.",
   });
+}
+
+function pickLedgerMoney(r: ReturnType<typeof buildPaperLedgerReport>) {
+  return { closedTrades: r.counts.closed, grossPnL: r.grossPnL, totalCosts: r.totalCosts, netPnL: r.netPnL };
 }

@@ -9,6 +9,7 @@ import type { OptionLevels } from "@/lib/lab/chartSeries";
 import { getPaperTradingEngine } from "@/lib/services/paperStore";
 import { istToday } from "@/lib/time";
 import { numText } from "@/lib/displayNumbers";
+import { labCardMoney } from "@/lib/lab/cardMoney";
 import { LabIntradayChart } from "./LabIntradayChart";
 
 // Premium levels for the option chart. The live trade's stop moves when the trail runs, so it is read from the trade.
@@ -104,6 +105,8 @@ function LabCard({ opp }: { opp: PaperOpportunity }) {
   const profile = profileOf(opp);
   if (!isLabProfile(profile)) return null;
   const side = opp.direction === "BULLISH" ? "LONG" : "SHORT";
+  // Same Exec-V1 money as the home card (cardMoney.ts): max entry and post-tax net at stop for one lot.
+  const money = labCardMoney({ entry: opp.entry, stop: opp.stop, target1: opp.target1, lotSize: opp.labMeta?.sizing?.lotSize });
   return (
     <article className="rounded-2xl border border-sky-900/60 bg-zinc-950/40 p-5">
       <header className="flex flex-wrap items-center justify-between gap-2">
@@ -116,10 +119,12 @@ function LabCard({ opp }: { opp: PaperOpportunity }) {
           <span className="rounded bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300">{opp.status.replace(/_/g, " ")}</span>
         </div>
       </header>
-      <dl className="mt-3 grid grid-cols-2 gap-2 text-sm text-zinc-300 sm:grid-cols-4">
+      <dl className="mt-3 grid grid-cols-2 gap-2 text-sm text-zinc-300 sm:grid-cols-3">
         <div><dt className="text-xs text-zinc-500">Premium entry</dt><dd className="font-medium">{rupees(opp.entry)}</dd></div>
         <div><dt className="text-xs text-zinc-500">Premium stop</dt><dd className="font-medium">{rupees(opp.stop)}</dd></div>
         <div><dt className="text-xs text-zinc-500">Premium T1</dt><dd className="font-medium">{rupees(opp.target1)}</dd></div>
+        <div><dt className="text-xs text-zinc-500">Max entry (1.5× net)</dt><dd className="font-medium">{rupees(money.maxEntry)}</dd></div>
+        <div><dt className="text-xs text-zinc-500">Net ₹ at stop (1 lot)</dt><dd className="font-medium text-rose-300">{money.netAtStop === null ? "—" : `−₹${numText(Math.abs(money.netAtStop))}`}</dd></div>
         <div><dt className="text-xs text-zinc-500">Signal</dt><dd className="font-medium">{istClock(opp.createdAt)}</dd></div>
       </dl>
       <p className="mt-2 text-xs text-zinc-500">{labRuleSummary(profile)}</p>
