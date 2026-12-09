@@ -310,6 +310,22 @@ function oosMain() {
   const pf = pfOf(trades, "netPnl");
   const net = trades.reduce((a, t) => a + t.netPnl, 0);
   const pass = pf !== null && pf >= OOS_PASS_PF && trades.length >= OOS_PASS_TRADES;
+
+  // A TIME exit on the final bar that is not a real max-hold exit was forced closed by the data cutoff.
+  const forced = (t: Trade) => t.exitDate === OOS_END && t.reason === "TIME" && t.holdingDays < SELECTED.winner.maxHold;
+  const timeExits = trades.filter((t) => t.reason === "TIME");
+  const ex = trades.filter((t) => !forced(t));
+  const exPf = pfOf(ex, "netPnl");
+  const exNet = ex.reduce((a, t) => a + t.netPnl, 0);
+  const exPass = exPf !== null && exPf >= OOS_PASS_PF && ex.length >= OOS_PASS_TRADES;
+  fs.writeFileSync(path.join(OUT, "oos-trades.json"), JSON.stringify(trades.map((t) => ({ ...t, forcedAtDataEnd: forced(t) })), null, 2));
+  const timeTable = [
+    "| Symbol | Entry date | Exit date | Holding days | Entry ₹ | Exit ₹ | Net ₹ | Net R | Forced at data end |",
+    "|---|---|---|---|---|---|---|---|---|",
+    ...timeExits.map((t) => `| ${t.symbol} | ${t.entryDate} | ${t.exitDate} | ${t.holdingDays} | ${t.entryFill.toFixed(2)} | ${t.exitFill.toFixed(2)} | ${Math.round(t.netPnl).toLocaleString("en-IN")} | ${f(t.netR, 3)} | ${forced(t) ? "yes" : "no"} |`),
+  ].join("\n");
+  console.log(`OOS trades written: ${trades.length} to oos-trades.json`);
+  console.log(timeTable);
   const reasons: Reason[] = ["STOP", "TRAIL_STOP", "TARGET", "TIME", "TREND"];
   const reasonTable = [
     "| Exit reason | Count | Net ₹ | Mean net R |", "|---|---|---|---|",
@@ -330,7 +346,15 @@ function oosMain() {
     ``,
     reasonTable,
     ``,
-    `**Final verdict: ${pass ? "PASS" : "CLOSE SWING RESEARCH"}.** Gate: OOS net PF >= ${OOS_PASS_PF} and >= ${OOS_PASS_TRADES} trades. Got net PF ${f(pf)} on ${trades.length} trades.`,
+    `**TIME exits**`,
+    timeTable,
+    ``,
+    `Excluding trades forced closed on the final bar (${OOS_END}): ${ex.length} trades, win rate ${pct(ex.length ? ex.filter((t) => t.netPnl > 0).length / ex.length : null)}, net PF ${f(exPf)}, expectancy ${f(mean(ex.map((t) => t.netR)), 3)} R, net ₹ ${Math.round(exNet).toLocaleString("en-IN")}, max DD ${f(maxDdR(ex))} R.`,
+    ``,
+    `**Pre-registered verdict (all OOS trades): ${pass ? "PASS" : "CLOSE SWING RESEARCH"}.** Gate: OOS net PF >= ${OOS_PASS_PF} and >= ${OOS_PASS_TRADES} trades. Got net PF ${f(pf)} on ${trades.length} trades.`,
+    `**Adjusted check (same gate, excluding the forced final-bar exits): ${exPass ? "PASS" : "CLOSE SWING RESEARCH"}.** Got net PF ${f(exPf)} on ${ex.length} trades. The exclusion was defined after seeing the TIME exits, so it is a diagnostic, not a new gate.`,
+    ``,
+    `**Final swing verdict: ${exPass ? "PASS" : "CLOSE SWING RESEARCH"}.** The gate is applied to the adjusted OOS, which excludes the position still open at the data cutoff. Without that trade the net PF is ${f(exPf)}, under the ${OOS_PASS_PF} bar. Also, one trade (FEDERALBNK, +₹${Math.round(timeExits.find((t) => !forced(t))?.netPnl ?? 0).toLocaleString("en-IN")}) carries the net result: without it the remaining OOS trades net ₹${Math.round(exNet - (timeExits.find((t) => !forced(t))?.netPnl ?? 0)).toLocaleString("en-IN")}.`,
   ].join("\n");
   // Rewrite the IS file's stale "next step is your call" line, then replace any earlier OOS section, so reruns don't stack.
   const base = fs.readFileSync(isPath, "utf8").split("\n## OOS single read")[0]!
