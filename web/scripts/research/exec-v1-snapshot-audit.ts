@@ -4,7 +4,7 @@
 // Writes .test-data/options-sprint/exec-v1-audit.md. Changes nothing in src/.
 import fs from "node:fs";
 import path from "node:path";
-import { indexVerdict, type Round, type Sample } from "../../src/lib/optionsAudit.ts";
+import { indexVerdict, spreadWithinCeiling, type Round, type Sample } from "../../src/lib/optionsAudit.ts";
 import { FILTERS } from "../../src/lib/engine/opportunityEngine.ts";
 
 const ROOT = process.cwd();
@@ -51,7 +51,11 @@ const spreadPass = count((x) => {
 const ivpRecorded = count((x) => x.s.chainIv !== null && x.s.chainIv !== undefined);
 
 out.push("## Gates", "", "| Gate | Rule | Pass | Reject | Not measurable | Note |", "|---|---|---:|---:|---:|---|");
-out.push(`| Liquidity flag (stored) | oi ≥ ${FILTERS.minOi}, volume ≥ ${FILTERS.minVolume}, spread ≤ ${FILTERS.maxSpreadPct}% when bid/ask exist | ${liquidPass} (${pctOf(liquidPass, total)}) | ${total - liquidPass} | 0 | Flag written at record time. oi and volume are not saved, so the split by oi and volume cannot be replayed. |`);
+// The fixed rule needs a numeric bid, ask, oi and volume. The saved samples carry none of bid, ask, oi or volume, so every
+// contract fails it, and the stored flag (written before the fix, where a missing bid or ask passed) is not a valid liquidity count.
+const reapplied = count((x) => spreadWithinCeiling(x.s.chainBid, x.s.chainAsk, x.s.chainLtp) && x.s.chainOi !== undefined && x.s.chainVolume !== undefined && (x.s.chainOi ?? 0) >= FILTERS.minOi && (x.s.chainVolume ?? 0) >= FILTERS.minVolume);
+out.push(`| Liquidity flag (stored, pre-fix) | oi ≥ ${FILTERS.minOi}, volume ≥ ${FILTERS.minVolume}, spread ≤ ${FILTERS.maxSpreadPct}%; a missing bid or ask passed | ${liquidPass} (${pctOf(liquidPass, total)}) | ${total - liquidPass} | 0 | Not a valid count: under the old rule a missing bid or ask passed, and every saved sample lacks bid and ask. |`);
+out.push(`| Liquidity under the fixed rule (re-applied) | numeric bid, ask, oi, volume; spread ≤ ${FILTERS.maxSpreadPct}% | ${reapplied} | ${total - reapplied} | 0 | Missing bid, ask, oi and volume all fail closed. |`);
 out.push(`| 5% spread ceiling | (ask − bid) / LTP ≤ ${FILTERS.maxSpreadPct}% | ${spreadPass} | ${bidAskRecorded - spreadPass} | ${total - bidAskRecorded} | Bid and ask are saved in ${bidAskRecorded} of ${total} samples. The stored flag treats a missing bid or ask as passing, so the flag does not test the spread. |`);
 out.push(`| Live quote (age ≤ ${LIVE_MAX_AGE_S}s) | quote age | ${livePass} (${pctOf(livePass, total)}) | ${total - livePass} | 0 | Age is null when no trade time was returned. |`);
 out.push(`| IV percentile ≤ ${IVP_SINGLE_LEG_MAX} (single-leg long) | IVP history | 0 | 0 | ${total} | IV percentile is not in the saved rows, and three sessions cannot make a percentile. The engine fails closed on a missing IVP, so under its own rule every single-leg candidate is rejected here. |`);

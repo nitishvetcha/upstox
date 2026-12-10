@@ -11,11 +11,11 @@ const bar = (hhmm: string, o: number, h: number, l: number, c: number): Candle =
 });
 
 describe("expiryOn", () => {
-  it("rolls to the next weekly expiry on or after the day: NIFTY Thursday, BANKNIFTY Wednesday", () => {
-    // 2026-12-08 is a Tuesday.
-    assert.equal(expiryOn("NIFTY", "2026-12-08"), "2026-12-10");
-    assert.equal(expiryOn("BANKNIFTY", "2026-12-08"), "2026-12-09");
-    assert.equal(expiryOn("NIFTY", "2026-12-10"), "2026-12-10", "the expiry day is its own expiry");
+  it("follows the dated NSE calendar: NIFTY weekly Tuesday from 2025-09-01; BANKNIFTY monthly (last Tuesday) after 2024-11-13", () => {
+    // 2026-12-08 is a Tuesday: NIFTY's weekly expiry is that day. BANKNIFTY has no weekly, so its expiry is the last Tuesday, 29 Dec.
+    assert.equal(expiryOn("NIFTY", "2026-12-08"), "2026-12-08", "the expiry day is its own expiry");
+    assert.equal(expiryOn("NIFTY", "2026-12-10"), "2026-12-15", "a Thursday rolls to the next Tuesday");
+    assert.equal(expiryOn("BANKNIFTY", "2026-12-08"), "2026-12-29");
   });
 });
 

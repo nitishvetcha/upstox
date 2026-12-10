@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { impliedVolPct, yearsToExpiry, sampleRound, mappingCheck, indexVerdict, type Round, type Sample } from "./optionsAudit.ts";
+import { impliedVolPct, yearsToExpiry, sampleRound, mappingCheck, indexVerdict, spreadWithinCeiling, type Round, type Sample } from "./optionsAudit.ts";
 import { bs } from "./services/mock.ts";
 import type { OptionRow } from "./types.ts";
 
@@ -211,4 +211,20 @@ test("every strike sample keeps the chain's bid, ask, ltp, iv, delta, oi and vol
   assert.deepEqual([ce.chainLtp, ce.chainBid, ce.chainAsk, ce.chainIv, ce.chainDelta, ce.chainOi, ce.chainVolume], [100, 99, 101, 14, 0.5, 5000, 800]);
   assert.deepEqual([pe.chainBid, pe.chainAsk, pe.chainIv], [null, null, null]);
   assert.equal(pe.chainOi, 4000);
+});
+
+test("missing, zero, non-finite or crossed bid/ask fails the spread gate closed", () => {
+  assert.equal(spreadWithinCeiling(null, 101, 100), false, "bid missing");
+  assert.equal(spreadWithinCeiling(99, undefined, 100), false, "ask missing");
+  assert.equal(spreadWithinCeiling(0, 101, 100), false, "zero bid is no bid");
+  assert.equal(spreadWithinCeiling(Number.NaN, 101, 100), false, "non-finite bid");
+  assert.equal(spreadWithinCeiling(101, 99, 100), false, "crossed market");
+  assert.equal(spreadWithinCeiling(99, 101, 100), true, "2% of LTP is within the 5% ceiling");
+  assert.equal(spreadWithinCeiling(95, 105, 100), false, "10% of LTP is above the 5% ceiling");
+});
+
+test("a sample with a missing book is not liquid, even when oi and volume pass", () => {
+  const now = new Date("2026-10-26T05:00:00Z");
+  const [s] = sampleRound([{ strike: 24000, call: side("NOBOOK", 10, 15, 1000, 100), put: side("P", 10, 15) } as OptionRow], new Map(), 24000, "2026-10-27", now);
+  assert.equal(s.liquid, false, "bid and ask are null: fails closed");
 });

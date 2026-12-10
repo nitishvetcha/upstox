@@ -3,6 +3,7 @@
 // named constant below; change them here, and say so in any report that uses them.
 import { greeks, type OptionType } from "../options/greeks.ts";
 import { dailyContext, istDate, istMinute, resampleSessions, SQUARE_OFF_MIN } from "./bars.ts";
+import { isRegularSession } from "../time.ts";
 import { scanCandle5m } from "./candle5m.ts";
 import { scanPullback5m } from "./pullback5m.ts";
 import { LAB_RULES, type LabProfile, type LabRules, type LabSignal, type RunnerRules } from "./profiles.ts";
@@ -14,10 +15,10 @@ export type IndexId = "NIFTY" | "BANKNIFTY";
 export type Moneyness = "ATM" | "OTM1";
 
 // ASSUMPTIONS. Strike step and lot size are the current contract values; historical lots differed, which changes rupee
-// amounts and charge shares, not R. Vol is a flat implied vol per index. Expiry is one weekday held across the whole window.
-export const INDEX_OPTION_SPECS: Record<IndexId, { step: number; lot: number; vol: number; expiryWeekday: number }> = {
-  NIFTY: { step: 50, lot: 75, vol: 0.13, expiryWeekday: 4 },      // weekly Thursday
-  BANKNIFTY: { step: 100, lot: 30, vol: 0.16, expiryWeekday: 3 }, // weekly Wednesday
+// amounts and charge shares, not R. Vol is a flat implied vol per index. Expiry follows the dated calendar in expiryOn below.
+export const INDEX_OPTION_SPECS: Record<IndexId, { step: number; lot: number; vol: number }> = {
+  NIFTY: { step: 50, lot: 75, vol: 0.13 },
+  BANKNIFTY: { step: 100, lot: 30, vol: 0.16 },
 };
 // Charges come from the options schedule in services/transactionCosts.ts, Upstox Basic plan (single source).
 const TC = BASIC_PLAN_COSTS;
@@ -36,12 +37,33 @@ export const OPTION_ASSUMPTIONS = {
 const DAY_MS = 86_400_000;
 const EXPIRY_CLOSE = "15:30:00";
 
-// Nearest weekly expiry on or after `day` (IST YYYY-MM-DD).
+// NSE expiry calendar. NIFTY weekly: Thursday until 2025-08-31, Tuesday from 2025-09-01. BANKNIFTY weekly (Wednesday) ended after
+// 2024-11-13; from 2024-11-20 BANKNIFTY lists its monthly contract only, on the last Tuesday of the month (the day the
+// sources give). An expiry that falls on an NSE holiday or a non-regular session moves to the previous trading day (time.ts).
+// shortcut: the holiday list in time.ts covers 2025-08 onward and 2026, so earlier holiday-shifted expiries are not moved.
+const NIFTY_TUESDAY_FROM = "2025-09-01";
+const BANKNIFTY_WEEKLY_LAST = "2024-11-13";
+const addDaysYmd = (ymd: string, n: number) => new Date(Date.parse(`${ymd}T12:00:00+05:30`) + n * DAY_MS).toISOString().slice(0, 10);
+
+// Whether `ymd` is a nominal expiry date before any holiday shift.
+function isNominalExpiry(index: IndexId, ymd: string): boolean {
+  const dow = new Date(Date.parse(`${ymd}T12:00:00+05:30`)).getUTCDay();
+  if (index === "NIFTY") return dow === (ymd >= NIFTY_TUESDAY_FROM ? 2 : 4);
+  if (ymd <= BANKNIFTY_WEEKLY_LAST) return dow === 3;
+  // Monthly only: the last Tuesday of the month.
+  return dow === 2 && addDaysYmd(ymd, 7).slice(5, 7) !== ymd.slice(5, 7);
+}
+
+// The contract expiry on or after `day` (IST YYYY-MM-DD), with NSE holidays and special sessions moved back to a regular day.
 export function expiryOn(index: IndexId, day: string): string {
-  const noon = Date.parse(`${day}T12:00:00+05:30`);
-  const dow = new Date(noon).getUTCDay();
-  const ahead = (INDEX_OPTION_SPECS[index].expiryWeekday - dow + 7) % 7;
-  return new Date(noon + ahead * DAY_MS).toISOString().slice(0, 10);
+  for (let k = 0; k <= 62; k++) {
+    const nominal = addDaysYmd(day, k);
+    if (!isNominalExpiry(index, nominal)) continue;
+    let actual = nominal;
+    while (!isRegularSession(actual)) actual = addDaysYmd(actual, -1);
+    if (actual >= day) return actual;
+  }
+  throw new Error(`no ${index} expiry found within 62 days of ${day}`);
 }
 
 // Black-Scholes premium at spot `spot`, `now` (ms-precise), for the contract expiring at the close of `expiry`.

@@ -11,6 +11,7 @@ import {
   yearsToExpiry,
   LIVE_MAX_AGE_S,
   PRICE_TOL,
+  spreadWithinCeiling,
 } from "../optionsAudit.ts";
 import { FILTERS } from "../engine/opportunityEngine.ts";
 import {
@@ -274,9 +275,7 @@ export function sampleResearchRound(
           side.ltp > 0 &&
           side.oi >= FILTERS.minOi &&
           side.volume >= FILTERS.minVolume &&
-          (side.bid === null ||
-            side.ask === null ||
-            ((side.ask - side.bid) / side.ltp) * 100 <= FILTERS.maxSpreadPct),
+          spreadWithinCeiling(side.bid, side.ask, side.ltp),
         chainLtp: side.ltp,
         chainBid: side.bid,
         chainAsk: side.ask,

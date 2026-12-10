@@ -59,6 +59,13 @@ export interface Sample {
   chainBid?: number | null; chainAsk?: number | null; chainOi?: number; chainVolume?: number; chainDelta?: number | null;
 }
 
+// The spread half of the liquidity flag. A missing, non-finite, zero or crossed bid or ask FAILS: an unknown spread is not a tight one.
+export function spreadWithinCeiling(bid: number | null | undefined, ask: number | null | undefined, ltp: number): boolean {
+  if (typeof bid !== "number" || typeof ask !== "number" || !Number.isFinite(bid) || !Number.isFinite(ask)) return false;
+  if (!(bid > 0) || !(ask >= bid) || !(ltp > 0)) return false;
+  return ((ask - bid) / ltp) * 100 <= FILTERS.maxSpreadPct;
+}
+
 export function sampleRound(rows: OptionRow[], quotes: Map<string, QuoteEntry>, spot: number, expiry: string, fetchedAt: Date, strikesEachSide = 5): Sample[] {
   const sorted = [...rows].sort((a, b) => a.strike - b.strike);
   if (!sorted.length) return [];
@@ -77,8 +84,7 @@ export function sampleRound(rows: OptionRow[], quotes: Map<string, QuoteEntry>, 
       const chainIv = side.iv && side.iv > 0 ? side.iv : null;
       out.push({
         key: side.instrumentKey, strike: row.strike, type,
-        liquid: side.ltp > 0 && side.oi >= FILTERS.minOi && side.volume >= FILTERS.minVolume &&
-          (side.bid === null || side.ask === null || ((side.ask - side.bid) / side.ltp) * 100 <= FILTERS.maxSpreadPct),
+        liquid: side.ltp > 0 && side.oi >= FILTERS.minOi && side.volume >= FILTERS.minVolume && spreadWithinCeiling(side.bid, side.ask, side.ltp),
         ageS, live: ageS !== null && ageS <= LIVE_MAX_AGE_S,
         chainLtp: side.ltp, quoteLtp,
         priceDiffPct: quoteLtp !== null && side.ltp > 0 ? Math.abs(side.ltp - quoteLtp) / quoteLtp : null,

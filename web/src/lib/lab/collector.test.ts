@@ -154,6 +154,12 @@ describe("collectLabOpportunities", () => {
     assert.equal(saved[0]!.underlying, "BANKNIFTY");
   });
 
+  it("the option runner never records a BANKNIFTY signal (NIFTY only)", async () => {
+    const { deps, saved } = setup({ candles: async (index, barMinutes) => (index === "banknifty" && barMinutes === 5 ? BREAKOUT_BARS : []) });
+    await collectLabOpportunities(deps);
+    assert.equal(saved.filter((o) => o.strategyProfile === "lab-options-runner" && o.underlying === "BANKNIFTY").length, 0);
+  });
+
   it("records no live lab-scalp-2m signal, while the 5m candle lane still records", async () => {
     // Feed the breakout to every bar size, so the 2m (pullback) lane has the same bars the 5m lane gets.
     const { deps, saved } = setup({ candles: async (index) => (index === "nifty" ? BREAKOUT_BARS : []) });
