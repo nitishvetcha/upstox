@@ -230,7 +230,8 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
             continue;
           }
           const optionType = signal.direction === "LONG" ? "CE" : "PE";
-          const analysis = buildLabAnalysis(snapshot, { profile, direction: signal.direction, strike: row.strike, optionType }, now);
+          // Plan, size and record on the chain the strike came from: after an expiry-day roll that is the next expiry.
+          const analysis = buildLabAnalysis(chain, { profile, direction: signal.direction, strike: row.strike, optionType }, now);
           const plan = analysis.plan;
           if (!plan) {
             const reason = analysis.blockers[0] ?? "no plan";
@@ -246,7 +247,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
           const upTo = session.filter((c) => Date.parse(c.timestamp) <= Date.parse(signal.signalTime));
           const risk = Math.abs(signal.entry - signal.stop);
           // Sizing planned on the lab's own limits, without portfolio state: the open re-checks the portfolio and the fill.
-          const sized = evaluateTradeRisk(plan, snapshot, {}, labRiskOverride(profile), now);
+          const sized = evaluateTradeRisk(plan, chain, {}, labRiskOverride(profile), now);
           // Execution points need the quote's spread and the event level, so the final score is taken here, not in the scanner.
           const scored = signal.scoreBreakdown
             ? scoreAtCreation(signal.scoreBreakdown, { timeframe: rules.timeframe, signalTime: signal.signalTime, spreadPct: spread, eventRisk: snapshot.news.detail?.eventRisk?.level === "EXTREME" ? "EXTREME" : null })
@@ -280,14 +281,14 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
             instrumentKey: quote.instrumentKey ?? null,
             optionType,
             strike: row.strike,
-            expiry: snapshot.expiry,
+            expiry: chain.expiry,
             strategyType: plan.strategy,
             direction,
             entry: plan.entry,
             stop: plan.stop,
             target1: plan.target1,
             target2: plan.target2,
-            spotAtEntry: snapshot.spot,
+            spotAtEntry: chain.spot,
             iv: quote.iv,
             delta: quote.delta,
             oi: quote.oi,
@@ -312,7 +313,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
           deps.save(opportunity);
           known.push(opportunity);
           created.push(opportunity.id);
-          const observed = contractObservation(snapshot, row.strike, optionType, { source: "SIGNAL", signalId: opportunity.id, tradeId: null, profile, underlying }, now);
+          const observed = contractObservation(chain, row.strike, optionType, { source: "SIGNAL", signalId: opportunity.id, tradeId: null, profile, underlying }, now);
           if (observed) premium.push(observed);
         }
       } catch (err) {

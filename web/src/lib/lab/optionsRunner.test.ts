@@ -189,7 +189,8 @@ describe("expiry-day roll at entry", () => {
     assert.equal(new Set(requested).size, requested.length, "each index requests its next expiry at most once per cycle");
     assert.ok(!result.blocked.some((b) => b.includes("14:30")), `no 14:30 refusal: ${result.blocked.join(" | ")}`);
     const runner = saved.filter((o) => o.strategyProfile === "lab-options-runner");
-    assert.ok(runner.length > 0 || result.blocked.some((b) => b.includes("lab-options-runner")), "the runner reaches the normal plan path");
+    // The rolled contract is planned and recorded: not blocked as an expiry-day entry on the contract it rolled away from.
+    assert.ok(runner.length > 0, `a runner opportunity is recorded on the next expiry; blocked: ${result.blocked.join(" | ")}`);
     assert.ok(runner.every((o) => o.expiry === "2026-12-15"), `runner expiry rolled to 2026-12-15: ${JSON.stringify(runner)}`);
   });
 
