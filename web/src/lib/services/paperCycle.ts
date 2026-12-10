@@ -19,6 +19,11 @@ import { getSnapshot } from "./market.ts";
 import { isCommodityId, isUnderlyingId } from "./instrumentRegistry.ts";
 import { runOpenFlow } from "./paperOpportunityOpenFlow.ts";
 import { runLabCollection } from "../lab/live.ts";
+import { runLabAlerts } from "../lab/labAlerts.ts";
+import { persistLabScanSnapshot } from "../lab/scanSnapshot.ts";
+import { labScanSnapshot, spreadBlocksOn } from "../lab/scanStatus.ts";
+import { forgetAlert, getNotificationConfig, rememberAlert, sendTelegramMessage, wasAlertRemembered } from "./notificationService.ts";
+import { getPaperOpportunity } from "./paperOpportunityStore.ts";
 import { reconcileOptionOpportunities, syncLinkedOpportunities } from "./paperOpportunitySync.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
 import { evaluateOpenSwingPositions, runDailySwingPaperHook, SWING_PAPER_STRATEGY_KEY } from "./swingPaperEodRunner.ts";
@@ -50,6 +55,8 @@ export interface PaperCycleDeps {
   upstoxUsable(now: Date): Promise<boolean>;
   collect(): Promise<Response>;
   labCollect?(now: Date): Promise<{ created: string[]; errors: string[] }>;
+  // Strategy Lab Telegram alerts and the scan-diagnostics snapshot. Best-effort: never fails the cycle.
+  labAlerts?(now: Date): Promise<Record<string, unknown>>;
   monitor(): Promise<Response>;
   open(opportunityId: string): Promise<unknown>;
   evaluateOptions(now: Date): Promise<{ evaluated: number; errors: string[] }>;
@@ -252,6 +259,14 @@ async function executeCycle(now: Date, deps: PaperCycleDeps): Promise<PaperCycle
       await runStage(stages, "sync", () => ({ ok: true, detail: { linked: deps.syncLinked() } }));
       await runStage(stages, "reconcile", () => ({ ok: true, detail: { closed: deps.reconcileOptions(now) } }));
     }
+    // A Telegram or disk fault in the lab alerts is recorded in its detail and never marks the cycle PARTIAL.
+    const labAlerts = deps.labAlerts;
+    if (labAlerts) {
+      await runStage(stages, "labAlerts", async () => ({
+        ok: true,
+        detail: await labAlerts(now).catch((err) => ({ error: err instanceof Error ? err.message : String(err) })),
+      }));
+    }
 
     const checkpointResult = await checkpointNow(deps);
     const checkpointed = checkpointResult.ok;
@@ -358,6 +373,27 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
     },
     open: (opportunityId) => runOpenFlow(opportunityId),
     labCollect: (now) => runLabCollection(now),
+    labAlerts: async (now) => {
+      const snapshot = await persistLabScanSnapshot({ nowMs: now.getTime(), marketOpen: activeWindows(now).nse });
+      const cfg = getNotificationConfig();
+      const scan = labScanSnapshot();
+      const alerts = await runLabAlerts({
+        now,
+        trades: getPaperTradingEngine().getTrades(),
+        opportunity: (id) => getPaperOpportunity(id),
+        readiness: scan.readiness,
+        dailyContext: scan.dailyContext,
+        spreadBlocks: (day) => spreadBlocksOn(day),
+        claim: (key) => {
+          if (!cfg.enabled || wasAlertRemembered(key)) return false;
+          rememberAlert(key, now.getTime());
+          return true;
+        },
+        release: (key) => forgetAlert(key),
+        send: async (text) => (await sendTelegramMessage(text, cfg)).success,
+      });
+      return { snapshot, ...alerts };
+    },
     evaluateOptions: async (now) => {
       const engine = getPaperTradingEngine();
       const windows = activeWindows(now);

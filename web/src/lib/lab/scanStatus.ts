@@ -1,6 +1,6 @@
 // When the Strategy Lab last scanned live bars, and what each index and timeframe had to scan with. Held in memory: the
-// /opportunities page reads it in the same server process that runs the paper cycle, so a restart shows "not yet" until
-// the next scan.
+// /opportunities page reads it in the same server process that runs the paper cycle. scanSnapshot.ts copies it to .data/
+// and the durable store, and restores it at boot, so a restart keeps the last session's diagnostics.
 let lastScanAt: string | null = null;
 
 // What the last completed bar showed in the scan: the outcome and the conditions it was judged on.
@@ -90,4 +90,33 @@ export function dailyContextText(rows: DailyContextRow[]): string {
     return `${name} ${row.state.toLowerCase()}${row.error ? `: ${row.error}` : ""}`;
   });
   return `Daily context: ${parts.join(" · ")}`;
+}
+
+// Signals the spread gate refused, per IST day: the plan blocker in the collector. For the post-market digest.
+let spreadBlocks: { day: string; count: number } | null = null;
+export function noteSpreadBlock(day: string): void {
+  spreadBlocks = spreadBlocks?.day === day ? { day, count: spreadBlocks.count + 1 } : { day, count: 1 };
+}
+export function spreadBlocksOn(day: string): number {
+  return spreadBlocks?.day === day ? spreadBlocks.count : 0;
+}
+
+// Everything above in one value, for persistence (scanSnapshot.ts).
+export interface LabScanSnapshot {
+  at: string | null;
+  readiness: LabBarReadiness[];
+  dailyContext: DailyContextRow[];
+  spreadBlocks: { day: string; count: number } | null;
+}
+export function labScanSnapshot(): LabScanSnapshot {
+  return { at: lastScanAt, readiness, dailyContext: dailyContextRows, spreadBlocks };
+}
+// Restores a stored snapshot only when it is newer than what this process already scanned.
+export function restoreLabScanSnapshot(s: LabScanSnapshot): boolean {
+  if (!s.at || (lastScanAt !== null && Date.parse(lastScanAt) >= Date.parse(s.at))) return false;
+  lastScanAt = s.at;
+  readiness = s.readiness;
+  dailyContextRows = s.dailyContext;
+  spreadBlocks = s.spreadBlocks;
+  return true;
 }

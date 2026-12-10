@@ -97,6 +97,19 @@ test("a failing lab stage is recorded and never stops exec-v1 opening", async ()
   assert.equal(outcome.kind === "DONE" ? outcome.status : null, "PARTIAL");
 });
 
+test("lab alerts run after sync and a failing alert stage never marks the cycle PARTIAL", async () => {
+  const { deps, calls } = makeDeps({
+    labAlerts: async () => {
+      calls.push("labAlerts");
+      throw new Error("telegram down");
+    },
+  });
+  const outcome = await runPaperCycle(NSE_OPEN, deps);
+  assert.equal(outcome.kind === "DONE" ? outcome.status : null, "SUCCESS");
+  assert.ok(calls.indexOf("labAlerts") > calls.indexOf("reconcile"));
+  assert.ok(calls.indexOf("labAlerts") < calls.indexOf("checkpoint"));
+});
+
 test("lab opportunities open in the same stage as exec-v1 opportunities with separate counts", async () => {
   const { deps, calls } = makeDeps({
     collect: async () => Response.json({ createdOpenableOpportunityIds: ["exec-1"] }),

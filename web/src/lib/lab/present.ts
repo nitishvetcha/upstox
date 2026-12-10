@@ -195,8 +195,10 @@ export function candleCutoffNote(now: Date): string | null {
 }
 
 // One line at the top of the lab section: when the scanner last ran and until when each profile takes new entries.
-export function scanStatusText(lastScanAt: string | null): string {
-  const last = lastScanAt ? `${hhmm(istMinute(lastScanAt))} IST` : "not yet on this server";
+// A scan restored from an earlier session (scanSnapshot.ts) carries its IST date, so it never reads as today's.
+export function scanStatusText(lastScanAt: string | null, now?: Date): string {
+  const day = lastScanAt ? istToday(new Date(lastScanAt)) : null;
+  const last = lastScanAt ? `${now && day !== istToday(now) ? `${day} ` : ""}${hhmm(istMinute(lastScanAt))} IST` : "not yet on this server";
   return `Last scan ${last} · Active until ${CANDLE_ENTRY_CUTOFF_TEXT} (5m candle) / ${hhmm(PULLBACK_ENTRY_CUTOFF_MIN)} IST (5m pullback)`;
 }
 

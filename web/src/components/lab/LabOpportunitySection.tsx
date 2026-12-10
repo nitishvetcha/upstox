@@ -46,7 +46,7 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
       <h2 className="text-lg font-semibold text-zinc-100">
         Strategy Lab recommendations <span className="text-sm font-normal text-zinc-500">({count})</span>
       </h2>
-      <p className="text-xs text-zinc-500">{scanStatusText(lastLabScan())}</p>
+      <p className="text-xs text-zinc-500">{scanStatusText(lastLabScan(), new Date())}</p>
       <p className="text-xs text-zinc-400">{barReadinessLine(lastLabBarReadiness())}</p>
       <p className="text-xs text-zinc-400">{latestCheckLine(lastLabBarReadiness())}</p>
       <p className="text-xs text-zinc-400">{dailyContextText(lastDailyContextRows())}</p>

@@ -18,7 +18,7 @@ import {
   isLiveLabProfile, LAB_PER_TRADE_RISK, LAB_PROFILES, LAB_RULES, LAB_SINGLE_LOT_RISK, labFallbackLotSize, labRiskOverride, labSignalMaxAgeMs, targetRFor,
   type LabOpportunityMeta, type LabProfile, type LabSignal,
 } from "./profiles.ts";
-import { recordLabBarReadiness, recordLabScan, type LabBarReadiness, type LabLatestCheck } from "./scanStatus.ts";
+import { noteSpreadBlock, recordLabBarReadiness, recordLabScan, type LabBarReadiness, type LabLatestCheck } from "./scanStatus.ts";
 
 export const LAB_LIVE_INDEXES: UnderlyingId[] = ["nifty", "banknifty", "finnifty", "midcpnifty", "sensex"];
 
@@ -236,6 +236,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
           if (!plan) {
             const reason = analysis.blockers[0] ?? "no plan";
             blocked.push(`${index} ${profile} ${row.strike} ${optionType}: ${reason}`);
+            if (/spread|bid-ask/i.test(reason)) noteSpreadBlock(day); // execution spread (2.5% of mid) or the lane bid-ask gate
             const entry = readiness.get(key);
             if (entry?.latest && entry.latest.barTime === istHHMM(signal.signalTime)) {
               entry.latest = { ...entry.latest, outcome: `${signal.patternName} blocked: ${reason}` };

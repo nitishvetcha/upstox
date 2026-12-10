@@ -50,6 +50,11 @@ export function wasAlertRemembered(key: string): boolean {
   return alertCache.has(key);
 }
 
+// Releases a claim whose send failed, so the next cycle retries it.
+export function forgetAlert(key: string): void {
+  alertCache.delete(key);
+}
+
 // ── Durable copy of the dedup keys (survives a redeploy inside a window). The in-memory cache always decides;
 // durable reads and writes only add to it, so an unreachable database never blocks an alert.
 export const ALERT_KEYS_DURABLE = "telegram_alert_keys";

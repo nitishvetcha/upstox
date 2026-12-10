@@ -132,6 +132,9 @@ describe("scanStatusText", () => {
   it("shows the last scan and each profile's active window", () => {
     assert.equal(scanStatusText("2026-10-05T08:27:00Z"), "Last scan 13:57 IST · Active until 13:30 IST (5m candle) / 14:30 IST (5m pullback)"); // 13:57 IST
     assert.equal(scanStatusText(null), "Last scan not yet on this server · Active until 13:30 IST (5m candle) / 14:30 IST (5m pullback)");
+    // A scan restored from an earlier session shows its date; today's does not.
+    assert.ok(scanStatusText("2026-10-05T08:27:00Z", new Date("2026-10-06T04:00:00Z")).startsWith("Last scan 2026-10-05 13:57 IST"));
+    assert.ok(scanStatusText("2026-10-05T08:27:00Z", new Date("2026-10-05T09:00:00Z")).startsWith("Last scan 13:57 IST"));
   });
 
   it("shows the grade and the breakdown, and nothing for an ungraded record", () => {
