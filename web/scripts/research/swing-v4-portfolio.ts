@@ -41,7 +41,13 @@ const OUT = path.join(ROOT, ".test-data", "strategy-sprint", "swing-v4-portfolio
 
 const WARM_FROM = "2019-06-01"; // 252-session high and EMA200 need about 450 bars before 2021
 const IS_START = "2021-01-01";
-const IS_END = "2024-12-31"; // hard cutoff: nothing after this is loaded
+const IS_END = "2024-12-31";
+const OOS_START = "2025-01-01";
+const OOS_END = "2026-11-05"; // last bar in the dataset
+// --oos runs D2 only, on OOS_START..OOS_END. Without it, the IS grid runs and nothing after IS_END is loaded.
+const MODE: "IS" | "OOS" = process.argv.includes("--oos") ? "OOS" : "IS";
+const START = MODE === "OOS" ? OOS_START : IS_START; // first entry session; the book is flat before it
+const END = MODE === "OOS" ? OOS_END : IS_END; // hard cutoff: nothing after this is loaded
 const SLOTS = 4;
 const CAP2_SLOTS = 2;
 const CAP_PER_SLOT = 40_000;
@@ -117,7 +123,7 @@ function loadUniverse(): Map<string, Prep> {
     const doc = JSON.parse(fs.readFileSync(file, "utf8")) as { bars: RawRow[] };
     const bars: DailyBar[] = doc.bars
       .map((r) => ({ date: r[0].slice(0, 10), open: r[1], high: r[2], low: r[3], close: r[4], volume: r[5] }))
-      .filter((b) => b.date >= WARM_FROM && b.date <= IS_END)
+      .filter((b) => b.date >= WARM_FROM && b.date <= END)
       .sort((a, b) => a.date.localeCompare(b.date));
     if (bars.length >= HI_LOOKBACK + 50) out.set(c.symbol, prepare(bars));
   }
@@ -125,7 +131,7 @@ function loadUniverse(): Map<string, Prep> {
 }
 function niftyBars(): { date: string; close: number }[] {
   const doc = JSON.parse(fs.readFileSync(NIFTY_FILE, "utf8")) as { bars: { t: string; c: number }[] };
-  return doc.bars.map((b) => ({ date: b.t.slice(0, 10), close: b.c })).filter((b) => b.date >= WARM_FROM && b.date <= IS_END).sort((a, b) => a.date.localeCompare(b.date));
+  return doc.bars.map((b) => ({ date: b.t.slice(0, 10), close: b.c })).filter((b) => b.date >= WARM_FROM && b.date <= END).sort((a, b) => a.date.localeCompare(b.date));
 }
 function niftyRet10(): Map<string, number> {
   const bars = niftyBars();
@@ -148,7 +154,7 @@ function niftyBelowEma200(): Map<string, boolean> {
 }
 function sessions(): string[] {
   const cal = JSON.parse(fs.readFileSync(CAL_FILE, "utf8")) as { sessions: string[] };
-  return cal.sessions.filter((s) => s >= WARM_FROM && s <= IS_END);
+  return cal.sessions.filter((s) => s >= WARM_FROM && s <= END);
 }
 // symbol -> date -> delivery record. The bhavcopy history starts in 2021, so 2019–2020 has no delivery check.
 interface DelivRec { qty: number; per: number }
@@ -157,7 +163,7 @@ function loadDelivery(): DelivMap {
   const raw = JSON.parse(fs.readFileSync(DELIV_FILE, "utf8")) as Record<string, Record<string, { delivQty: number; delivPer: number }>>;
   const out: DelivMap = new Map();
   for (const [date, bySym] of Object.entries(raw)) {
-    if (date < WARM_FROM || date > IS_END) continue;
+    if (date < WARM_FROM || date > END) continue;
     for (const [sym, r] of Object.entries(bySym)) {
       let m = out.get(sym);
       if (!m) { m = new Map(); out.set(sym, m); }
@@ -209,8 +215,8 @@ function run(v: V4, u: Map<string, Prep>, nret: Map<string, number>, cal: string
     const prev = di > 0 ? cal[di - 1]! : null;
     const last = di === cal.length - 1;
 
-    // 1. Entries: prior-session signal, filled at today's open. Nothing before IS_START.
-    if (prev && cur >= IS_START) {
+    // 1. Entries: prior-session signal, filled at today's open. Nothing before START.
+    if (prev && cur >= START) {
       const regimeOff = below.get(prev) === true;
       if (regimeOff) fun.regimeSessions++;
       const cap = !regimeOff || v.regime === "OFF" ? SLOTS : v.regime === "CAP2" ? CAP2_SLOTS : 0;
@@ -314,11 +320,11 @@ function run(v: V4, u: Map<string, Prep>, nret: Map<string, number>, cal: string
       open.splice(k, 1);
     }
 
-    // 3. Book state and self-checks. Warm-up sessions (before IS_START) are excluded from every statistic.
+    // 3. Book state and self-checks. Warm-up sessions (before START) are excluded from every statistic.
     if (open.length > SLOTS) throw new Error(`slot overflow ${open.length} on ${cur}`);
     if (new Set(open.map((p) => p.symbol)).size !== open.length) throw new Error(`duplicate symbol on ${cur}`);
-    if (cur > IS_END) throw new Error(`session past IS_END: ${cur}`);
-    if (cur >= IS_START) {
+    if (cur > END) throw new Error(`session past END: ${cur}`);
+    if (cur >= START) {
       const mtm = open.reduce((a, p) => a + (p.lastClose - p.entryFill) * p.qty, 0);
       eq.push(BOOK + realizedNet + mtm);
       fun.openSum += open.length;
@@ -326,7 +332,7 @@ function run(v: V4, u: Map<string, Prep>, nret: Map<string, number>, cal: string
     }
   }
   for (const t of done) {
-    if (t.exitDate > IS_END || t.entryDate < IS_START) throw new Error(`trade outside IS window: ${t.symbol} ${t.entryDate}..${t.exitDate}`);
+    if (t.exitDate > END || t.entryDate < START) throw new Error(`trade outside IS window: ${t.symbol} ${t.entryDate}..${t.exitDate}`);
     if (t.qty * t.entryFill > CAP_PER_SLOT * 1.0001) throw new Error(`notional over slot cap: ${t.symbol} ${t.entryDate}`);
   }
   if (eq.some((x) => !Number.isFinite(x))) throw new Error("non-finite equity");
@@ -368,12 +374,12 @@ function isMain() {
   const deliv = loadDelivery();
   const below = niftyBelowEma200();
   const delivUniverse = [...u.keys()].filter((s) => deliv.has(s)).length;
-  console.log(`IS-only. Stocks ${u.size}. Calendar ${cal[0]}..${cal[cal.length - 1]}. Entries ${IS_START}..${IS_END}. 2025–2026 not loaded.`);
+  console.log(`IS-only. Stocks ${u.size}. Calendar ${cal[0]}..${cal[cal.length - 1]}. Entries ${START}..${END}. 2025–2026 not loaded.`);
   console.log(`Delivery: ${deliv.size} symbols with records, ${delivUniverse} of ${u.size} universe symbols matched.`);
 
   const results = VARIANTS.map((v) => ({ v, ...run(v, u, nret, cal, deliv, below) }));
   const yrs = ["2021", "2022", "2023", "2024"];
-  const isDates = cal.filter((s) => s >= IS_START);
+  const isDates = cal.filter((s) => s >= START);
   const bd = mtmDd(results[0]!.eq, isDates);
 
   const headline = [
@@ -412,7 +418,7 @@ function isMain() {
   const report = [
     `# Swing-V4 multi-slot portfolio, IS 2021–2024 only (refinement grid)`,
     ``,
-    `Protocol: bars, delivery and NIFTY loaded through ${IS_END}. Entries ${IS_START}–${IS_END}. 2025–2026 not loaded or evaluated. Stop for review before any OOS read.`,
+    `Protocol: bars, delivery and NIFTY loaded through ${END}. Entries ${START}–${END}. 2025–2026 not loaded or evaluated. Stop for review before any OOS read.`,
     `Book: ${SLOTS} slots × ₹${inr(CAP_PER_SLOT)} = ₹${inr(BOOK)}. Charges: EQUITY_DELIVERY_COSTS. Slippage ${(SLIP * 100).toFixed(2)}% per side.`,
     `Universe: ${u.size} current liquid constituents (survivorship bias: today's list, back-tested).`,
     `Initial stop: ${STOP_ATR}x ATR(14) in every variant. Exits: 2 closes below EMA20; ${MAX_HOLD}-session max hold. Earnings blackout NOT applied. Corporate actions none applied.`,
@@ -434,9 +440,99 @@ function isMain() {
     ``,
     `No pass gate was set for these refinements. The numbers are for review, not a verdict.`,
   ].join("\n");
-  fs.writeFileSync(path.join(OUT, "REPORT-swing-v4-is.md"), report + "\n");
+  // Keep an OOS section that was already appended, so rerunning the IS grid does not erase the single OOS read.
+  const repPath = path.join(OUT, "REPORT-swing-v4-is.md");
+  const prior = fs.existsSync(repPath) ? fs.readFileSync(repPath, "utf8") : "";
+  const oosAt = prior.indexOf("\n## OOS single read");
+  fs.writeFileSync(repPath, report + "\n" + (oosAt >= 0 ? prior.slice(oosAt).trimEnd() + "\n" : ""));
   fs.writeFileSync(path.join(OUT, "trades-is.json"), JSON.stringify(Object.fromEntries(results.map((r) => [r.v.id, r.trades])), null, 2));
   console.log(report);
 }
 
-isMain();
+// ── OOS: one read, D2 only ───────────────────────────────────────────────────
+function oosMain() {
+  const repPath = path.join(OUT, "REPORT-swing-v4-is.md");
+  if (!fs.existsSync(repPath)) throw new Error("IS report not found. Run the IS grid first (no flag).");
+  const isReport = fs.readFileSync(repPath, "utf8");
+  if (isReport.includes("## OOS single read")) throw new Error("The OOS read is already in the report. It is a single read; do not rerun.");
+  const v = VARIANTS.find((x) => x.id === "D2")!;
+  const u = loadUniverse();
+  const nret = niftyRet10();
+  const cal = sessions();
+  const deliv = loadDelivery();
+  const below = niftyBelowEma200();
+  const { trades, fun, eq } = run(v, u, nret, cal, deliv, below);
+  const dates = cal.filter((s) => s >= START);
+  const dd = mtmDd(eq, dates);
+
+  const forced = (t: Trade) => t.reason === "DATA_END"; // still open at the final bar, closed by the data cutoff
+  if (trades.some((t) => forced(t) && t.exitDate !== OOS_END)) throw new Error("DATA_END exit before the final bar");
+  const adj = trades.filter((t) => !forced(t));
+  const top = (l: Trade[]) => l.reduce<Trade | undefined>((b, t) => (b === undefined || t.netPnl > b.netPnl ? t : b), undefined);
+  const topAll = top(trades), topAdj = top(adj);
+  const label = (t: Trade | undefined) => (t ? `${t.symbol} ${t.entryDate}→${t.exitDate} ₹${inr(t.netPnl)}` : "none");
+  const netOf = (l: Trade[]) => l.reduce((a, t) => a + t.netPnl, 0);
+  const winOf = (l: Trade[]) => (l.length ? l.filter((t) => t.netPnl > 0).length / l.length : null);
+  const rowOf = (name: string, l: Trade[]) => `| ${name} | ${l.length} | ${pct(winOf(l))} | ${f(pfOf(l, "grossPnl"))} | ${f(pfOf(l, "netPnl"))} | ${f(mean(l.map((t) => t.netR)), 3)} | ${inr(netOf(l))} | ${inr(maxDdRupees(l))} |`;
+
+  const adjPf = pfOf(adj, "netPnl");
+  const exTopAdj = adj.filter((t) => t !== topAdj);
+  const exTopAll = trades.filter((t) => t !== topAll);
+  const netExTop = netOf(exTopAdj);
+  const pfOk = adjPf !== null && adjPf >= 1.35;
+  const nOk = adj.length >= 40;
+  const netOk = netExTop > 0;
+  const pass = pfOk && nOk && netOk;
+
+  const reasons: Reason[] = ["STOP", "TRAIL_STOP", "TIME", "TREND", "DATA_END"];
+  const section = [
+    `## OOS single read (${OOS_START} to ${OOS_END}), D2 only`,
+    ``,
+    `D2 = A1 (3.5x ATR stop and trail from entry) + B1 (no new entries while NIFTY < EMA200) + C2 (candidates ranked by delivery qty surge) + 2% book risk sizing (₹3,200 risk, ₹40k notional cap, skip if charges > 12% of risk) + 2.0x ATR trail while NIFTY < EMA200.`,
+    `Flat on ${OOS_START}. Read once. No other variant was run on OOS. Delivery covers 2026 (209 dates). Earnings blackout NOT applied. Survivorship bias (today's constituent list).`,
+    `Funnel: stage-2 ${fun.stage2}, RS > 0 ${fun.rsPass}, delivery blocked ${fun.delivFail}, delivery NO_DATA ${fun.delivNoData}, entries ${fun.taken}, charge skips ${fun.chargeSkips}, sessions at 4 open slots ${fun.slotFullSessions} of ${fun.sessions}.`,
+    ``,
+    `| Set | Trades | Win rate | Gross PF | Net PF | Expectancy R (net) | Net ₹ | Realized max DD ₹ |`,
+    `|---|---|---|---|---|---|---|---|`,
+    rowOf("All OOS trades", trades),
+    rowOf(`Excluding final-bar forced closes (DATA_END on ${OOS_END})`, adj),
+    ``,
+    `MTM max drawdown, all OOS trades: ₹${inr(dd.dd)} (${pct(dd.dd / BOOK)} of ₹1.6L book), peak ₹${inr(dd.peak)} on ${dd.peakDate} to trough ₹${inr(dd.trough)} on ${dd.troughDate}.`,
+    ``,
+    `**Year-by-year (exit year)**`,
+    `| Year | Adjusted trades | Adjusted net PF | Adjusted net ₹ | All trades | All net PF | All net ₹ |`,
+    `|---|---|---|---|---|---|---|`,
+    ...["2025", "2026"].map((y) => {
+      const a = adj.filter((t) => t.exitDate.startsWith(y));
+      const l = trades.filter((t) => t.exitDate.startsWith(y));
+      return `| ${y} | ${a.length} | ${f(pfOf(a, "netPnl"))} | ${inr(netOf(a))} | ${l.length} | ${f(pfOf(l, "netPnl"))} | ${inr(netOf(l))} |`;
+    }),
+    ``,
+    `**Exit reasons (all OOS trades)**`,
+    `| Reason | Count | Net ₹ | Mean net R |`,
+    `|---|---|---|---|`,
+    ...reasons.map((x) => {
+      const l = trades.filter((t) => t.reason === x);
+      return `| ${x} | ${l.length} | ${inr(netOf(l))} | ${f(mean(l.map((t) => t.netR)), 3)} |`;
+    }),
+    ``,
+    `**Largest winning trade removed**`,
+    `| Set | Trades | Net PF | Net ₹ |`,
+    `|---|---|---|---|`,
+    `| Adjusted, without ${label(topAdj)} | ${exTopAdj.length} | ${f(pfOf(exTopAdj, "netPnl"))} | ${inr(netExTop)} |`,
+    `| All, without ${label(topAll)} | ${exTopAll.length} | ${f(pfOf(exTopAll, "netPnl"))} | ${inr(netOf(exTopAll))} |`,
+    ``,
+    `**Verdict gate (adjusted set, pre-set)**`,
+    `- Net PF >= 1.35: got ${f(adjPf)} → ${pfOk ? "met" : "not met"}`,
+    `- Trades >= 40: got ${adj.length} → ${nOk ? "met" : "not met"}`,
+    `- Net profitable without the largest winning trade: got ₹${inr(netExTop)} → ${netOk ? "met" : "not met"}`,
+    ``,
+    `**Verdict: ${pass ? "PASS (SHADOW CANDIDATE)" : "HOLD / DO NOT PROMOTE"}.**`,
+  ].join("\n");
+  fs.writeFileSync(repPath, isReport.trimEnd() + "\n\n" + section + "\n");
+  fs.writeFileSync(path.join(OUT, "oos-trades.json"), JSON.stringify(trades.map((t) => ({ ...t, forcedAtDataEnd: forced(t) })), null, 2));
+  console.log(section);
+}
+
+if (MODE === "OOS") oosMain();
+else isMain();
