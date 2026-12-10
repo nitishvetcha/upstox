@@ -139,6 +139,7 @@ function main() {
 
   const funds: Record<string, unknown> = {};
   const incomplete: string[] = []; // AMC-months with an unreadable page: a not-found there is not conclusive
+  const lastStatus = new Map<number, string>(); // watchlist code -> the last non-OK status seen
   for (const { amc, entries } of byAmc.values()) {
     let unresolved = entries.slice();
     for (const m of months.slice(0, MONTHS_TO_TRY)) {
@@ -147,13 +148,17 @@ function main() {
       if (!complete) incomplete.push(`${amc.name} ${m}`);
       for (const e of unresolved.slice()) {
         const picked = pickTerForScheme(rows, e.name);
-        if (picked.status !== "OK") continue;
+        if (picked.status !== "OK") {
+          lastStatus.set(e.code, picked.status);
+          continue;
+        }
         funds[String(e.code)] = { schemeName: e.name, isin: e.isin, regularSchemeCode: e.regularCode, direct: picked.direct, regular: picked.regular, asOf: picked.month };
         console.log(`${e.code} ${e.name}: Direct ${picked.direct}% vs Regular ${picked.regular}% (${picked.month})`);
         unresolved = unresolved.filter((x) => x !== e);
       }
     }
-    for (const e of unresolved) report.push(`${e.code} ${e.name}: TER not found for ${amc.name} in the ${MONTHS_TO_TRY} newest months`);
+    // AMBIGUOUS: AMFI rows for the same scheme name disagree (usually option or variant), so no value is picked.
+    for (const e of unresolved) report.push(`${e.code} ${e.name}: TER ${lastStatus.get(e.code) ?? "NOT_FOUND"} for ${amc.name} in the ${MONTHS_TO_TRY} newest months`);
   }
 
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
