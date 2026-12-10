@@ -12,14 +12,15 @@
 //   Charges: roundTripDeliveryCharges (EQUITY_DELIVERY_COSTS). ATR = 14-session simple average of true range.
 //   Corporate actions: none applied (0 verified factors; series already adjusted).
 //
-// Variant axes (one axis changed from the unfiltered base at a time, plus the prior MAIN as reference):
-//   Trail:  T3_NOW (3.0x ATR chandelier from the entry session, the earlier base), T35_NOW (3.5x from entry),
-//           T3_AFTER_1R (3.0x chandelier armed only once the bar high reaches entry + 1.0R, R = 3.5x ATR).
-//           Before arming, the stop is the 3.5x ATR floor.
-//   Regime: OFF, PAUSE (no new entries while NIFTY's prior close < its 200 EMA), CAP2 (no new entries
-//           while at or above 2 open positions in that state). CAP2 does not force exits; existing positions run out.
-//   Delivery: NONE, PER_AND_QTY (DELIV_PER >= 50 AND qty >= 1.5x prior-20 avg), QTY_ONLY (qty >= 1.5x only),
-//           RANK_QTY (no block; candidates ranked by qty / prior-20 avg). No delivery record = not blocked, counted.
+// Variants (IS only, four rows):
+//   BASE: no delivery, 3.0x ATR chandelier from entry, no regime gate, fixed ₹40k per slot.
+//   COMB: A1+B1+C2. Trail 3.5x ATR chandelier from entry. Pause new entries while NIFTY's prior close < its 200 EMA.
+//         Candidates ranked by DELIV_QTY / prior-20 average (no DELIV_PER filter). Fixed ₹40k per slot.
+//   D1:   COMB + risk sizing: qty = min(₹3,200 / (3.5x ATR), ₹40k / price). Skip if round-trip charges at the stop exceed 12% of planned risk.
+//   D2:   D1 + while NIFTY closes below its 200 EMA, the trail multiplier drops 3.5x -> 2.0x (the stop still only ratchets up).
+// Other trail/regime/delivery modes (T3_AFTER_1R, CAP2, QTY_ONLY, PER_AND_QTY) remain in the engine for the earlier grid.
+// Ranking: candidates are sorted by the rank key and filled in order until the free slots are used. A candidate skipped
+//          for sizing or charges does not use a slot.
 //
 // Drawdown: mark-to-market equity at each session's close = book + closed net P&L + open positions valued at close.
 // Entry charges are booked at exit, so open positions show slightly high equity during their holds. Realized-only DD is also reported.
@@ -55,21 +56,21 @@ const DELIV_PER_MIN = 50;
 const DELIV_MULT = 1.5;
 const DELIV_LOOKBACK = 20;
 const DELIV_MIN_HIST = 15;
+const RISK_PER_TRADE = 0.02 * BOOK; // ₹3,200: planned 3.5x ATR stop loss per trade under risk sizing
+const CHARGE_CAP_PCT = 0.12; // risk sizing: skip if round-trip charges at the stop exceed 12% of planned risk
+const BEAR_TRAIL_MULT = 2.0; // D2: trail multiplier while NIFTY closes below its 200 EMA
 
 // ── Variants ─────────────────────────────────────────────────────────────────
 type Deliv = "NONE" | "PER_AND_QTY" | "QTY_ONLY" | "RANK_QTY";
 type Trail = "T3_NOW" | "T35_NOW" | "T3_AFTER_1R";
 type Regime = "OFF" | "PAUSE" | "CAP2";
-interface V4 { id: string; label: string; deliv: Deliv; trail: Trail; regime: Regime }
+type Size = "FIXED" | "RISK2PCT";
+interface V4 { id: string; label: string; deliv: Deliv; trail: Trail; regime: Regime; size: Size; bearTrail: boolean }
 const VARIANTS: V4[] = [
-  { id: "BASE", label: "BASE unfiltered (no delivery, 3.0x chandelier from entry, no regime gate)", deliv: "NONE", trail: "T3_NOW", regime: "OFF" },
-  { id: "A1", label: "A1 trail 3.5x ATR chandelier from entry", deliv: "NONE", trail: "T35_NOW", regime: "OFF" },
-  { id: "A2", label: "A2 trail 3.0x ATR armed at +1.0R (3.5x floor before)", deliv: "NONE", trail: "T3_AFTER_1R", regime: "OFF" },
-  { id: "B1", label: "B1 NIFTY < EMA200: pause new entries", deliv: "NONE", trail: "T3_NOW", regime: "PAUSE" },
-  { id: "B2", label: "B2 NIFTY < EMA200: cap open at 2 slots", deliv: "NONE", trail: "T3_NOW", regime: "CAP2" },
-  { id: "C1", label: "C1 delivery qty surge only (>= 1.5x 20d avg)", deliv: "QTY_ONLY", trail: "T3_NOW", regime: "OFF" },
-  { id: "C2", label: "C2 delivery qty surge as ranking only (no block)", deliv: "RANK_QTY", trail: "T3_NOW", regime: "OFF" },
-  { id: "REF", label: "REF prior MAIN (DELIV_PER >= 50 AND qty surge)", deliv: "PER_AND_QTY", trail: "T3_NOW", regime: "OFF" },
+  { id: "BASE", label: "BASE unfiltered (no delivery, 3.0x chandelier from entry, no regime gate)", deliv: "NONE", trail: "T3_NOW", regime: "OFF", size: "FIXED", bearTrail: false },
+  { id: "COMB", label: "A1+B1+C2 (3.5x trail, NIFTY<EMA200 pause, qty-surge ranking, fixed ₹40k)", deliv: "RANK_QTY", trail: "T35_NOW", regime: "PAUSE", size: "FIXED", bearTrail: false },
+  { id: "D1", label: "D1 = A1+B1+C2 + 2% book risk sizing, charges cap 12% of risk", deliv: "RANK_QTY", trail: "T35_NOW", regime: "PAUSE", size: "RISK2PCT", bearTrail: false },
+  { id: "D2", label: "D2 = D1 + trail tightens 3.5x -> 2.0x while NIFTY < EMA200", deliv: "RANK_QTY", trail: "T35_NOW", regime: "PAUSE", size: "RISK2PCT", bearTrail: true },
 ];
 
 // ── Data ─────────────────────────────────────────────────────────────────────
@@ -191,7 +192,7 @@ interface Open {
 }
 interface Funnel {
   stage2: number; rsPass: number; delivPass: number; delivFail: number; delivNoData: number;
-  taken: number; slotFullSessions: number; regimeSessions: number; openSum: number; sessions: number;
+  taken: number; slotFullSessions: number; regimeSessions: number; chargeSkips: number; openSum: number; sessions: number;
 }
 
 function run(v: V4, u: Map<string, Prep>, nret: Map<string, number>, cal: string[], deliv: DelivMap, below: Map<string, boolean>) {
@@ -199,7 +200,7 @@ function run(v: V4, u: Map<string, Prep>, nret: Map<string, number>, cal: string
   const open: Open[] = [];
   const eq: number[] = [];
   let realizedNet = 0;
-  const fun: Funnel = { stage2: 0, rsPass: 0, delivPass: 0, delivFail: 0, delivNoData: 0, taken: 0, slotFullSessions: 0, regimeSessions: 0, openSum: 0, sessions: 0 };
+  const fun: Funnel = { stage2: 0, rsPass: 0, delivPass: 0, delivFail: 0, delivNoData: 0, taken: 0, slotFullSessions: 0, regimeSessions: 0, chargeSkips: 0, openSum: 0, sessions: 0 };
   const trailMult = v.trail === "T35_NOW" ? 3.5 : 3.0;
   const armR = v.trail === "T3_AFTER_1R" ? 1 : 0;
 
@@ -246,13 +247,21 @@ function run(v: V4, u: Map<string, Prep>, nret: Map<string, number>, cal: string
           cands.push({ symbol, st, ci, rsx, rank, atr });
         }
         cands.sort((a, b) => b.rank - a.rank);
-        for (const c of cands.slice(0, slots)) {
+        let taken = 0;
+        for (const c of cands) {
+          if (taken >= slots) break;
           const openBar = c.st.bars[c.ci]!;
           const entryFill = openBar.open * (1 + SLIP);
-          const qty = Math.floor(CAP_PER_SLOT / entryFill);
-          if (qty <= 0) continue;
           const stopDist = STOP_ATR * c.atr;
           const stop0 = entryFill - stopDist;
+          const byCap = Math.floor(CAP_PER_SLOT / entryFill);
+          const qty = v.size === "RISK2PCT" ? Math.min(Math.floor(RISK_PER_TRADE / stopDist), byCap) : byCap;
+          if (qty <= 0) continue;
+          if (v.size === "RISK2PCT") {
+            const charges = roundTripDeliveryCharges("LONG", entryFill, stop0, qty, false).total;
+            if (charges > CHARGE_CAP_PCT * stopDist * qty) { fun.chargeSkips++; continue; }
+          }
+          taken++;
           open.push({
             symbol: c.symbol, entryDate: cur, entryFill, stop0, currentStop: stop0, qty, plannedRisk: stopDist * qty, stopDist,
             holdingDays: 0, highSince: openBar.high, belowRun: 0, armed: armR === 0, lastClose: openBar.close,
@@ -288,7 +297,9 @@ function run(v: V4, u: Map<string, Prep>, nret: Map<string, number>, cal: string
         p.highSince = Math.max(p.highSince, bar.high);
         if (!p.armed && p.highSince >= p.entryFill + armR * p.stopDist) p.armed = true;
         const atr = st.atr14[bi];
-        if (p.armed && atr != null) p.currentStop = Math.max(p.currentStop, p.highSince - trailMult * atr);
+        // bearTrail: the NIFTY state on this close (known at the close) picks the multiplier; the stop still only ratchets up.
+        const mult = v.bearTrail && below.get(cur) === true ? BEAR_TRAIL_MULT : trailMult;
+        if (p.armed && atr != null) p.currentStop = Math.max(p.currentStop, p.highSince - mult * atr);
         continue;
       }
       const fill = raw * (1 - SLIP);
@@ -392,17 +403,10 @@ function isMain() {
   ];
 
   const base = results[0]!;
-  const bf = base.fun;
-  const ref = results.find((r) => r.v.id === "REF")!.fun;
   const funnel = [
-    "| Step | BASE | REF (prior MAIN) |", "|---|---|---|",
-    `| Stage-2 trend passes | ${bf.stage2} | ${ref.stage2} |`,
-    `| + RS vs NIFTY 10-session > 0 | ${bf.rsPass} | ${ref.rsPass} |`,
-    `| Delivery PASS | n/a | ${ref.delivPass} |`,
-    `| Delivery FAIL (blocked) | n/a | ${ref.delivFail} |`,
-    `| Delivery NO_DATA (not blocked) | n/a | ${ref.delivNoData} |`,
-    `| Entries taken | ${bf.taken} | ${ref.taken} |`,
-    `| Sessions at 4 open slots | ${bf.slotFullSessions} of ${bf.sessions} | ${ref.slotFullSessions} of ${ref.sessions} |`,
+    "| Variant | Stage-2 passes | RS > 0 | Delivery blocked | Delivery NO_DATA (not blocked) | Entries taken | Charge skips | Sessions at 4 open slots |",
+    "|---|---|---|---|---|---|---|---|",
+    ...results.map(({ v, fun }) => `| ${v.id} | ${fun.stage2} | ${fun.rsPass} | ${fun.delivFail} | ${fun.delivNoData} | ${fun.taken} | ${fun.chargeSkips} | ${fun.slotFullSessions} of ${fun.sessions} |`),
   ];
 
   const report = [
