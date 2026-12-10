@@ -38,11 +38,13 @@ const DAY_MS = 86_400_000;
 const EXPIRY_CLOSE = "15:30:00";
 
 // NSE expiry calendar. NIFTY weekly: Thursday until 2025-08-31, Tuesday from 2025-09-01. BANKNIFTY weekly (Wednesday) ended after
-// 2024-11-13; from 2024-11-20 BANKNIFTY lists its monthly contract only, on the last Tuesday of the month (the day the
-// sources give). An expiry that falls on an NSE holiday or a non-regular session moves to the previous trading day (time.ts).
+// 2024-11-13. BANKNIFTY monthly: last Thursday from 2024-11-14 to 2025-08-31, last Tuesday from 2025-09-01 (NSE circular
+// FAOP/68747, 25 Jun 2025; the 68685 reference could not be confirmed). An expiry on an NSE holiday or a non-regular session
+// moves to the previous trading day (time.ts).
 // shortcut: the holiday list in time.ts covers 2025-08 onward and 2026, so earlier holiday-shifted expiries are not moved.
 const NIFTY_TUESDAY_FROM = "2025-09-01";
 const BANKNIFTY_WEEKLY_LAST = "2024-11-13";
+const BANKNIFTY_TUESDAY_FROM = "2025-09-01";
 const addDaysYmd = (ymd: string, n: number) => new Date(Date.parse(`${ymd}T12:00:00+05:30`) + n * DAY_MS).toISOString().slice(0, 10);
 
 // Whether `ymd` is a nominal expiry date before any holiday shift.
@@ -50,8 +52,9 @@ function isNominalExpiry(index: IndexId, ymd: string): boolean {
   const dow = new Date(Date.parse(`${ymd}T12:00:00+05:30`)).getUTCDay();
   if (index === "NIFTY") return dow === (ymd >= NIFTY_TUESDAY_FROM ? 2 : 4);
   if (ymd <= BANKNIFTY_WEEKLY_LAST) return dow === 3;
-  // Monthly only: the last Tuesday of the month.
-  return dow === 2 && addDaysYmd(ymd, 7).slice(5, 7) !== ymd.slice(5, 7);
+  // Monthly only: the last Thursday, then from 2025-09-01 the last Tuesday of the month.
+  const monthlyDow = ymd >= BANKNIFTY_TUESDAY_FROM ? 2 : 4;
+  return dow === monthlyDow && addDaysYmd(ymd, 7).slice(5, 7) !== ymd.slice(5, 7);
 }
 
 // The contract expiry on or after `day` (IST YYYY-MM-DD), with NSE holidays and special sessions moved back to a regular day.

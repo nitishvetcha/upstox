@@ -1,5 +1,5 @@
 // NSE index expiry calendar used by the option replay: NIFTY weekly Thursday -> Tuesday on 2025-09-01; BANKNIFTY weekly
-// Wednesday until 2024-11-13, monthly (last Tuesday) after; holiday and special-session expiries move back a trading day.
+// Wednesday until 2024-11-13, monthly (last Thursday to 2025-08-31, last Tuesday after) after; holiday and special-session expiries move back a trading day.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { expiryOn } from "./optionReplay.ts";
@@ -15,9 +15,12 @@ test("BANKNIFTY weekly is Wednesday through 2024-11-13", () => {
   assert.equal(expiryOn("BANKNIFTY", "2024-11-11"), "2024-11-13", "last weekly expiry");
 });
 
-test("BANKNIFTY after 2024-11-13 has no weekly: the expiry is the last Tuesday of the month", () => {
-  assert.equal(expiryOn("BANKNIFTY", "2024-11-14"), "2024-11-26", "Thu after the last weekly -> last Tuesday of November 2024");
-  assert.equal(expiryOn("BANKNIFTY", "2024-11-20"), "2024-11-26", "the Wednesday that was a weekly before");
+test("BANKNIFTY after 2024-11-13 has no weekly: monthly is the last Thursday, then the last Tuesday from 2025-09-01", () => {
+  assert.equal(expiryOn("BANKNIFTY", "2024-11-14"), "2024-11-28", "Thu after the last weekly -> last Thursday of November 2024");
+  assert.equal(expiryOn("BANKNIFTY", "2024-11-20"), "2024-11-28", "the Wednesday that was a weekly before");
+  assert.equal(expiryOn("BANKNIFTY", "2025-08-01"), "2025-08-28", "last Thursday of August 2025, before the switch");
+  assert.equal(expiryOn("BANKNIFTY", "2025-08-29"), "2025-09-30", "after the August expiry -> last Tuesday of September 2025");
+  assert.equal(expiryOn("BANKNIFTY", "2025-09-01"), "2025-09-30", "switch date -> last Tuesday of September 2025");
 });
 
 test("an expiry on an NSE holiday moves back to the previous trading day", () => {

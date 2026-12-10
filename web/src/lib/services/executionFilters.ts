@@ -6,7 +6,7 @@ export const COLLECTOR_FILTER_VERSION = "exec-v1 (2026-12-02)";
 // First instant (IST midnight, 2026-12-02) covered by the exec-v1 filters. Earlier rows are legacy evidence.
 export const EXEC_V1_EFFECTIVE_FROM = "2026-12-01T18:30:00.000Z";
 
-export const MAX_SPREAD_OF_MID = 0.025;          // (ask - bid) / mid above 2.5% is rejected
+export const MAX_SPREAD_OF_MID = 0.05;           // (ask - bid) / mid above 5% is rejected; shared with the Exec-V1 audit (optionsAudit.ts)
 export const MIN_OI = { index: 10_000, commodity: 1_000 };
 export const MIN_VOLUME = { index: 1_000, commodity: 100 };
 
@@ -37,7 +37,7 @@ export function executionBlockFor(args: {
   const spread = midSpreadPct(args.bid, args.ask);
   if (spread === null) return { code: "SPREAD_WIDE", message: "bid/ask unavailable: cannot verify the spread" };
   if (spread > MAX_SPREAD_OF_MID) {
-    return { code: "SPREAD_WIDE", message: `bid-ask spread ${(spread * 100).toFixed(2)}% of mid exceeds 2.5%` };
+    return { code: "SPREAD_WIDE", message: `bid-ask spread ${(spread * 100).toFixed(2)}% of mid exceeds 5%` };
   }
   const bucket = args.isCommodity ? "commodity" : "index";
   const oi = args.oi ?? 0;

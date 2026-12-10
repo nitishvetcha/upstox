@@ -275,7 +275,7 @@ export function sampleResearchRound(
           side.ltp > 0 &&
           side.oi >= FILTERS.minOi &&
           side.volume >= FILTERS.minVolume &&
-          spreadWithinCeiling(side.bid, side.ask, side.ltp),
+          spreadWithinCeiling(side.bid, side.ask),
         chainLtp: side.ltp,
         chainBid: side.bid,
         chainAsk: side.ask,

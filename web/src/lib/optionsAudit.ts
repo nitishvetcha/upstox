@@ -2,6 +2,7 @@
 import type { OptionRow } from "./types.ts";
 import { bs } from "./services/mock.ts";
 import { FILTERS } from "./engine/opportunityEngine.ts";
+import { MAX_SPREAD_OF_MID, midSpreadPct } from "./services/executionFilters.ts";
 
 export const AUDIT_VERSION_LEGACY = "options-audit-1";
 export const AUDIT_VERSION = "options-audit-1a";
@@ -59,11 +60,10 @@ export interface Sample {
   chainBid?: number | null; chainAsk?: number | null; chainOi?: number; chainVolume?: number; chainDelta?: number | null;
 }
 
-// The spread half of the liquidity flag. A missing, non-finite, zero or crossed bid or ask FAILS: an unknown spread is not a tight one.
-export function spreadWithinCeiling(bid: number | null | undefined, ask: number | null | undefined, ltp: number): boolean {
-  if (typeof bid !== "number" || typeof ask !== "number" || !Number.isFinite(bid) || !Number.isFinite(ask)) return false;
-  if (!(bid > 0) || !(ask >= bid) || !(ltp > 0)) return false;
-  return ((ask - bid) / ltp) * 100 <= FILTERS.maxSpreadPct;
+// The spread half of the liquidity flag, on the execution basis: (ask - bid) / mid <= 5%. A missing, non-finite, zero or crossed bid or ask FAILS.
+export function spreadWithinCeiling(bid: number | null | undefined, ask: number | null | undefined): boolean {
+  const spread = midSpreadPct(bid, ask);
+  return spread !== null && spread <= MAX_SPREAD_OF_MID;
 }
 
 export function sampleRound(rows: OptionRow[], quotes: Map<string, QuoteEntry>, spot: number, expiry: string, fetchedAt: Date, strikesEachSide = 5): Sample[] {
@@ -84,7 +84,7 @@ export function sampleRound(rows: OptionRow[], quotes: Map<string, QuoteEntry>, 
       const chainIv = side.iv && side.iv > 0 ? side.iv : null;
       out.push({
         key: side.instrumentKey, strike: row.strike, type,
-        liquid: side.ltp > 0 && side.oi >= FILTERS.minOi && side.volume >= FILTERS.minVolume && spreadWithinCeiling(side.bid, side.ask, side.ltp),
+        liquid: side.ltp > 0 && side.oi >= FILTERS.minOi && side.volume >= FILTERS.minVolume && spreadWithinCeiling(side.bid, side.ask),
         ageS, live: ageS !== null && ageS <= LIVE_MAX_AGE_S,
         chainLtp: side.ltp, quoteLtp,
         priceDiffPct: quoteLtp !== null && side.ltp > 0 ? Math.abs(side.ltp - quoteLtp) / quoteLtp : null,

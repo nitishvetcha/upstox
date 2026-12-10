@@ -214,13 +214,18 @@ test("every strike sample keeps the chain's bid, ask, ltp, iv, delta, oi and vol
 });
 
 test("missing, zero, non-finite or crossed bid/ask fails the spread gate closed", () => {
-  assert.equal(spreadWithinCeiling(null, 101, 100), false, "bid missing");
-  assert.equal(spreadWithinCeiling(99, undefined, 100), false, "ask missing");
-  assert.equal(spreadWithinCeiling(0, 101, 100), false, "zero bid is no bid");
-  assert.equal(spreadWithinCeiling(Number.NaN, 101, 100), false, "non-finite bid");
-  assert.equal(spreadWithinCeiling(101, 99, 100), false, "crossed market");
-  assert.equal(spreadWithinCeiling(99, 101, 100), true, "2% of LTP is within the 5% ceiling");
-  assert.equal(spreadWithinCeiling(95, 105, 100), false, "10% of LTP is above the 5% ceiling");
+  assert.equal(spreadWithinCeiling(null, 101), false, "bid missing");
+  assert.equal(spreadWithinCeiling(99, undefined), false, "ask missing");
+  assert.equal(spreadWithinCeiling(0, 101), false, "zero bid is no bid");
+  assert.equal(spreadWithinCeiling(Number.NaN, 101), false, "non-finite bid");
+  assert.equal(spreadWithinCeiling(101, 99), false, "crossed market");
+});
+
+test("the spread ceiling is (ask - bid) / mid, 5%", () => {
+  assert.equal(spreadWithinCeiling(99, 101), true, "mid 100, spread 2%: within the 5% ceiling");
+  assert.equal(spreadWithinCeiling(100, 104), true, "mid 102, spread 3.9%: within");
+  assert.equal(spreadWithinCeiling(95, 105), false, "mid 100, spread 10%: above");
+  assert.equal(spreadWithinCeiling(100, 106), false, "mid 103, spread 5.8%: above");
 });
 
 test("a sample with a missing book is not liquid, even when oi and volume pass", () => {
