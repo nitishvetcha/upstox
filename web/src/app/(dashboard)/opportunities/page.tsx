@@ -23,7 +23,7 @@ import { NotificationControl } from "@/components/NotificationControl";
 import { CircuitBreakerBanner } from "@/components/CircuitBreakerBanner";
 import { CopyOrderSlipButton } from "@/components/CopyOrderSlipButton";
 import {
-  maxEntryForNetRr, minutesToSessionCutoff, quoteBadge, sessionCutoffLabel, spreadQuality, MIN_NET_RR,
+  cardMoney, maxEntryForNetRr, minutesToSessionCutoff, quoteBadge, sessionCutoffLabel, spreadQuality, MIN_NET_RR,
 } from "@/lib/options/manualExecution";
 import { OptionPayoffVisualizer } from "@/components/OptionPayoffVisualizer";
 import { PositionSizeCalculator } from "@/components/PositionSizeCalculator";
@@ -607,8 +607,12 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
     : null;
   const liveNow = contract.liveLtp ?? contract.independentQuoteLtp ?? contract.ltp;
   const doNotChase = maxEntry != null && liveNow > maxEntry;
-  const netAtT1 = !isMultiLeg && lotSize != null ? (contract.estimatedValues?.netProfitTarget1PerLot ?? null) : null;
-  const netRiskLot = !isMultiLeg && lotSize != null ? (contract.estimatedValues?.netRiskPerLot ?? null) : null;
+  // One lot size and the card's own entry/stop/T1 for every rupee figure, so the rows reconcile.
+  const money = !isMultiLeg && lotSize != null && costsPerLot != null
+    ? cardMoney({ entry: contract.entry, stop: contract.stop, target1: contract.target1, strike: contract.strike, optionType: contract.optionType, lotSize, costs: costsPerLot })
+    : null;
+  const netAtT1 = money?.netAtT1 ?? null;
+  const netRiskLot = money != null ? -money.netAtStop : null;
   const quote = quoteBadge(contract, now);
   const cutoffMinutes = minutesToSessionCutoff(now, contract.underlying);
   const spreadTier = spreadQuality(contract.spreadPct);
@@ -661,9 +665,9 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
 
       {/* Max loss, capital and breakeven stay visible; the rest of the card sits behind the toggle below. */}
       <div className="mt-2 grid grid-cols-1 gap-1.5 text-xs sm:grid-cols-3">
-        <Kv label="Max loss (1 lot)" value={fmt(contract.maxLoss)} />
-        <Kv label="Capital (1 lot)" value={lotSize != null ? fmt(r2(effectiveCapitalUnit * lotSize)) : "—"} />
-        <Kv label="Breakeven" value={fmt(contract.breakeven)} />
+        <Kv label="Max loss (1 lot)" value={money ? fmt(money.maxLoss) : fmt(contract.maxLoss)} />
+        <Kv label="Capital (1 lot)" value={money ? fmt(money.capital) : lotSize != null ? fmt(r2(effectiveCapitalUnit * lotSize)) : "—"} />
+        <Kv label="Breakeven" value={money ? fmt(money.breakeven) : fmt(contract.breakeven)} />
       </div>
 
       {/* Manual execution panel: visible without expanding. Net rupees are after the 2026 cost schedule and the engine's spread slippage. */}

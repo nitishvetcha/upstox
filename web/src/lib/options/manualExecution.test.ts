@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  maxEntryForNetRr, netAtStop, netAtTarget, minutesToSessionCutoff, quoteAgeSeconds, quoteBadge, spreadQuality, MIN_NET_RR,
+  cardMoney, maxEntryForNetRr, netAtStop, netAtTarget, minutesToSessionCutoff, quoteAgeSeconds, quoteBadge, spreadQuality, MIN_NET_RR,
 } from "./manualExecution.ts";
 
 describe("manual execution numbers", () => {
@@ -27,6 +27,18 @@ describe("manual execution numbers", () => {
   it("returns null for unusable inputs instead of a fake ceiling", () => {
     assert.equal(maxEntryForNetRr({ target1: 30, stop: 10, lotSize: 0, costs: 100 }), null);
     assert.equal(maxEntryForNetRr({ target1: Number.NaN, stop: 10, lotSize: 75, costs: 100 }), null);
+  });
+
+  it("MCX Crude option (lot 100): capital, max loss, breakeven and net rupees reconcile on one lot size", () => {
+    // The 23:15 IST card: entry 3589.5, stop 2333.18, T1 5835.5, lot 100 bbl, round-trip charges 250.
+    const m = cardMoney({ entry: 3589.5, stop: 2333.18, target1: 5835.5, strike: 5500, optionType: "CE", lotSize: 100, costs: 250 });
+    assert.equal(m.capital, 358950);
+    assert.equal(m.maxLoss, 358950); // entry × lot, not the per-unit premium
+    assert.equal(m.breakeven, 5500 + 3589.5 + 2.5); // strike + premium + charges per unit
+    assert.equal(m.netAtT1, (5835.5 - 3589.5) * 100 - 250); // 2,24,350
+    assert.equal(m.netAtStop, Math.round(((2333.18 - 3589.5) * 100 - 250) * 100) / 100); // −1,25,882
+    const pe = cardMoney({ entry: 3589.5, stop: 2333.18, target1: 5835.5, strike: 5500, optionType: "PE", lotSize: 100, costs: 250 });
+    assert.equal(pe.breakeven, 5500 - 3589.5 - 2.5);
   });
 
   it("net rupees at target and stop include round-trip costs", () => {

@@ -17,6 +17,26 @@ export function netAtStop(entry: number, stop: number, lotSize: number, costs: n
 }
 
 /**
+ * The single-leg card's money figures, all from the card's own entry/stop/T1 and one lot size, so they reconcile.
+ * (The pricing model's estimatedValues reprice T1/stop separately and must not be mixed into these rows.)
+ * Breakeven is the per-unit underlying level at expiry: strike ± (premium + round-trip charges per unit).
+ */
+export function cardMoney(input: {
+  entry: number; stop: number; target1: number; strike: number; optionType: "CE" | "PE"; lotSize: number; costs: number;
+}): { capital: number; maxLoss: number; breakeven: number; netAtT1: number; netAtStop: number } {
+  const { entry, stop, target1, strike, optionType, lotSize: L, costs: C } = input;
+  const perUnit = entry + C / L;
+  const r = (v: number) => Math.round(v * 100) / 100;
+  return {
+    capital: r(entry * L),
+    maxLoss: r(entry * L),
+    breakeven: r(optionType === "CE" ? strike + perUnit : strike - perUnit),
+    netAtT1: r(netAtTarget(entry, target1, L, C)),
+    netAtStop: r(netAtStop(entry, stop, L, C)),
+  };
+}
+
+/**
  * Highest entry premium at which net reward / net risk still meets minNetRr, with costs held at the signal's value.
  * Solves (T - E)·L - C = m·((E - S)·L + C) for E. Returns null when no entry above the stop can meet the ratio.
  */
