@@ -30,10 +30,14 @@ import { emaSeries, type DailyBar } from "../../src/lib/stockV2/swingV1.ts";
 import { roundTripDeliveryCharges } from "../../src/lib/stockV2/risk.ts";
 import { ALL_LIQUID_CONSTITUENTS, NIFTY_50 } from "../../src/lib/services/breadthConstituents.generated.ts";
 
-if (process.argv.some((a) => a.startsWith("--oos"))) {
-  console.error("equity-v5-dual-regime: no OOS mode. The 2025–2026 read waits for review of the IS results.");
-  process.exit(1);
-}
+// Modes:
+//   (default)       IN-SAMPLE 2021–2024, arms A, B and C.
+//   --oos-dry-run   the OOS code path on the IN-SAMPLE window (arms A and C), to check it before the read. NOT an OOS read.
+//   --oos           the single pre-registered OOS read, entries 2025-01-01..2026-11-05, arms A and C. Refuses to run twice.
+//                   Pre-set bar per arm (adjusted OOS = without the forced closes on the last bar): net PF >= 1.35,
+//                   >= 40 trades, max MTM drawdown <= 30% of book, still net profitable without the largest winner.
+type RunMode = "IS" | "OOS" | "DRY_RUN";
+const RUN: RunMode = process.argv.includes("--oos") ? "OOS" : process.argv.includes("--oos-dry-run") ? "DRY_RUN" : "IS";
 
 const ROOT = process.cwd();
 const SERIES_DIR = path.join(ROOT, ".research-data", "upstox-daily-universe-verified-2026-11-08", "series");
@@ -43,8 +47,8 @@ const DELIV_FILE = path.join(ROOT, ".research-data", "nse-delivery-daily.json");
 const OUT = path.join(ROOT, ".test-data", "strategy-sprint", "equity-v5");
 
 const WARM_FROM = "2019-06-01"; // EMA200 and the 126-session RS need history before 2021
-const START = "2021-01-01";
-const END = "2024-12-31"; // hard cutoff: nothing after this is loaded
+const START = RUN === "OOS" ? "2025-01-01" : "2021-01-01";
+const END = RUN === "OOS" ? "2026-11-05" : "2024-12-31"; // hard cutoff: nothing after this is loaded (2026-11-05 = last bar)
 const SLOTS = 4;
 const CAP_PER_SLOT = 75_000;
 const BOOK = SLOTS * CAP_PER_SLOT;
@@ -366,6 +370,10 @@ function selfCheck() {
 
 function main() {
   selfCheck();
+  if (RUN === "OOS" && fs.existsSync(path.join(OUT, "oos-summary.json"))) {
+    console.error("equity-v5-dual-regime: the OOS read already ran. It is single-shot and will not run again.");
+    process.exit(1);
+  }
   fs.mkdirSync(OUT, { recursive: true });
   const u = loadUniverse();
   const cal = sessions();
@@ -383,7 +391,8 @@ function main() {
     B: "Arm B: quality large-cap RSI(2) pullback",
     C: "Arm C: combined dual-regime book (A first, then B)",
   };
-  const results = (["A", "B", "C"] as Mode[]).map((m) => ({ m, ...run(m, u, cal, deliv, nrs, breadth, large) }));
+  const results = ((RUN === "IS" ? ["A", "B", "C"] : ["A", "C"]) as Mode[]).map((m) => ({ m, ...run(m, u, cal, deliv, nrs, breadth, large) }));
+  if (RUN !== "IS") return writeOos(results, isDates, LABELS);
 
   const out: string[] = [];
   out.push("# Equity-V5 dual-regime: IN-SAMPLE 2021–2024", "");
@@ -466,3 +475,45 @@ function main() {
 }
 
 main();
+
+// The pre-registered OOS read (or its dry run on the IS window) for arms A and C.
+function writeOos(results: { m: Mode; trades: Trade[]; eq: number[] }[], dates: string[], labels: Record<Mode, string>): void {
+  const yrs = [...new Set(dates.map((d) => d.slice(0, 4)))];
+  const out: string[] = [];
+  const title = RUN === "OOS" ? `OOS read, entries ${START}..${END} (single shot)` : `DRY RUN of the OOS code path on the IN-SAMPLE window ${START}..${END} (NOT an OOS read)`;
+  out.push(`# Equity-V5: ${title}`, "", "Book ₹3,00,000 = 4 x ₹75,000. EQUITY_DELIVERY_COSTS, 0.05% slippage. Adjusted = without the DATA_END forced closes on the last bar.", "");
+  out.push("| Arm | Set | Trades | Win | Net PF | Expectancy R | Net ₹ |", "|---|---|---:|---:|---:|---:|---:|");
+  const summary = results.map(({ m, trades, eq }) => {
+    const adj = trades.filter((t) => t.reason !== "DATA_END");
+    const best = [...adj].sort((a, b) => b.netPnl - a.netPnl)[0];
+    const noBest = best ? adj.filter((t) => t !== best) : adj;
+    const dd = mtmDd(eq, dates);
+    for (const [set, t] of [["all OOS", trades], ["adjusted", adj], ["adjusted, largest winner removed", noBest]] as const) {
+      out.push(`| ${labels[m]} | ${set} | ${t.length} | ${pct(winRate(t))} | ${f(pfOf(t, "netPnl"))} | ${f(mean(t.map((x) => x.netR)), 3)} | ${inr(net(t))} |`);
+    }
+    const checks = [
+      { name: "adjusted net PF >= 1.35", ok: (pfOf(adj, "netPnl") ?? 0) >= 1.35, value: f(pfOf(adj, "netPnl")) },
+      { name: ">= 40 adjusted trades", ok: adj.length >= 40, value: String(adj.length) },
+      { name: "max MTM DD <= 30% of book", ok: dd.dd / BOOK <= 0.30, value: pct(dd.dd / BOOK) },
+      { name: "net profitable without the largest winner", ok: net(noBest) > 0, value: inr(net(noBest)) },
+    ];
+    return { m, trades, adj, best, noBest, dd, checks, pass: checks.every((c) => c.ok) };
+  });
+  out.push("", "## Drawdown and largest winner", "", "| Arm | Max MTM DD ₹ | % of book | % of peak | DD window | Forced closes | Largest winner |", "|---|---:|---:|---:|---|---:|---|");
+  for (const r of summary) {
+    out.push(`| ${labels[r.m]} | ${inr(r.dd.dd)} | ${pct(r.dd.dd / BOOK)} | ${pct(r.dd.dd / r.dd.peakValue)} | ${r.dd.peakDate} → ${r.dd.troughDate} | ${r.trades.length - r.adj.length} | ${r.best ? `${r.best.symbol} ${r.best.entryDate} ₹${inr(r.best.netPnl)}` : "none"} |`);
+  }
+  out.push("", "## By exit year (all OOS trades): net PF / trades / net ₹", "", `| Arm | ${yrs.join(" | ")} |`, `|---|${yrs.map(() => "---:").join("|")}|`);
+  for (const r of summary) out.push(`| ${labels[r.m]} | ${yrs.map((y) => { const t = r.trades.filter((x) => x.exitDate.startsWith(y)); return `${f(pfOf(t, "netPnl"))} / ${t.length} / ${inr(net(t))}`; }).join(" | ")} |`);
+  for (const r of summary) {
+    out.push("", `## Pre-registered bar: ${labels[r.m]}`, "", "| Criterion | Value | Met |", "|---|---:|---|", ...r.checks.map((c) => `| ${c.name} | ${c.value} | ${c.ok ? "yes" : "no"} |`));
+    out.push("", `**Verdict: ${r.pass ? "PASSES the pre-set bar" : "HOLD / DO NOT PROMOTE"}**${RUN === "DRY_RUN" ? " (dry run on IS data: not a verdict)" : ""}`);
+  }
+  const prefix = RUN === "OOS" ? "oos" : "dry-run-oos";
+  fs.writeFileSync(path.join(OUT, `${prefix}-report.md`), out.join("\n"));
+  fs.writeFileSync(path.join(OUT, `${prefix}-summary.json`), JSON.stringify({
+    mode: RUN, window: [START, END], ranAt: new Date().toISOString(),
+    arms: summary.map((r) => ({ arm: r.m, trades: r.trades.length, adjustedTrades: r.adj.length, adjustedNetPf: pfOf(r.adj, "netPnl"), adjustedNet: net(r.adj), netWithoutLargest: net(r.noBest), maxMtmDdPctOfBook: r.dd.dd / BOOK, maxMtmDdPctOfPeak: r.dd.dd / r.dd.peakValue, checks: r.checks, pass: r.pass })),
+  }, null, 1));
+  console.log(out.join("\n"));
+}

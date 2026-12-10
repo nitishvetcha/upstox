@@ -31,15 +31,22 @@ import {
 import { istDate } from "../../src/lib/lab/bars.ts";
 import type { Candle } from "../../src/lib/types.ts";
 
-if (process.argv.some((a) => a.startsWith("--oos"))) {
-  console.error("options-runner-multi: no OOS mode. The 2025–2026 read waits for review of the IS results.");
-  process.exit(1);
-}
-
-const WINDOW = { from: "2022-01-01", to: "2024-12-31" };
+// Modes:
+//   (default)       IN-SAMPLE diagnostics 2022–2024, all underlyings.
+//   --oos-dry-run   the OOS code path on the IN-SAMPLE window (NIFTY + BANKNIFTY), to check it before the read. NOT an OOS read.
+//   --oos           the single pre-registered OOS read, 2025-01-01..2026-11-05, NIFTY + BANKNIFTY only. Refuses to run twice.
+//                   Pre-set bar (pooled): net PF >= 1.25 at 1.0% spread, >= 30 trades, net PF > 1.10 at 2.0% spread.
+type Mode = "IS" | "OOS" | "DRY_RUN";
+const MODE: Mode = process.argv.includes("--oos") ? "OOS" : process.argv.includes("--oos-dry-run") ? "DRY_RUN" : "IS";
+const WINDOW = MODE === "OOS" ? { from: "2025-01-01", to: "2026-11-05" } : { from: "2022-01-01", to: "2024-12-31" };
 const ROOT = process.cwd();
 const HIST = path.join(ROOT, ".data", "history");
 const OUT = path.join(ROOT, ".test-data", "options-runner-multi");
+const OOS_SUMMARY = path.join(OUT, "oos-summary.json");
+if (MODE === "OOS" && fs.existsSync(OOS_SUMMARY)) {
+  console.error(`options-runner-multi: the OOS read already ran (${OOS_SUMMARY}). It is single-shot and will not run again.`);
+  process.exit(1);
+}
 const SPREADS = [0.0035, 0.01, 0.02];
 const BASE = 1; // the 1.0% spread drives the detailed tables
 
@@ -116,7 +123,7 @@ const underlyings: Underlying[] = [];
     name: "BANKNIFTY", group: "INDEX", rule: "monthly, last Thu (2026 rule applied)", bars: bank,
     model: { ...indexModel("BANKNIFTY"), expiry: nseMonthlyExpiryOn }, gaps: [],
   });
-  for (const [symbol, isin] of Object.entries(STOCKS)) {
+  for (const [symbol, isin] of MODE === "IS" ? Object.entries(STOCKS) : []) { // stocks dropped after IS (pooled PF 0.77)
     const bars = loadWindow(`NSE_EQ_${isin}`);
     const closes = sessionCloses(bars);
     underlyings.push({ name: symbol, group: "STOCK", rule: "monthly, last Thu", bars, model: stockModel(symbol, closes), gaps: bigGaps(closes, bars) });
@@ -139,6 +146,7 @@ const pct = (v: number | null) => (v === null ? "n/a" : `${(v * 100).toFixed(1)}
 const num = (v: number | null, d = 2) => (v === null ? "n/a" : v.toFixed(d));
 const exp = (t: OptionTrade[]) => (t.length ? t.reduce((a, x) => a + x.netR, 0) / t.length : null);
 const years = ["2022", "2023", "2024"];
+if (MODE !== "IS") { writeOos(); process.exit(0); }
 
 const out: string[] = [];
 out.push("# Multi-underlying Option Runner: IN-SAMPLE 2022–2024", "");
@@ -214,3 +222,43 @@ fs.writeFileSync(path.join(OUT, "is-summary.json"), JSON.stringify({
   notRun: { SENSEX: "daily bars only", FINNIFTY: "no intraday history", MIDCPNIFTY: "no intraday history" },
 }, null, 1));
 console.log(out.join("\n"));
+
+// The pre-registered OOS read (or its dry run on the IS window): NIFTY, BANKNIFTY and pooled, at every spread, with the verdict.
+function writeOos(): void {
+  const fmt = (v: number | null, d = 2) => (v === null ? "n/a" : v.toFixed(d));
+  const pooledAt = (k: number) => runs.flatMap((r) => r[k]!.trades);
+  const rows: { name: string; at: (k: number) => OptionTrade[] }[] = [
+    ...underlyings.map((u, i) => ({ name: u.name, at: (k: number) => runs[i]![k]!.trades })),
+    { name: "Pooled (NIFTY + BANKNIFTY)", at: pooledAt },
+  ];
+  const yrs = [...new Set(pooledAt(BASE).map((t) => t.date.slice(0, 4)))].sort();
+  const out: string[] = [];
+  const title = MODE === "OOS" ? "OOS read 2025-01-01..2026-11-05 (single shot)" : "DRY RUN of the OOS code path on the IN-SAMPLE window 2022–2024 (NOT an OOS read)";
+  out.push(`# Option Runner: ${title}`, "");
+  out.push("Modelled premiums (Black-Scholes), not market fills. NIFTY weekly (Thu, Tue from 2025-09-01); BANKNIFTY monthly (last Thu, last Tue from 2025-09-01). Holiday shifts from time.ts (its list starts 2025-07). Positions open at the window end are dropped.", "");
+  out.push("| Underlying | Spread | Trades | Win % | Net PF | Gross PF | Expectancy (net R) | Net R | Far-DTE refused |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|");
+  rows.forEach((r, ri) => SPREADS.forEach((sp, k) => {
+    const t = r.at(k), s = summarizeOptionTrades(t);
+    const gated = ri < underlyings.length ? runs[ri]![k]!.gated : runs.reduce((a, x) => a + x[k]!.gated, 0);
+    out.push(`| ${r.name} | ${(sp * 100).toFixed(2)}% | ${s.trades} | ${pct(s.winRate)} | ${fmt(s.pfNet)} | ${fmt(s.pfGross)} | ${fmt(exp(t), 3)} | ${fmt(s.netR)} | ${gated} |`);
+  }));
+  out.push("", `## By year (1.0% spread): net PF / trades`, "", `| Underlying | ${yrs.join(" | ")} |`, `|---|${yrs.map(() => "---:").join("|")}|`);
+  for (const r of rows) out.push(`| ${r.name} | ${yrs.map((y) => { const s = summarizeOptionTrades(r.at(BASE).filter((t) => t.date.startsWith(y))); return `${fmt(s.pfNet)} / ${s.trades}`; }).join(" | ")} |`);
+  const p1 = summarizeOptionTrades(pooledAt(1)), p2 = summarizeOptionTrades(pooledAt(2));
+  const checks = [
+    { name: "pooled net PF >= 1.25 at 1.0% spread", ok: p1.pfNet !== null && p1.pfNet >= 1.25, value: fmt(p1.pfNet) },
+    { name: ">= 30 trades (1.0% spread)", ok: p1.trades >= 30, value: String(p1.trades) },
+    { name: "pooled net PF > 1.10 at 2.0% spread", ok: p2.pfNet !== null && p2.pfNet > 1.10, value: fmt(p2.pfNet) },
+  ];
+  const pass = checks.every((c) => c.ok);
+  out.push("", "## Pre-registered bar (pooled)", "", "| Criterion | Value | Met |", "|---|---:|---|", ...checks.map((c) => `| ${c.name} | ${c.value} | ${c.ok ? "yes" : "no"} |`));
+  out.push("", `**Verdict: ${pass ? "PASSES the pre-set bar" : "HOLD / DO NOT PROMOTE"}**${MODE === "DRY_RUN" ? " (dry run on IS data: not a verdict)" : ""}`);
+  const prefix = MODE === "OOS" ? "oos" : "dry-run-oos";
+  fs.mkdirSync(OUT, { recursive: true });
+  fs.writeFileSync(path.join(OUT, `${prefix}-report.md`), out.join("\n"));
+  fs.writeFileSync(path.join(OUT, `${prefix}-summary.json`), JSON.stringify({
+    mode: MODE, window: WINDOW, ranAt: new Date().toISOString(), checks, pass,
+    rows: rows.map((r) => ({ name: r.name, bySpread: SPREADS.map((sp, k) => ({ spread: sp, ...summarizeOptionTrades(r.at(k)), expectancyR: exp(r.at(k)) })) })),
+  }, null, 1));
+  console.log(out.join("\n"));
+}
