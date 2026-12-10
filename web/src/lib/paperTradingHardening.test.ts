@@ -530,17 +530,15 @@ describe("SIMULATION: opportunity-paper (live runner path) safeguards", () => {
     assert.equal(fs.readFileSync(path.join(d, "popp_broken.json"), "utf8"), '{"id":"broken", ', "... but never modifies it");
   });
 
-  it("repeated collection of the same signal creates exactly one paper trade", async () => {
+  it("repeated collection of a stock signal records nothing: Exec-V1 is options only", async () => {
     const stock = { symbol: "ABC", instrumentKey: "NSE_EQ|ABC", setup: "BREAKOUT", freshness: "LIVE", direction: "BULLISH", entry: 100, stop: 95, target1: 110, target2: 120, ltp: 100, volume: 1, opportunityScore: 70, grade: "A", reasons: [] };
     const stocks = async () => ({ source: "UPSTOX", freshness: "LIVE", topOpportunities: [stock] }) as never;
     const none = async () => ({ spot: 1, topOpportunities: [], rejectedContracts: [], dataQuality: { market: "LIVE" } }) as never;
     const at = new Date("2026-10-06T05:00:00.000Z"); // 10:30 IST, before the 14:30 entry cutoff
     const first = await runLiveOpportunityCollection(none, none, stocks, at);
     const second = await runLiveOpportunityCollection(none, none, stocks, new Date(at.getTime() + 30_000));
-    assert.equal(first.created, 1);
-    assert.equal(second.created, 0);
-    assert.equal(second.duplicates, 1);
-    assert.equal(listPaperOpportunities().length, 1);
+    assert.equal(first.created + second.created, 0);
+    assert.equal(listPaperOpportunities().length, 0);
   });
 });
 

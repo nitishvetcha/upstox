@@ -55,6 +55,15 @@ describe("lab alert formatting", () => {
     assert.equal(labExitKind("CANCELLED"), null);
   });
 
+  it("post-entry manager exits show the peak reached and the R locked at exit", () => {
+    assert.equal(labExitKind("PROFIT_LOCK_EXIT"), "PROFIT_LOCK_EXIT");
+    assert.equal(labExitKind("MOMENTUM_FADE_EXIT"), "MOMENTUM_FADE_EXIT");
+    const text = labExitMessage(trade({ status: "CLOSED", exitReason: "PROFIT_LOCK_EXIT", exitPrice: 125, realizedPnL: 1100, riskAmount: 2000, peakNetR: 1.25 }), "PROFIT_LOCK_EXIT");
+    assert.ok(text.includes("PROFIT_LOCK_EXIT at ₹125.0"));
+    assert.ok(text.includes("Peak reached:</b> +1.25R → <b>locked at exit:</b> +0.55R"), text);
+    assert.ok(!labExitMessage(trade({ status: "CLOSED", exitReason: "TARGET", realizedPnL: 10 }), "TARGET").includes("Peak reached"));
+  });
+
   it("entry alert carries the lab header and every plan field", () => {
     const text = labEntryMessage(trade(), opp, NOW);
     assert.ok(text.startsWith("⚡ <b>STRATEGY LAB · OPTION RUNNER</b>"));

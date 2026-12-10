@@ -111,7 +111,7 @@ export async function evaluateOpenSwingPositions(
   const engine = getPaperTradingEngine();
   const openSwing = engine
     .getTrades()
-    .filter((t) => t.status === "OPEN" && (t.instrumentType === "STOCK" || t.strategy === SWING_PAPER_STRATEGY_KEY));
+    .filter((t) => t.status === "OPEN" && t.strategy === SWING_PAPER_STRATEGY_KEY);
   if (openSwing.length === 0) {
     return { evaluatedOpenCount: 0, closedCount: 0, syncedCount: 0 };
   }

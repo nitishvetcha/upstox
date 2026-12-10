@@ -160,20 +160,12 @@ describe("ST30 — Stock grading with freshness", () => {
 // Unit-level test that non-LIVE stock results are rejected at collection time.
 
 describe("CL30 — Collector rejects non-LIVE stocks", () => {
-  it("CL30-01 collector file guards source AND freshness separately", async () => {
+  it("CL30-01 collector records no stock at all, so no non-LIVE stock can enter (Exec-V1 options only)", async () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
     const src = fs.readFileSync(path.join(process.cwd(), "src/lib/services/liveOpportunityCollector.ts"), "utf8");
-    // Source failure (UNAVAILABLE) always logged; freshness check guards per-candidate
-    assert.ok(src.includes("stockSourceOk"), "collector must check source separately");
-    assert.ok(src.includes("stockFreshnessOk"), "collector must check freshness");
-  });
-
-  it("CL30-02 per-stock freshness check exists in collector", async () => {
-    const fs = await import("node:fs");
-    const path = await import("node:path");
-    const src = fs.readFileSync(path.join(process.cwd(), "src/lib/services/liveOpportunityCollector.ts"), "utf8");
-    assert.ok(src.includes("s.freshness"), "collector must check per-stock freshness before creating paper trade");
+    assert.ok(!src.includes('instrumentType: "STOCK"'), "the Exec-V1 collector never builds a stock opportunity (options only)");
+    assert.ok(!src.includes("fetchStocks()"), "the stock scanner is never called");
   });
 
   it("CL30-03 market-closed guard fires before any stock processing", async () => {

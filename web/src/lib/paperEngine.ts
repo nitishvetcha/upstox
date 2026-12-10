@@ -11,6 +11,7 @@ import type {
 import { validateTransition } from "./paperStateMachine.ts";
 import { isLabProfile, LAB_RULES, labRiskOverride, labTimeExit, profileOf, type StrategyProfile } from "./lab/profiles.ts";
 import { labTrailStop } from "./lab/premium.ts";
+import { elapsedFraction, expectedRemainingMove, managePosition, momentumFor, netBreakevenStop, SESSION_EXIT_MIN, type ManageDecision, type ManageInput } from "./lab/postEntryManager.ts";
 import { runnerGapExit, runnerStop, runnerTimeExit, runnerTrailingActive } from "./lab/runner.ts";
 import { SESSION_OPEN_MIN, SQUARE_OFF_MIN } from "./lab/bars.ts";
 import { stepStockPosition, stockChargeBreakdown, STOCK_MAX_OPEN, type StockBar, type StockPosition } from "./lab/stocks.ts";
@@ -885,7 +886,9 @@ export class PaperTradingEngine {
 
     for (const trade of this.trades) {
       if (trade.status !== "OPEN") continue;
-      if (trade.instrumentType !== "STOCK" && trade.strategy !== "Swing-V1 Mode B") continue;
+      // Swing-V1 only: lab intraday stock trades are stepped on 5m bars by evaluateOpenLabStockTrades, never by these
+      // long-only delivery rules (a SHORT's stop sits above entry, so `low <= stop` would close it at once).
+      if (trade.strategy !== "Swing-V1 Mode B") continue;
 
       const sym = (trade.symbol ?? trade.index).toUpperCase();
       const q = quotesBySymbol[sym];
@@ -1065,6 +1068,7 @@ export class PaperTradingEngine {
       instrumentType: "STOCK",
       symbol: sym,
       strategy: "Lab Stocks Intraday",
+      strategyProfile: "lab-stocks-intraday",
       signalDate: day,
       maxExitDate: day,
       breakevenTrigger: null,
@@ -1408,11 +1412,21 @@ export class PaperTradingEngine {
 
       // Lab trades only: track the peak mark; once armed, the stop moves to entry and trails below the peak. The stop never
       // moves down. exec-v1 never trails.
+      // Any lab stop moved off its initial level sits at least at the net breakeven (entry + round-trip charges + buffer), so a
+      // breakeven exit is not a loss to charges. The post-entry manager (lab/postEntryManager.ts) adds the +0.6R net floor
+      // and decides the profit-lock and momentum-fade exits.
+      let netBreakeven: number | null = null;
+      let manage: ManageDecision | null = null;
       if (isLabProfile(trade.strategyProfile)) {
         trade.peakPrice = Math.max(trade.peakPrice ?? trade.entryPrice, trade.currentPrice ?? trade.entryPrice);
         const rules = LAB_RULES[trade.strategyProfile];
+        const roundTrip = tradeCostsFor(trade.legs, trade.quantity, (l) => l.entryFillPrice, this.costsFor(trade.index)).totalCosts;
+        netBreakeven = netBreakevenStop(trade.entryPrice, roundTrip, trade.quantity, riskConfig.optionSlippagePercent / 100);
         const trailed = rules.runner ? runnerStop(trade.entryPrice, trade.peakPrice, rules) : labTrailStop(trade.entryPrice, trade.peakPrice, rules);
-        if (trailed !== null && trailed > trade.stopLoss) trade.stopLoss = trailed;
+        if (trailed !== null && Math.max(trailed, netBreakeven) > trade.stopLoss) trade.stopLoss = Math.max(trailed, netBreakeven);
+        manage = this.manageLabTrade(trade, legQuotes[0] ?? null, netBreakeven, !rules.runner, now);
+        trade.peakNetR = manage.peakNetR;
+        if (manage.stopFloor !== null && manage.stopFloor > trade.stopLoss) trade.stopLoss = manage.stopFloor;
       }
 
       // Options runner, Day 2+: an adverse gap at the open exits there, not after the stop has to catch a collapse (runner.ts).
@@ -1440,7 +1454,7 @@ export class PaperTradingEngine {
         }
         // A lab stop that moved above its initial level exits as a trailing or breakeven stop.
         const movedStop = isLabProfile(trade.strategyProfile) && trade.stopLoss >= trade.entryPrice;
-        const label = !movedStop ? undefined : trade.stopLoss > trade.entryPrice ? "TRAILING_SL" : "BREAKEVEN_STOP";
+        const label = !movedStop ? undefined : trade.stopLoss > (netBreakeven ?? trade.entryPrice) ? "TRAILING_SL" : "BREAKEVEN_STOP";
         this.closeTrade(trade, "STOPPED_OUT", snapshot, now, riskConfig, false, label);
         updated.push(trade);
         continue;
@@ -1452,6 +1466,17 @@ export class PaperTradingEngine {
       if (hitTarget1) {
         trade.targetReached = 1;
         this.closeTrade(trade, "TARGET_HIT", snapshot, now, riskConfig, false);
+        updated.push(trade);
+        continue;
+      }
+
+      // Post-entry manager exits (lab only, never on a stale mark): after the stop and target, before the time exits.
+      if (manage && manage.action !== "HOLD" && !staleStopMark) {
+        this.events.push({
+          timestamp: now.toISOString(), tradeId: trade.id, event: "PAPER_TARGET_CHECK", marketDataTimestamp: trade.marketDataTimestamp,
+          price: trade.currentPrice, reason: `${manage.action}: ${manage.detail}`, details: { peakNetR: manage.peakNetR },
+        });
+        this.closeTrade(trade, "CLOSED", snapshot, now, riskConfig, false, manage.action);
         updated.push(trade);
         continue;
       }
@@ -1479,6 +1504,26 @@ export class PaperTradingEngine {
       }
     }
     return { ok: true, trades: updated };
+  }
+
+  // Inputs for the post-entry manager from the current mark: net R, 5m momentum, and (lanes with a fixed intraday T1) the
+  // underlying move T1 still needs, through the option delta, against the expected move left until 15:15 IST.
+  private manageLabTrade(trade: PaperTrade, quote: Quote | null, netBreakeven: number, fixedIntradayT1: boolean, now: Date): ManageDecision {
+    const leg = trade.legs[0];
+    const direction = trade.labRunner?.direction ?? (leg?.type === "PE" ? "SHORT" : "LONG");
+    const netR = trade.riskAmount > 0 && trade.unrealizedPnL !== null ? trade.unrealizedPnL / trade.riskAmount : null;
+    const momentum = momentumFor(String(trade.index), now);
+    let t1: ManageInput["t1"] = null;
+    if (fixedIntradayT1 && trade.entryTimestamp) {
+      const delta = quote?.delta != null && Math.abs(quote.delta) >= 0.05 ? Math.abs(quote.delta) : null;
+      const left = SESSION_EXIT_MIN - istMinutes(now).minutes;
+      t1 = {
+        requiredMove: delta !== null && trade.currentPrice !== null ? Math.max(0, trade.target1 - trade.currentPrice) / delta : null,
+        expectedRemainingMove: momentum?.atr ? expectedRemainingMove(momentum.atr, left) : null,
+        elapsedFraction: elapsedFraction(new Date(trade.entryTimestamp), now),
+      };
+    }
+    return managePosition({ direction, netR, peakNetR: trade.peakNetR ?? null, netBreakeven, momentum, t1 });
   }
 
   /**

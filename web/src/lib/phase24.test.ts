@@ -288,34 +288,28 @@ describe("LC24 — Live collection", () => {
     assert.equal(listPaperOpportunities().length, countBefore);
   });
 
-  it("LC24-06: stock opportunity from UPSTOX source creates paper trade", async () => {
-    const stockOpp = {
-      rank: 1, symbol: "RELIANCE", name: "Reliance Industries", instrumentKey: `NSE_EQ|RELIANCE_${Date.now()}`,
-      ltp: 2500, open: 2480, high: 2520, low: 2475, previousClose: 2460, change: 40, changePercent: 1.6,
-      volume: 500000, freshness: "LIVE", opportunityScore: 65, setup: "MOMENTUM_LONG" as const,
-      direction: "BULLISH" as const, entry: 2500, entryLow: 2500, entryHigh: 2510,
-      stop: 2470, target1: 2545, target2: 2580, rr: 1.5,
-      relativeStrength: 1.8, rangePosition: 0.9, reasons: ["Breakout"], invalidation: "<2470", grade: "B" as const,
-    } satisfies import("./engine/stockOpportunityEngine.ts").StockOpportunity;
+  it("LC24-06: Exec-V1 never records a stock opportunity, even from a LIVE UPSTOX source (options only since 2026-12-10)", async () => {
+    let stockFetched = false;
+    const stocksBefore = listPaperOpportunities().filter((o) => o.instrumentType === "STOCK").length;
     const r = await runLiveOpportunityCollection(
       async () => makeOptionsResult({ topOpportunities: [] }),
       async () => makeOptionsResult({ topOpportunities: [] }),
-      async () => makeStockResult({ topOpportunities: [stockOpp] }),
+      async () => { stockFetched = true; return makeStockResult(); },
       openNow,
     );
-    assert.ok(r.stockCount >= 1, "should count stock opportunities");
+    assert.equal(r.stockCount, 0);
+    assert.equal(stockFetched, false, "the stock scanner is not called by the Exec-V1 collector");
+    assert.equal(listPaperOpportunities().filter((o) => o.instrumentType === "STOCK").length, stocksBefore);
   });
-
-  it("LC24-07: non-UPSTOX stock source → rejected", async () => {
+  it("LC24-07: a failing stock source no longer affects Exec-V1 collection", async () => {
     const r = await runLiveOpportunityCollection(
       async () => makeOptionsResult({ topOpportunities: [] }),
       async () => makeOptionsResult({ topOpportunities: [] }),
       async () => makeStockResult({ source: "UNAVAILABLE" }),
       openNow,
     );
-    assert.ok(r.errors.some((e) => e.includes("Stocks")));
+    assert.ok(!r.errors.some((e) => e.includes("Stocks")));
   });
-
   it("LC24-08: API failure in one underlying does not stop the other", async () => {
     let called = false;
     const r = await runLiveOpportunityCollection(
@@ -669,42 +663,17 @@ describe("SA24 — Safety Phase 24", () => {
     assert.equal(getPaperOpportunity(fixtureOpp.id)?.status, "OPEN");
   });
 
-  it("DEC4-01: collector prevents opening concurrent positions for the same stock symbol", async () => {
-    const stock1 = {
-      rank: 1, symbol: "TATASTEEL", name: "Tata Steel", instrumentKey: "NSE_EQ|TATASTEEL_1",
-      ltp: 150, open: 148, high: 152, low: 147, previousClose: 146, change: 4, changePercent: 2.7,
-      volume: 1000000, freshness: "LIVE", opportunityScore: 70, setup: "MOMENTUM_LONG" as const,
-      direction: "BULLISH" as const, entry: 150, entryLow: 150, entryHigh: 151,
-      stop: 145, target1: 158, target2: 165, rr: 1.6,
-      relativeStrength: 1.5, rangePosition: 0.8, reasons: ["Volume Breakout"], invalidation: "<145", grade: "B" as const,
-    } satisfies import("./engine/stockOpportunityEngine.ts").StockOpportunity;
-
-    const r1 = await runLiveOpportunityCollection(
-      async () => makeOptionsResult({ topOpportunities: [] }),
-      async () => makeOptionsResult({ topOpportunities: [] }),
-      async () => makeStockResult({ topOpportunities: [stock1] }),
-      openNow,
-    );
-    assert.equal(r1.created, 1);
-    assert.equal(r1.duplicates, 0);
-
-    // Second opportunity on same symbol with different entry/targets (different identityKey)
-    const stock2 = {
-      ...stock1,
-      entry: 152,
-      stop: 146,
-      target1: 160,
-      target2: 168,
-      setup: "BREAKOUT" as const,
-    } satisfies import("./engine/stockOpportunityEngine.ts").StockOpportunity;
-
-    const r2 = await runLiveOpportunityCollection(
-      async () => makeOptionsResult({ topOpportunities: [] }),
-      async () => makeOptionsResult({ topOpportunities: [] }),
-      async () => makeStockResult({ topOpportunities: [stock2] }),
-      openNow,
-    );
-    assert.equal(r2.created, 0);
-    assert.equal(r2.duplicates, 1, "should be rejected as duplicate concurrent position on TATASTEEL");
+  it("DEC4-01: repeated stock signals never open Exec-V1 stock positions", async () => {
+    const stocksBefore = listPaperOpportunities().filter((o) => o.instrumentType === "STOCK").length;
+    for (let i = 0; i < 2; i++) {
+      const r = await runLiveOpportunityCollection(
+        async () => makeOptionsResult({ topOpportunities: [] }),
+        async () => makeOptionsResult({ topOpportunities: [] }),
+        async () => makeStockResult(),
+        openNow,
+      );
+      assert.equal(r.created, 0);
+    }
+    assert.equal(listPaperOpportunities().filter((o) => o.instrumentType === "STOCK").length, stocksBefore);
   });
 });

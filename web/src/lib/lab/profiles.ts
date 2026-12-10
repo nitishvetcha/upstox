@@ -257,8 +257,15 @@ export interface LabOpportunityMeta {
   scoreBreakdown?: ScoreBreakdown;    // the five conviction parts; the opportunity's score and grade sum them
 }
 
-export function profileOf(record: { strategyProfile?: StrategyProfile | null }): StrategyProfile {
-  return record.strategyProfile ?? "exec-v1";
+// Ledger trades opened by openLabStockTrade before 2026-12-10 carry no profile: their strategy names the lane.
+export function profileOf(record: { strategyProfile?: StrategyProfile | null; strategy?: string | null }): StrategyProfile {
+  return record.strategyProfile ?? (record.strategy === "Lab Stocks Intraday" ? "lab-stocks-intraday" : "exec-v1");
+}
+
+// Exec-V1 is verified index and commodity options only. Cash equity records without a lab profile (the stock-engine
+// opportunities and the Swing-V1 Mode B ₹10k delivery trades) belong to no Exec-V1 view or readiness count.
+export function isExecV1Record(record: { strategyProfile?: StrategyProfile | null; strategy?: string | null; instrumentType?: string | null }): boolean {
+  return profileOf(record) === "exec-v1" && record.instrumentType !== "STOCK" && record.strategy !== "Swing-V1 Mode B";
 }
 
 export function labRiskOverride(

@@ -22,8 +22,7 @@ import {
   type OptionsOpportunityResult,
 } from "../engine/opportunityEngine.ts";
 import { COMMODITIES, getUnderlyingInstrument, isCommodityId } from "./instrumentRegistry.ts";
-import { STOCK_OPPORTUNITY_VERSION } from "../engine/stockOpportunityEngine.ts";
-import type { StockOpportunity, StockOpportunityResult } from "../engine/stockOpportunityEngine.ts";
+import type { StockOpportunityResult } from "../engine/stockOpportunityEngine.ts";
 import { commodityMarketStatus, tradeFreshnessOf } from "../time.ts";
 import { pruneRunFiles } from "./runLogRetention.ts";
 
@@ -220,45 +219,6 @@ function optionToPaper(
   });
 }
 
-// ── Stock opportunity → PaperOpportunity ─────────────────────────────────────
-
-function stockToPaper(s: StockOpportunity): PaperOpportunity {
-  return createPaperOpportunity({
-    instrumentType: "STOCK",
-    underlying: s.symbol,
-    symbol: s.symbol,
-    instrumentKey: s.instrumentKey,
-    optionType: null,
-    strike: null,
-    expiry: null,
-    strategyType: String(s.setup),
-    direction: s.direction,
-    entry: s.entry,
-    stop: s.stop,
-    target1: s.target1,
-    target2: s.target2,
-    spotAtEntry: s.ltp,
-    iv: null,
-    delta: null,
-    oi: null,
-    volume: s.volume,
-    spread: null,
-    score: s.opportunityScore,
-    confidence: 70,
-    grade: s.grade,
-    signalAgreement: 0,
-    // Sector trend is the only verified cross-sectional regime currently
-    // produced by the stock scanner. Do not label raw source provenance as a
-    // market regime: that would invalidate evidence diversity checks.
-    regime: s.sectorTrend ?? "UNCLASSIFIED",
-    eventRisk: null,
-    reasons: s.reasons,
-    reasonCodes: [],
-    strategyVersion: STOCK_OPPORTUNITY_VERSION,
-    source: "LIVE",
-    provenance: "LIVE_COLLECTOR",
-  });
-}
 
 // ── Collection result ─────────────────────────────────────────────────────────
 
@@ -323,7 +283,7 @@ function collectOptionCandidates(r: OptionsOpportunityResult): ContractOpportuni
 export async function runLiveOpportunityCollection(
   fetchNifty: () => Promise<OptionsOpportunityResult>,
   fetchBankNifty: () => Promise<OptionsOpportunityResult>,
-  fetchStocks: () => Promise<StockOpportunityResult>,
+  _fetchStocks: () => Promise<StockOpportunityResult>, // kept for callers: Exec-V1 no longer records stocks (see Stocks below)
   now = new Date(),
   options?: {
     forceMarketOpen?: boolean;
@@ -388,9 +348,6 @@ export async function runLiveOpportunityCollection(
   const existing = listPaperOpportunities();
   const openOpps = existing.filter((o) => o.status === "OPEN");
   const openKeys = new Set(openOpps.map(buildIdentityKey));
-  const openStockSymbols = new Set(
-    openOpps.filter((o) => o.instrumentType === "STOCK" && o.symbol).map((o) => o.symbol!)
-  );
   const existingKeys = new Set(existing.map(buildIdentityKey));
 
   const result: CollectionResult = {
@@ -562,56 +519,8 @@ export async function runLiveOpportunityCollection(
   }
 
   // ── Stocks ───────────────────────────────────────────────────────────────
-  if (equityEntryOpen) try {
-    const stockResult = await fetchStocks();
-    result.generated += stockResult.topOpportunities.length;
-
-    if ((stockResult.source as string) === "MOCK") hasMock = true;
-    const stockSourceOk = stockResult.source === "UPSTOX";
-    const stockFreshnessOk = stockResult.freshness === "LIVE";
-    if (stockSourceOk && stockFreshnessOk) hasLive = true;
-
-    if (!stockSourceOk) {
-      // Source failure always reported — something went wrong fetching
-      result.rejected += stockResult.topOpportunities.length;
-      result.errors.push(`Stocks: non-LIVE source (${stockResult.source})`);
-    } else if (!stockFreshnessOk && stockResult.topOpportunities.length > 0) {
-      // Freshness failure only matters when there are candidates to block
-      result.rejected += stockResult.topOpportunities.length;
-      result.errors.push(`Stocks: non-LIVE freshness (${stockResult.freshness})`);
-    } else {
-      for (const s of stockResult.topOpportunities) {
-        // Per-stock freshness: only LIVE quotes enter paper store
-        if (s.freshness !== "LIVE") {
-          result.rejected++;
-          result.errors.push(`Stock ${s.symbol}: non-LIVE freshness (${s.freshness})`);
-          continue;
-        }
-        result.accepted++;
-        // Portfolio exposure policy (Decision 4): prevent duplicate concurrent positions on the same stock
-        if (openStockSymbols.has(s.symbol)) {
-          result.duplicates++;
-          continue;
-        }
-        let paper: PaperOpportunity;
-        try { paper = stockToPaper(s); }
-        catch (e) { result.rejected++; result.errors.push(`Stock ${s.symbol}: ${(e as Error).message}`); continue; }
-        const key = buildIdentityKey(paper);
-        if (openKeys.has(key) || existingKeys.has(key)) {
-          result.duplicates++;
-          continue;
-        }
-        savePaperOpportunity(paper);
-        openKeys.add(key);
-        openStockSymbols.add(s.symbol);
-        existingKeys.add(key);
-        result.created++;
-        result.stockCount++;
-      }
-    }
-  } catch (e) {
-    result.errors.push(`Stocks: ${(e as Error).message}`);
-  }
+  // Exec-V1 is verified options only (2026-12-10): the stock scanner no longer records cash-equity opportunities here.
+  // Equities are paper-traded only by their own lanes (Lab Stocks Intraday, Swing-V1 research), each with its own profile.
 
   // Provenance resolution: never default to LIVE unless verified
   if (hasAuthExpired) {

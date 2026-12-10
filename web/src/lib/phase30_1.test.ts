@@ -171,19 +171,14 @@ describe("GS30 — Stock grade with missing LTT", () => {
 // ── PC30: Paper collector rejects missing-LTT stocks ─────────────────────────
 
 describe("PC30 — Paper collector cannot accept STALE/missing-LTT candidates", () => {
-  it("PC30-01 collector per-stock check blocks freshness !== LIVE", async () => {
+  it("PC30-01 collector writes no stock candidate to the paper store (Exec-V1 options only)", async () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
     const src = fs.readFileSync(path.join(process.cwd(), "src/lib/services/liveOpportunityCollector.ts"), "utf8");
-    assert.ok(src.includes('s.freshness !== "LIVE"'), "collector must gate per-stock freshness before paper store write");
+    assert.ok(!src.includes('instrumentType: "STOCK"'), "the Exec-V1 collector never builds a stock opportunity (options only)");
+    assert.ok(!src.includes("fetchStocks()"), "the stock scanner is never called");
   });
 
-  it("PC30-02 collector result-level freshness check blocks STALE result", async () => {
-    const fs = await import("node:fs");
-    const path = await import("node:path");
-    const src = fs.readFileSync(path.join(process.cwd(), "src/lib/services/liveOpportunityCollector.ts"), "utf8");
-    assert.ok(src.includes('stockFreshnessOk'), "collector must check result-level freshness");
-  });
 });
 
 // ── EP30: Options engine: missing LTT → dataQuality not LIVE → REJECT ────────

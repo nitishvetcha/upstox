@@ -19,13 +19,14 @@ export const LAB_ALERT_FRESH_MS = 30 * 60_000;
 export const LAB_DIGEST_FROM_MIN = 15 * 60 + 32;
 const LAB_DIGEST_TO_MIN = 16 * 60; // a process that starts later skips the day rather than send a stale digest
 
-export type LabExitKind = "TARGET" | "TRAIL_STOP" | "STOP" | "EOD_EXIT";
+export type LabExitKind = "TARGET" | "TRAIL_STOP" | "STOP" | "EOD_EXIT" | "PROFIT_LOCK_EXIT" | "MOMENTUM_FADE_EXIT";
 const CLOSED = new Set(["TARGET_HIT", "STOPPED_OUT", "EXPIRED", "CLOSED", "SETTLEMENT_PENDING", "SETTLED_VERIFIED", "SETTLEMENT_UNVERIFIED"]);
 
 // Ledger exit reason → the four alert kinds. Manual closes and cancellations are not announced.
 export function labExitKind(reason: PaperTrade["exitReason"]): LabExitKind | null {
   switch (reason) {
     case "TARGET": return "TARGET";
+    case "PROFIT_LOCK_EXIT": case "MOMENTUM_FADE_EXIT": return reason;
     case "TRAILING_SL": case "BREAKEVEN_STOP": return "TRAIL_STOP";
     case "STOP_LOSS": case "OVERNIGHT_GAP_EXIT": return "STOP";
     case "EOD_SQUARE_OFF": case "EXPIRY": case "SETTLEMENT": case "TIME_EXIT_45M": case "TIME_EXIT_25M": case "TIME_EXIT_8M":
@@ -74,7 +75,8 @@ export function labExitMessage(trade: PaperTrade, kind: LabExitKind): string {
     `<b>Contract:</b> ${escapeTelegramHtml(contractOf(trade))}`,
     `<b>Exit:</b> ${kind}${trade.exitPrice !== null ? ` at ${rs(trade.exitPrice)}` : ""} (entry ${rs(trade.entryPrice)})`,
     `<b>Net R:</b> ${fmtR(labNetR(trade))} | <b>Net ₹:</b> ${signedRupees(net)} <i>(after charges)</i>`,
-  ].join("\n");
+    kind === "PROFIT_LOCK_EXIT" || kind === "MOMENTUM_FADE_EXIT" ? `<b>Peak reached:</b> ${fmtR(trade.peakNetR ?? null)} → <b>locked at exit:</b> ${fmtR(labNetR(trade))}` : "",
+  ].filter(Boolean).join("\n");
 }
 
 export interface LabDigestInput {

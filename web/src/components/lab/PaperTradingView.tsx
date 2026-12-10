@@ -35,6 +35,8 @@ const EXIT_TONE: Record<ExitReason, string> = {
   TIME_EXIT_EXPIRY: "border-amber-500/40 bg-amber-500/10 text-amber-300",
   TIME_EXIT_3D: "border-amber-500/40 bg-amber-500/10 text-amber-300",
   OVERNIGHT_GAP_EXIT: "border-rose-500/40 bg-rose-500/10 text-rose-300",
+  PROFIT_LOCK_EXIT: "border-violet-500/40 bg-violet-500/10 text-violet-300",
+  MOMENTUM_FADE_EXIT: "border-orange-500/40 bg-orange-500/10 text-orange-300",
   TIME_EXIT_25M: "border-amber-500/40 bg-amber-500/10 text-amber-300",
   TIME_EXIT_45M: "border-amber-500/40 bg-amber-500/10 text-amber-300",
   EOD_SQUARE_OFF: "border-sky-500/40 bg-sky-500/10 text-sky-300",
@@ -44,17 +46,25 @@ const EXIT_TONE: Record<ExitReason, string> = {
   CANCELLED: "border-zinc-600 bg-zinc-800 text-zinc-300",
 };
 
-function ExitTag({ reason }: { reason: ExitReason | null }) {
+// Post-entry manager exits also show the peak net R the trade reached before it was closed.
+function ExitTag({ reason, peakNetR }: { reason: ExitReason | null; peakNetR?: number | null }) {
   if (!reason) return <span className="text-zinc-500">—</span>;
+  const managed = (reason === "PROFIT_LOCK_EXIT" || reason === "MOMENTUM_FADE_EXIT") && peakNetR != null;
   return (
     <span className={`inline-flex items-center whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] font-semibold tracking-wide ${EXIT_TONE[reason] ?? EXIT_TONE.CANCELLED}`}>
       {reason.replace(/_/g, " ")}
+      {managed ? ` · peak ${peakNetR >= 0 ? "+" : ""}${peakNetR.toFixed(2)}R` : ""}
     </span>
   );
 }
 
+const isSwingTrade = (t: PaperTrade) => t.strategy === "Swing-V1 Mode B";
+
 function ProfileTag({ trade }: { trade: PaperTrade }) {
   const profile = profileOf(trade);
+  if (isSwingTrade(trade)) {
+    return <span className="whitespace-nowrap rounded border border-zinc-700 bg-zinc-800 px-1.5 py-0.5 text-[11px] font-semibold text-zinc-400">Swing-V1 · research</span>;
+  }
   if (!isLabProfile(profile)) {
     return <span className="whitespace-nowrap rounded border border-zinc-700 bg-zinc-800 px-1.5 py-0.5 text-[11px] font-semibold text-zinc-300">Exec-V1</span>;
   }
@@ -192,7 +202,7 @@ export function PaperTradingView({ title, filter }: { title: string; filter: Pro
                     </td>
                     <td className="p-2 text-right font-mono text-zinc-200">{numText(t.entryPrice)}</td>
                     <td className="p-2 text-right font-mono text-zinc-200">{numText(t.exitPrice)}</td>
-                    <td className="p-2"><ExitTag reason={t.exitReason} /></td>
+                    <td className="p-2"><ExitTag reason={t.exitReason} peakNetR={t.peakNetR} /></td>
                     <td className={`p-2 text-right font-mono font-semibold ${pnlTone(t.realizedPnL)}`}>{pnlText(t.realizedPnL)}</td>
                   </tr>
                 ))}

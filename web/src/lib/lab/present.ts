@@ -6,7 +6,7 @@ import { istMinute, runningVwap } from "./bars.ts";
 import { ENTRY_CUTOFF_MIN } from "./candle5m.ts";
 import { PULLBACK_TO_MIN as PULLBACK_ENTRY_CUTOFF_MIN } from "./pullback5m.ts";
 import {
-  isLabProfile, LAB_PER_TRADE_RISK, LAB_RULES, LAB_SINGLE_LOT_RISK, profileOf,
+  isExecV1Record, isLabProfile, LAB_PER_TRADE_RISK, LAB_RULES, LAB_SINGLE_LOT_RISK, profileOf,
   type LabPatternName, type LabProfile, type LabSizing, type StrategyProfile,
 } from "./profiles.ts";
 import type { ScoreBreakdown } from "./scoring.ts";
@@ -134,7 +134,8 @@ export function parseProfileFilter(raw: string | string[] | undefined, fallback:
   return PROFILE_FILTERS.some((f) => f.value === value) ? (value as ProfileFilter) : fallback;
 }
 
-export function matchesProfileFilter(record: { strategyProfile?: StrategyProfile | null }, filter: ProfileFilter): boolean {
+export function matchesProfileFilter(record: { strategyProfile?: StrategyProfile | null; strategy?: string | null; instrumentType?: string | null }, filter: ProfileFilter): boolean {
+  if (filter === "exec-v1") return isExecV1Record(record);
   return filter === "all" || profileOf(record) === filter;
 }
 

@@ -5,7 +5,7 @@ import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { createPaperOpportunity } from "../services/paperOpportunityMonitor.ts";
 import { midSpreadPct } from "../services/executionFilters.ts";
 import { r2 } from "../paperMath.ts";
-import { averageVolume, completedBars, istDate, SESSION_OPEN_MIN, sessionIndicators, type DailyContext } from "./bars.ts";
+import { averageVolume, completedBars, istDate, runningVwap, SESSION_OPEN_MIN, sessionIndicators, type DailyContext } from "./bars.ts";
 import { istMinutes, istToday } from "../time.ts";
 import { scoreAtCreation } from "./scoring.ts";
 import { emptyCandleGates, scanCandle5m } from "./candle5m.ts";
@@ -18,6 +18,7 @@ import {
   isLiveLabProfile, LAB_PER_TRADE_RISK, LAB_PROFILES, LAB_RULES, LAB_SINGLE_LOT_RISK, labFallbackLotSize, labRiskOverride, labSignalMaxAgeMs, targetRFor,
   type LabOpportunityMeta, type LabProfile, type LabSignal,
 } from "./profiles.ts";
+import { recordMomentum } from "./postEntryManager.ts";
 import { noteSpreadBlock, recordLabBarReadiness, recordLabScan, type LabBarReadiness, type LabLatestCheck } from "./scanStatus.ts";
 
 export const LAB_LIVE_INDEXES: UnderlyingId[] = ["nifty", "banknifty", "finnifty", "midcpnifty", "sensex"];
@@ -58,7 +59,8 @@ export function pickLabStrike(snapshot: Snapshot, profile: LabProfile, direction
   const nearestWithin = (limit: number) => costs.find((c) => c.cost !== null && c.cost <= limit)?.row ?? null;
   return nearestWithin(LAB_PER_TRADE_RISK) ?? nearestWithin(LAB_SINGLE_LOT_RISK) ?? atm;
 }
-export const LAB_STRATEGY_VERSION = "lab/v2 (2026-12-05)";
+// v3: lab exits gain the net-breakeven floor and the post-entry manager (postEntryManager.ts).
+export const LAB_STRATEGY_VERSION = "lab/v3 (2026-12-10)";
 // Bars kept on each opportunity for the journal chart: one full session of 5-minute bars is 75.
 const CHART_BARS = 80;
 
@@ -152,6 +154,8 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
         const avgVolume = averageVolume(session, lastIndex, VOLUME_LOOKBACK[profile], 1);
         const ema9 = indicators.ema9[lastIndex] ?? null;
         const ema21 = indicators.ema21[lastIndex] ?? null;
+        // 5m momentum for the post-entry manager, which the paper engine reads when it evaluates open lab trades.
+        recordMomentum(index, { at: last.timestamp, close: last.close, vwap: runningVwap(session, lastIndex), ema9, ema21, atr: indicators.atr[lastIndex] ?? null });
         const atLast = signals.find((s) => s.signalTime === last.timestamp);
         const latest: LabLatestCheck = {
           barTime: istHHMM(last.timestamp),

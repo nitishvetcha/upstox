@@ -4,12 +4,11 @@
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 import { classifyPopulation } from "../services/readinessPopulation.ts";
-import { LAB_PROFILES, LAB_RULES, labRuleSummary, profileOf, type LabProfile, type StrategyProfile } from "./profiles.ts";
+import { isExecV1Record, LAB_PROFILES, LAB_RULES, labRuleSummary, profileOf, type LabProfile, type StrategyProfile } from "./profiles.ts";
 
-// The exec-v1 population: every record without a lab profile. Every exec-v1 readiness caller uses this filter.
+// The exec-v1 population: option records without a lab profile (isExecV1Record). Every exec-v1 readiness caller uses this filter.
 export function execV1Records(opportunities: PaperOpportunity[], trades: PaperTrade[]): { opportunities: PaperOpportunity[]; trades: PaperTrade[] } {
-  const isExec = (record: { strategyProfile?: StrategyProfile | null }) => profileOf(record) === "exec-v1";
-  return { opportunities: opportunities.filter(isExec), trades: trades.filter(isExec) };
+  return { opportunities: opportunities.filter(isExecV1Record), trades: trades.filter(isExecV1Record) };
 }
 
 export interface LabComparisonRow {
