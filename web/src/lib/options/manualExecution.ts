@@ -54,6 +54,27 @@ export function quoteAgeSeconds(lastTradeTime: string | null | undefined, now: D
 }
 
 /** Human label for the square-off the card counts down to. */
+// The card's quote badge. Quote freshness is when the bid/ask response arrived (the page's live quote, else the scan's
+// contract quote), not when the contract last traded: a quiet contract with a live two-sided book is not stale. It still
+// fails closed: a response older than QUOTE_STALE_SECONDS, or one without both bid and ask, is STALE. The last print's age
+// is shown alongside for information.
+export interface QuoteBadge { text: string; stale: boolean; known: boolean }
+export function quoteBadge(
+  c: { liveLtpAt?: string | null; liveBid?: number | null; liveAsk?: number | null; liveLastTradeTime?: string | null; quoteResponseTime?: string | null; bid?: number | null; ask?: number | null; lastTradeTime?: string | null },
+  now: Date,
+): QuoteBadge {
+  const live = c.liveLtpAt != null;
+  const age = quoteAgeSeconds(live ? c.liveLtpAt : c.quoteResponseTime, now);
+  const bid = live ? c.liveBid : c.bid;
+  const ask = live ? c.liveAsk : c.ask;
+  const lastPrint = quoteAgeSeconds(live ? c.liveLastTradeTime ?? c.lastTradeTime : c.lastTradeTime, now);
+  const print = lastPrint == null ? "" : ` · last trade ${lastPrint < 120 ? `${Math.round(lastPrint)}s` : `${Math.round(lastPrint / 60)}m`} ago`;
+  if (age == null) return { text: "Quote age unknown", stale: true, known: false };
+  if (!(bid != null && bid > 0 && ask != null && ask > 0)) return { text: `Quote STALE: no two-sided bid/ask${print}`, stale: true, known: true };
+  if (age > QUOTE_STALE_SECONDS) return { text: `Quote: ${Math.round(age)}s ago (STALE)${print}`, stale: true, known: true };
+  return { text: `Quote: ${Math.round(age)}s ago${print}`, stale: false, known: true };
+}
+
 export function sessionCutoffLabel(underlying: string): string {
   return COMMODITY_UNDERLYINGS.has(underlying.toUpperCase()) ? "23:15 IST" : "15:15 IST";
 }

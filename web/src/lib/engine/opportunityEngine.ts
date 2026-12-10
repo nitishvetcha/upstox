@@ -138,9 +138,14 @@ export interface ContractOpportunity {
   independentQuoteLtp?: number | null;
   ltpDiscrepancy?: number | null;
   ltpConsistent?: boolean | null;
-  // Display-only fresh LTP from the page refresh (V3 LTP). Never feeds the engine decision.
+  // When the scan's contract quote (bid/ask) response arrived: local receipt time, never used for the grade.
+  quoteResponseTime?: string | null;
+  // Display-only fresh quote from the page refresh (full quote). Never feeds the engine decision.
   liveLtp?: number | null;
-  liveLtpAt?: string | null;
+  liveLtpAt?: string | null; // when that quote response arrived
+  liveBid?: number | null;
+  liveAsk?: number | null;
+  liveLastTradeTime?: string | null;
   contractPriceQuality?: ContractPriceQuality;
   analyticsProvenance?: "UPSTOX_FULL_QUOTES_V3_BOUNDED_REST_SNAPSHOT" | "UNAVAILABLE";
   ivProvenance?: "VENDOR_REPORTED_UNVERIFIED" | "INDEPENDENTLY_DERIVED" | "VERIFIED" | "UNAVAILABLE";
@@ -1000,6 +1005,7 @@ export function evaluateOptionsOpportunity(
       grade: finalGrade,
       gradeReasons,
       lastTradeTime: q.lastTradeTime ?? null,
+      quoteResponseTime: q.quoteResponseTime ?? null,
       independentQuoteLtp: q.independentQuoteLtp ?? null,
       ltpDiscrepancy: q.ltpDiscrepancy ?? null,
       ltpConsistent: q.ltpConsistent ?? null,

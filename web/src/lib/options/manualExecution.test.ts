@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  maxEntryForNetRr, netAtStop, netAtTarget, minutesToSessionCutoff, quoteAgeSeconds, spreadQuality, MIN_NET_RR,
+  maxEntryForNetRr, netAtStop, netAtTarget, minutesToSessionCutoff, quoteAgeSeconds, quoteBadge, spreadQuality, MIN_NET_RR,
 } from "./manualExecution.ts";
 
 describe("manual execution numbers", () => {
@@ -57,5 +57,29 @@ describe("manual execution numbers", () => {
     assert.equal(minutesToSessionCutoff(now, "CRUDEOIL"), 8 * 60 + 15);
     // After the cutoff the countdown stops at zero
     assert.equal(minutesToSessionCutoff(new Date("2026-12-09T10:30:00Z"), "NIFTY"), 0);
+  });
+});
+
+describe("quoteBadge: quote freshness is the bid/ask response time, not the last print", () => {
+  const now = new Date("2026-12-10T12:00:00.000Z");
+  const ago = (s: number) => new Date(now.getTime() - s * 1000).toISOString();
+  // MCX crude option: the scan quote is a minute old and last traded 20 minutes ago (the "1200s ago (STALE)" case).
+  const scanned = { quoteResponseTime: ago(61), bid: 3570, ask: 3580, lastTradeTime: ago(1200) };
+
+  it("(a) a manual Refresh with a fresh two-sided quote clears the stale badge even when the last trade is 20 minutes old", () => {
+    assert.equal(quoteBadge(scanned, now).stale, true, "before the refresh: the scan quote is 61s old");
+    const refreshed = { ...scanned, liveLtpAt: ago(2), liveBid: 3572, liveAsk: 3581, liveLastTradeTime: ago(1200) };
+    const b = quoteBadge(refreshed, now);
+    assert.equal(b.stale, false);
+    assert.equal(b.text, "Quote: 2s ago · last trade 20m ago");
+  });
+
+  it("(b) a genuinely stale or one-sided feed still fails closed", () => {
+    assert.equal(quoteBadge({ ...scanned, liveLtpAt: ago(75), liveBid: 3572, liveAsk: 3581 }, now).text.startsWith("Quote: 75s ago (STALE)"), true);
+    const oneSided = quoteBadge({ ...scanned, liveLtpAt: ago(2), liveBid: 3572, liveAsk: null }, now);
+    assert.equal(oneSided.stale, true);
+    assert.match(oneSided.text, /no two-sided bid\/ask/);
+    const unknown = quoteBadge({ bid: 1, ask: 2, lastTradeTime: ago(5) }, now);
+    assert.deepEqual([unknown.known, unknown.stale], [false, true], "no response time: unknown, never live");
   });
 });

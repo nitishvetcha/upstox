@@ -18,11 +18,12 @@ import type { OpportunityRecord, OutcomeState } from "@/lib/services/opportunity
 
 import { SavePickButton } from "@/components/SavePickButton";
 import { AutoRefreshControl } from "@/components/AutoRefreshControl";
+import { ManualExecutionMetrics } from "@/components/ManualExecutionMetrics";
 import { NotificationControl } from "@/components/NotificationControl";
 import { CircuitBreakerBanner } from "@/components/CircuitBreakerBanner";
 import { CopyOrderSlipButton } from "@/components/CopyOrderSlipButton";
 import {
-  maxEntryForNetRr, minutesToSessionCutoff, quoteAgeSeconds, QUOTE_STALE_SECONDS, sessionCutoffLabel, spreadQuality, MIN_NET_RR,
+  maxEntryForNetRr, minutesToSessionCutoff, quoteBadge, sessionCutoffLabel, spreadQuality, MIN_NET_RR,
 } from "@/lib/options/manualExecution";
 import { OptionPayoffVisualizer } from "@/components/OptionPayoffVisualizer";
 import { PositionSizeCalculator } from "@/components/PositionSizeCalculator";
@@ -109,9 +110,10 @@ function DecisionFunnel({ options, stockScans }: {
 async function withFreshLtp(base: OpportunitiesDataPayload): Promise<OpportunitiesDataPayload> {
   const token = await getAccessToken().catch(() => null);
   if (!token) return { ...base, liveLtpError: "Live LTP unavailable: no connected Upstox session" };
+  const { quotes, error } = await fetchOptionLtps(token, instrumentKeysOf(base.indexOptions));
+  // Stamped after the response, so the quote age counts from when the bid/ask actually arrived.
   const at = new Date().toISOString();
-  const { prices, error } = await fetchOptionLtps(token, instrumentKeysOf(base.indexOptions));
-  return { ...base, indexOptions: base.indexOptions.map((r) => withLiveLtp(r, prices, at)), liveLtpError: error };
+  return { ...base, indexOptions: base.indexOptions.map((r) => withLiveLtp(r, quotes, at)), liveLtpError: error };
 }
 
 async function loadData(refreshStamp?: number) {
@@ -607,8 +609,7 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
   const doNotChase = maxEntry != null && liveNow > maxEntry;
   const netAtT1 = !isMultiLeg && lotSize != null ? (contract.estimatedValues?.netProfitTarget1PerLot ?? null) : null;
   const netRiskLot = !isMultiLeg && lotSize != null ? (contract.estimatedValues?.netRiskPerLot ?? null) : null;
-  const quoteAge = quoteAgeSeconds(contract.lastTradeTime, now);
-  const quoteStale = quoteAge != null && quoteAge > QUOTE_STALE_SECONDS;
+  const quote = quoteBadge(contract, now);
   const cutoffMinutes = minutesToSessionCutoff(now, contract.underlying);
   const spreadTier = spreadQuality(contract.spreadPct);
   const blockedBy = actionable ? null : (contract.gradeReasons?.[0] ?? `grade ${grade}`);
@@ -676,21 +677,19 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
               Spread {spreadTier.toLowerCase()}{contract.spreadPct != null ? ` ${contract.spreadPct.toFixed(2)}%` : ""}
             </span>
           )}
-          <span className={tw.pill(quoteStale ? "red" : quoteAge != null ? "sky" : "zinc")}>
-            {quoteAge != null ? `Live: ${Math.round(quoteAge)}s ago${quoteStale ? " (STALE)" : ""}` : "Quote age unknown"}
-          </span>
+          <span className={tw.pill(!quote.known ? "zinc" : quote.stale ? "red" : "sky")}>{quote.text}</span>
           {!isMultiLeg && (
             <span className={tw.pill(cutoffMinutes <= 30 ? "amber" : "zinc")}>
               {cutoffMinutes} min to {sessionCutoffLabel(contract.underlying)}
             </span>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-          <Kv label={`Max entry (≥${MIN_NET_RR}× net R:R)`} value={maxEntry != null ? fmt(maxEntry) : "—"} />
-          <Kv label="Live LTP vs max" value={maxEntry != null ? `${fmt(liveNow)} vs ${fmt(maxEntry)}` : "—"} />
-          <Kv label="Net ₹ at target 1 (1 lot)" value={netAtT1 != null ? signedRupees(netAtT1) : "—"} />
-          <Kv label="Net ₹ at stop (1 lot)" value={netRiskLot != null ? signedRupees(-netRiskLot) : "—"} />
-        </div>
+        <ManualExecutionMetrics items={[
+          { label: `Max entry (≥${MIN_NET_RR}× net R:R)`, value: maxEntry != null ? fmt(maxEntry) : "—" },
+          { label: "Live LTP vs max", value: maxEntry != null ? `${fmt(liveNow)} vs ${fmt(maxEntry)}` : "—" },
+          { label: "Net ₹ at target 1 (1 lot)", value: netAtT1 != null ? signedRupees(netAtT1) : "—" },
+          { label: "Net ₹ at stop (1 lot)", value: netRiskLot != null ? signedRupees(-netRiskLot) : "—" },
+        ]} />
         {lotSize == null && <p className="mt-1.5 text-[11px] text-amber-300">Lot size unknown: net ₹ and order slip are unavailable.</p>}
       </div>
 
