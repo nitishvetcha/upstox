@@ -19,7 +19,8 @@ const fundamentals: FundamentalsBundle = {
 };
 const quarterly = (over: Record<string, unknown> = {}): QuarterlyFundamentals => parseQuarterly({
   isin: ISIN,
-  quarters: [{ period: "2026-09", eps: 5 }, { period: "2026-06", eps: 4 }, { period: "2026-03", eps: 4 }, { period: "2025-12", eps: 3 }],
+  ttmEps: 16,
+  asOf: "2026-09",
   bookValuePerShare: 200,
   promoterPledgePct: 3,
   ...over,
