@@ -1,4 +1,5 @@
-// Curated Direct-Growth watchlist. Every code was checked against api.mfapi.in (name and NAV history).
+// Curated Direct-Growth watchlist. Codes were checked against api.mfapi.in (name and NAV history); the three
+// merged-fund successors (151036, 150212, 151129) were also checked against AMFI NAVAll.txt as Direct Growth.
 // Live search covers every AMFI scheme; this list only seeds the page.
 
 export type MfCategory = "FLEXI_CAP" | "NIFTY_50" | "MID_CAP" | "SMALL_CAP" | "BALANCED_ADVANTAGE";
@@ -25,13 +26,13 @@ export const MF_WATCHLIST: readonly WatchlistFund[] = [
   { code: 120716, name: "UTI Nifty 50 Index Fund - Direct Growth", category: "NIFTY_50" },
   { code: 119063, name: "HDFC Nifty 50 Index Fund - Direct Growth", category: "NIFTY_50" },
   { code: 120620, name: "ICICI Prudential Nifty 50 Index Fund - Direct Growth", category: "NIFTY_50" },
-  { code: 119807, name: "L&T Mid Cap Fund - Direct Growth", category: "MID_CAP" },
-  { code: 120002, name: "BNP Paribas Mid Cap Fund - Direct Growth", category: "MID_CAP" },
+  { code: 151036, name: "HSBC Midcap Fund - Direct Growth", category: "MID_CAP" }, // successor of L&T Mid Cap (119807)
+  { code: 150212, name: "Baroda BNP Paribas Mid Cap Fund - Direct Growth", category: "MID_CAP" }, // successor of BNP Paribas Mid Cap (120002)
   { code: 118778, name: "Nippon India Small Cap Fund - Direct Growth", category: "SMALL_CAP" },
   { code: 120164, name: "Kotak Small Cap Fund - Direct Growth", category: "SMALL_CAP" },
   { code: 120377, name: "ICICI Prudential Balanced Advantage Fund - Direct Growth", category: "BALANCED_ADVANTAGE" },
   { code: 149134, name: "SBI Balanced Advantage Fund - Direct Growth", category: "BALANCED_ADVANTAGE" },
-  { code: 119298, name: "L&T Balanced Advantage Fund - Direct Growth", category: "BALANCED_ADVANTAGE" },
+  { code: 151129, name: "HSBC Balanced Advantage Fund - Direct Growth", category: "BALANCED_ADVANTAGE" }, // successor of L&T Balanced Advantage (119298)
 ];
 
 // When to use each monthly pick. Shared by the Telegram text and the /mutual-funds spotlight.

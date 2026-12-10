@@ -50,11 +50,11 @@ test("a TER row matches a scheme by name regardless of case and punctuation", ()
   assert.equal(normalizeSchemeName("ICICI Prudential Flexi Cap fund"), normalizeSchemeName("ICICI Prudential Flexi Cap Fund"));
 });
 
-const ter = (name: string, d: string, r: string, month = "05-2026"): TerRow => ({ Scheme_Name: name, D_TER: d, R_TER: r, Month: month });
+const ter = (name: string, d: string, r: string, month = "05-2026", date = "2026-05-01T00:00:00.000Z"): TerRow => ({ Scheme_Name: name, D_TER: d, R_TER: r, Month: month, TER_Date: date });
 
 test("the TER pick returns the Direct and Regular ratios with the disclosure month as YYYY-MM", () => {
   const rows = [ter("Parag Parikh Flexi Cap Fund", "0.6300", "1.5200", "11-2026"), ter("Other Fund", "0.5000", "1.0000")];
-  assert.deepEqual(pickTerForScheme(rows, "parag parikh flexi cap fund"), { status: "OK", direct: 0.63, regular: 1.52, month: "2026-11" });
+  assert.deepEqual(pickTerForScheme(rows, "parag parikh flexi cap fund"), { status: "OK", direct: 0.63, regular: 1.52, month: "2026-11", date: "2026-05-01T00:00:00.000Z" });
 });
 
 test("a missing or out-of-range ratio never counts as a TER, and a scheme absent from the month is not found", () => {
@@ -63,7 +63,16 @@ test("a missing or out-of-range ratio never counts as a TER, and a scheme absent
   assert.deepEqual(pickTerForScheme([ter("Fund B", "0.5", "1.0")], "Fund A"), { status: "NOT_FOUND" }, "scheme not in the month");
 });
 
-test("rows for one scheme that disagree are ambiguous, so no TER is used", () => {
-  const rows = [ter("Fund A", "0.5000", "1.0000"), ter("Fund A", "0.6000", "1.0000")];
+test("the TER in effect is the latest-dated row, since AMFI lists a row per scheme per day", () => {
+  const rows = [
+    ter("Nippon India Flexi Cap Fund", "0.6400", "1.8200", "12-2026", "2026-12-07T00:00:00.000Z"),
+    ter("Nippon India Flexi Cap Fund", "0.6500", "1.8200", "12-2026", "2026-12-09T00:00:00.000Z"),
+    ter("Nippon India Flexi Cap Fund", "0.6400", "1.8200", "12-2026", "2026-12-08T00:00:00.000Z"),
+  ];
+  assert.deepEqual(pickTerForScheme(rows, "Nippon India Flexi Cap Fund"), { status: "OK", direct: 0.65, regular: 1.82, month: "2026-12", date: "2026-12-09T00:00:00.000Z" });
+});
+
+test("rows on the same latest date that disagree are ambiguous, so no TER is used", () => {
+  const rows = [ter("Fund A", "0.5000", "1.0000", "05-2026", "2026-05-02T00:00:00.000Z"), ter("Fund A", "0.6000", "1.0000", "05-2026", "2026-05-02T00:00:00.000Z")];
   assert.deepEqual(pickTerForScheme(rows, "Fund A"), { status: "AMBIGUOUS" });
 });

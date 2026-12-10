@@ -62,28 +62,32 @@ export interface TerRow {
   D_TER: string;
   R_TER: string;
   Month: string; // MM-YYYY
+  TER_Date: string; // ISO date of the day the TER applies to; the API lists one row per scheme per day
 }
 
 export type TerPick =
-  | { status: "OK"; direct: number; regular: number; month: string } // month as YYYY-MM
+  | { status: "OK"; direct: number; regular: number; month: string; date: string } // month as YYYY-MM
   | { status: "NOT_FOUND" }
-  | { status: "AMBIGUOUS" }; // rows for the same scheme disagree; no value is used
+  | { status: "AMBIGUOUS" }; // rows on the latest date disagree; no value is used
 
 const ter = (x: string): number | null => {
   const v = Number(x);
   return x.trim() !== "" && Number.isFinite(v) && v >= 0 && v <= 5 ? v : null;
 };
 
-// The TER row for a scheme, from one AMFI month. Rows with a missing or out-of-range ratio do not count.
+// The TER in effect for a scheme: its row with the latest TER_Date. AMFI lists a row per scheme per day, so the same scheme
+// can show 0.64 on one day and 0.65 on the next; the latest day wins. Rows with a missing or out-of-range ratio do not count.
 export function pickTerForScheme(rows: readonly TerRow[], schemeName: string): TerPick {
   const key = normalizeSchemeName(schemeName);
   const hits = rows
     .filter((r) => normalizeSchemeName(r.Scheme_Name) === key)
-    .map((r) => ({ direct: ter(r.D_TER), regular: ter(r.R_TER), month: r.Month }))
-    .filter((h): h is { direct: number; regular: number; month: string } => h.direct !== null && h.regular !== null);
+    .map((r) => ({ direct: ter(r.D_TER), regular: ter(r.R_TER), month: r.Month, date: r.TER_Date }))
+    .filter((h): h is { direct: number; regular: number; month: string; date: string } => h.direct !== null && h.regular !== null);
   if (hits.length === 0) return { status: "NOT_FOUND" };
-  const first = hits[0]!;
-  if (hits.some((h) => h.direct !== first.direct || h.regular !== first.regular)) return { status: "AMBIGUOUS" };
+  const latest = hits.reduce((a, b) => (b.date > a.date ? b : a)).date;
+  const onLatest = hits.filter((h) => h.date === latest);
+  const first = onLatest[0]!;
+  if (onLatest.some((h) => h.direct !== first.direct || h.regular !== first.regular)) return { status: "AMBIGUOUS" };
   const m = /^(\d{2})-(\d{4})$/.exec(first.month);
-  return m ? { status: "OK", direct: first.direct, regular: first.regular, month: `${m[2]}-${m[1]}` } : { status: "NOT_FOUND" };
+  return m ? { status: "OK", direct: first.direct, regular: first.regular, month: `${m[2]}-${m[1]}`, date: first.date } : { status: "NOT_FOUND" };
 }

@@ -7,7 +7,7 @@ import { formatMonthlyPicks, resetMonthlyMarkers, runMonthlyPick, selectMonthlyT
 
 const GROWTH = "Fund - Direct Plan - Growth";
 
-// Codes from the watchlist: 122639 Flexi Cap, 119807 Mid Cap, 118778 Small Cap, 120377 Balanced Advantage.
+// Codes from the watchlist: 122639 Flexi Cap, 151036 Mid Cap, 118778 Small Cap, 120377 Balanced Advantage.
 function fund(over: Partial<FundAnalytics> & { schemeCode: number; schemeName: string }): FundAnalytics {
   return {
     category: "Equity Scheme - Flexi Cap Fund", plan: "DIRECT", latestNav: 96.3596, latestNavDate: "2026-12-04", navChange: null, historyYears: 13,
@@ -25,11 +25,11 @@ beforeEach(() => resetMonthlyMarkers());
 test("the equity pick is the highest-scoring Flexi, Nifty 50, Mid or Small Cap; the conservative pick is the best Balanced Advantage", () => {
   const picks = selectMonthlyTopMutualFund([
     fund({ schemeCode: 122639, schemeName: GROWTH, consistencyScore: 70 }), // Flexi
-    fund({ schemeCode: 119807, schemeName: "L&T Mid Cap - Direct Plan - Growth", consistencyScore: 85 }), // Mid
+    fund({ schemeCode: 151036, schemeName: "HSBC Midcap - Direct Plan - Growth", consistencyScore: 85 }), // Mid
     fund({ schemeCode: 120377, schemeName: "ICICI BA - Direct Plan - Growth", category: "Hybrid Scheme - Balanced Advantage", consistencyScore: 90 }),
     fund({ schemeCode: 149134, schemeName: "SBI BA - Direct Plan - Growth", category: "Hybrid Scheme - Balanced Advantage", consistencyScore: 80 }),
   ]);
-  assert.equal(picks.equity?.schemeCode, 119807, "the Balanced Advantage 90 does not compete for the equity pick");
+  assert.equal(picks.equity?.schemeCode, 151036, "the Balanced Advantage 90 does not compete for the equity pick");
   assert.equal(picks.conservative?.schemeCode, 120377);
 });
 
@@ -46,36 +46,36 @@ test("regular plans, IDCW plans and funds under three years are never picked", (
 test("a tie on score goes to the 3-year rolling windows that beat the category, then Sortino, then the 5-year median, then the smaller drawdown", () => {
   const beats = selectMonthlyTopMutualFund([
     fund({ schemeCode: 122639, schemeName: GROWTH, consistencyScore: 80, categoryBeat: { threeYear: 0.4, fiveYear: null }, sortino: 2 }),
-    fund({ schemeCode: 119807, schemeName: GROWTH, consistencyScore: 80, categoryBeat: { threeYear: 0.7, fiveYear: null }, sortino: 1 }),
+    fund({ schemeCode: 151036, schemeName: GROWTH, consistencyScore: 80, categoryBeat: { threeYear: 0.7, fiveYear: null }, sortino: 1 }),
   ]);
-  assert.equal(beats.equity?.schemeCode, 119807, "category consistency outranks a higher Sortino");
+  assert.equal(beats.equity?.schemeCode, 151036, "category consistency outranks a higher Sortino");
   const sortino = selectMonthlyTopMutualFund([
     fund({ schemeCode: 122639, schemeName: GROWTH, consistencyScore: 80, sortino: 0.8 }),
-    fund({ schemeCode: 119807, schemeName: GROWTH, consistencyScore: 80, sortino: 1.4 }),
+    fund({ schemeCode: 151036, schemeName: GROWTH, consistencyScore: 80, sortino: 1.4 }),
   ]);
-  assert.equal(sortino.equity?.schemeCode, 119807);
+  assert.equal(sortino.equity?.schemeCode, 151036);
   const fiveYear = selectMonthlyTopMutualFund([
     fund({ schemeCode: 122639, schemeName: GROWTH, consistencyScore: 80, rolling5y: { count: 1, avg: 0.1, min: 0, max: 0, median: 0.1, positiveShare: 1 } }),
-    fund({ schemeCode: 119807, schemeName: GROWTH, consistencyScore: 80, rolling5y: { count: 1, avg: 0.15, min: 0, max: 0, median: 0.15, positiveShare: 1 } }),
+    fund({ schemeCode: 151036, schemeName: GROWTH, consistencyScore: 80, rolling5y: { count: 1, avg: 0.15, min: 0, max: 0, median: 0.15, positiveShare: 1 } }),
   ]);
-  assert.equal(fiveYear.equity?.schemeCode, 119807);
+  assert.equal(fiveYear.equity?.schemeCode, 151036);
   const drawdown = selectMonthlyTopMutualFund([
     fund({ schemeCode: 122639, schemeName: GROWTH, consistencyScore: 80, maxDrawdown: -0.3 }),
-    fund({ schemeCode: 119807, schemeName: GROWTH, consistencyScore: 80, maxDrawdown: -0.1 }),
+    fund({ schemeCode: 151036, schemeName: GROWTH, consistencyScore: 80, maxDrawdown: -0.1 }),
   ]);
-  assert.equal(drawdown.equity?.schemeCode, 119807);
+  assert.equal(drawdown.equity?.schemeCode, 151036);
 });
 
 test("a fund that only wins over one year is not picked: the 1-year figure does not enter the ranking", () => {
   const picks = selectMonthlyTopMutualFund([
     fund({ schemeCode: 122639, schemeName: GROWTH, consistencyScore: 80, cagr1y: 0.9, categoryBeat: { threeYear: 0.2, fiveYear: null } }),
-    fund({ schemeCode: 119807, schemeName: GROWTH, consistencyScore: 80, cagr1y: 0.01, categoryBeat: { threeYear: 0.8, fiveYear: null } }),
+    fund({ schemeCode: 151036, schemeName: GROWTH, consistencyScore: 80, cagr1y: 0.01, categoryBeat: { threeYear: 0.8, fiveYear: null } }),
   ]);
-  assert.equal(picks.equity?.schemeCode, 119807);
+  assert.equal(picks.equity?.schemeCode, 151036);
 });
 
 test("the Telegram text states which NAV a purchase placed now gets, when the cut-off is given", () => {
-  const pick = fund({ schemeCode: 119807, schemeName: GROWTH, consistencyScore: 80 });
+  const pick = fund({ schemeCode: 151036, schemeName: GROWTH, consistencyScore: 80 });
   const text = formatMonthlyPicks({ equity: pick, conservative: null }, [pick], "Dec 2026", {
     applicableDate: "2026-12-10",
     status: "AT_OR_AFTER_CUTOFF",
@@ -92,7 +92,7 @@ test("a missing bucket leaves its pick empty and the other pick still stands", (
 
 test("the Telegram text shows both picks, why each is used, and escapes dynamic text", () => {
   const pick = fund({
-    schemeCode: 119807, schemeName: "L&T <Mid> - Direct Plan - Growth", consistencyScore: 85,
+    schemeCode: 151036, schemeName: "L&T <Mid> - Direct Plan - Growth", consistencyScore: 85,
     gross: [{ years: 3, lumpsum: { invested: 100000, value: 150000, gainPct: 0.5 }, sip: { invested: 360000, value: 500000, xirr: 0.2 } }],
   });
   const ba = fund({ schemeCode: 120377, schemeName: "ICICI BA - Direct Plan - Growth", category: "Hybrid Scheme - Balanced Advantage", consistencyScore: 72 });
@@ -117,7 +117,7 @@ test("a missing pick says so in the text rather than disappearing", () => {
 test("the picks are sent once per IST month, inside the first week and the 09:30 window", async () => {
   const sent: string[] = [];
   const deps = {
-    loadFunds: async () => [fund({ schemeCode: 119807, schemeName: GROWTH, consistencyScore: 80 })],
+    loadFunds: async () => [fund({ schemeCode: 151036, schemeName: GROWTH, consistencyScore: 80 })],
     send: async (text: string) => {
       sent.push(text);
       return { success: true };
@@ -134,7 +134,7 @@ test("the picks are sent once per IST month, inside the first week and the 09:30
 
 test("outside the window, or with no eligible pick, nothing is sent and the month is not marked", async () => {
   const deps = {
-    loadFunds: async () => [fund({ schemeCode: 119807, schemeName: GROWTH, historyYears: 1 })],
+    loadFunds: async () => [fund({ schemeCode: 151036, schemeName: GROWTH, historyYears: 1 })],
     send: async () => ({ success: true }),
     io,
   };
@@ -144,7 +144,7 @@ test("outside the window, or with no eligible pick, nothing is sent and the mont
 });
 
 test("a failed send is not marked, so the next day's tick can retry", async () => {
-  const loadFunds = async () => [fund({ schemeCode: 119807, schemeName: GROWTH, consistencyScore: 80 })];
+  const loadFunds = async () => [fund({ schemeCode: 151036, schemeName: GROWTH, consistencyScore: 80 })];
   const failing = await runMonthlyPick(new Date("2026-12-03T09:35:00+05:30"), { loadFunds, io, send: async () => ({ success: false, error: "down" }) });
   assert.equal(failing.reason, "SEND_FAILED: down");
   const retry = await runMonthlyPick(new Date("2026-12-04T09:35:00+05:30"), { loadFunds, io, send: async () => ({ success: true }) });

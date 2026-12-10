@@ -35,6 +35,11 @@ const OUT = path.join(ROOT, ".test-data", "strategy-sprint", "positional-trend-v
 const WARM_FROM = "2019-06-01"; // EMA200 and the 252-session high need history before 2021; weekly EMA50 needs about 50 weeks
 const IS_START = "2021-01-01";
 const IS_END = "2024-12-31"; // hard cutoff: bars and sessions after this are dropped at parse time
+// --oos runs the single 2025–2026 read with the same parameters. Flat at 2025-01-01; no parameter is tuned between runs.
+const OOS = process.argv.includes("--oos");
+const WINDOW_START = OOS ? "2025-01-01" : IS_START;
+const WINDOW_END = OOS ? "2026-11-05" : IS_END; // last bar in the dataset for OOS
+const LABEL = OOS ? "OOS" : "IS";
 const SLOTS = 5;
 const CAP_PER_SLOT = 40_000;
 const BOOK = SLOTS * CAP_PER_SLOT;
@@ -115,13 +120,13 @@ function prepare(bars: DailyBar[]): Prep {
   };
 }
 
-// Reads an instrument's daily bars and keeps only WARM_FROM..IS_END. Rows after IS_END are dropped before anything uses them.
+// Reads an instrument's daily bars and keeps only WARM_FROM..WINDOW_END. Rows after WINDOW_END are dropped before anything uses them.
 function loadBars(file: string): DailyBar[] | null {
   if (!fs.existsSync(file)) return null;
   const doc = JSON.parse(fs.readFileSync(file, "utf8")) as { bars: [string, number, number, number, number, number][] };
   return doc.bars
     .map((r) => ({ date: r[0].slice(0, 10), open: r[1], high: r[2], low: r[3], close: r[4], volume: r[5] }))
-    .filter((b) => b.date >= WARM_FROM && b.date <= IS_END)
+    .filter((b) => b.date >= WARM_FROM && b.date <= WINDOW_END)
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
@@ -140,7 +145,7 @@ function loadNifty() {
   const doc = JSON.parse(fs.readFileSync(NIFTY_FILE, "utf8")) as { bars: { t: string; c: number }[] };
   const bars = doc.bars
     .map((r) => ({ date: r.t.slice(0, 10), close: r.c }))
-    .filter((b) => b.date >= WARM_FROM && b.date <= IS_END)
+    .filter((b) => b.date >= WARM_FROM && b.date <= WINDOW_END)
     .sort((a, b) => a.date.localeCompare(b.date));
   const closes = bars.map((b) => b.close);
   const e200 = emaSeries(closes, 200);
@@ -156,7 +161,7 @@ function loadNifty() {
 
 function sessions(): string[] {
   const cal = JSON.parse(fs.readFileSync(CAL_FILE, "utf8")) as { sessions: string[] };
-  return cal.sessions.filter((s) => s >= WARM_FROM && s <= IS_END);
+  return cal.sessions.filter((s) => s >= WARM_FROM && s <= WINDOW_END);
 }
 
 function run(u: Map<string, Prep>, nifty: ReturnType<typeof loadNifty>, cal: string[]) {
@@ -172,10 +177,10 @@ function run(u: Map<string, Prep>, nifty: ReturnType<typeof loadNifty>, cal: str
     const cur = cal[di]!;
     const prev = di > 0 ? cal[di - 1]! : null;
     const isLast = di === cal.length - 1;
-    if (cur > IS_END) throw new Error(`session past IS_END: ${cur}`); // guard: never evaluate beyond IS
+    if (cur > WINDOW_END) throw new Error(`session past WINDOW_END: ${cur}`); // guard: never evaluate beyond the window
 
     // 1. Entries on the prior session's signal, filled at today's open.
-    if (prev && cur >= IS_START) {
+    if (prev && cur >= WINDOW_START) {
       if (nifty.belowEma200.get(prev) === true) regimeOffSessions++;
       const slotsFree = SLOTS - open.length;
       if (slotsFree > 0 && nifty.belowEma200.get(prev) !== true && nifty.ret126.has(prev)) {
@@ -250,7 +255,7 @@ function run(u: Map<string, Prep>, nifty: ReturnType<typeof loadNifty>, cal: str
     }
 
     // 3. Mark to market at this session's close: book plus closed net P&L plus open positions at close.
-    if (cur >= IS_START) {
+    if (cur >= WINDOW_START) {
       const mtm = open.reduce((a, p) => a + (p.lastClose - p.entryFill) * p.qty, 0);
       eq.push({ date: cur, value: BOOK + realizedNet + mtm });
     }
@@ -289,34 +294,81 @@ function metrics(done: Trade[], eq: { date: string; value: number }[]) {
   };
 }
 
+function pfOf(xs: number[]): number | null {
+  const w = xs.filter((x) => x > 0).reduce((a, b) => a + b, 0);
+  const l = Math.abs(xs.filter((x) => x < 0).reduce((a, b) => a + b, 0));
+  return l > 0 ? w / l : null;
+}
+
+// One trade set summarised: the metrics above, PF by exit year, and the result with the single largest winner removed.
+function summarize(name: string, list: Trade[], eq: { date: string; value: number }[]) {
+  const winner = list.reduce<Trade | null>((a, t) => (a === null || t.netPnl > a.netPnl ? t : a), null);
+  const rest = winner ? list.filter((t) => t !== winner) : list;
+  return {
+    name,
+    ...metrics(list, eq),
+    netPfByExitYear: { 2025: pfOf(list.filter((t) => t.exitDate.startsWith("2025")).map((t) => t.netPnl)), 2026: pfOf(list.filter((t) => t.exitDate.startsWith("2026")).map((t) => t.netPnl)) },
+    largestWinner: winner ? { symbol: winner.symbol, entryDate: winner.entryDate, exitDate: winner.exitDate, netPnl: winner.netPnl } : null,
+    netPnlWithoutLargestWinner: rest.reduce((a, t) => a + t.netPnl, 0),
+    netPfWithoutLargestWinner: pfOf(rest.map((t) => t.netPnl)),
+  };
+}
+
+type Summary = ReturnType<typeof summarize>;
+const f = (x: number | null, d = 2) => (x === null || !Number.isFinite(x) ? "n/a" : x.toFixed(d));
+const pct = (x: number | null) => (x === null ? "n/a" : `${(x * 100).toFixed(1)}%`);
+const inr = (x: number) => Math.round(x).toLocaleString("en-IN");
+
+function printSet(s: Summary) {
+  console.log(`\n[${s.name}] trades ${s.trades} | avg hold ${f(s.avgHoldDays, 1)} sessions | win rate ${pct(s.winRate)}`);
+  console.log(`  gross PF ${f(s.grossPf)} | net PF ${f(s.netPf)} | expectancy ${f(s.expectancyR, 3)} R | net P&L ₹${inr(s.netPnl)}`);
+  console.log(`  max MTM drawdown ₹${inr(s.maxMtmDdRs)} (${pct(s.maxMtmDdPct)}) | charges ₹${inr(s.chargesTotal)}`);
+  console.log(`  net PF by exit year: 2025 ${f(s.netPfByExitYear[2025])} | 2026 ${f(s.netPfByExitYear[2026])}`);
+  console.log(`  exit reasons: ${JSON.stringify(s.exitReasons)}`);
+  if (s.largestWinner) {
+    console.log(`  largest winner: ${s.largestWinner.symbol} ${s.largestWinner.entryDate}→${s.largestWinner.exitDate} net ₹${inr(s.largestWinner.netPnl)}`);
+    console.log(`  without largest winner: net P&L ₹${inr(s.netPnlWithoutLargestWinner)} | net PF ${f(s.netPfWithoutLargestWinner)}`);
+  }
+}
+
 function main() {
   const u = loadUniverse();
   const nifty = loadNifty();
   const cal = sessions();
   const result = run(u, nifty, cal);
 
-  // Guards: nothing entered or exited after IS_END, and no equity point after it.
+  // Guards: nothing entered or exited outside the window.
   for (const t of result.done) {
-    if (t.entryDate > IS_END || t.exitDate > IS_END) throw new Error(`trade outside IS: ${t.symbol} ${t.entryDate}→${t.exitDate}`);
+    if (t.entryDate < WINDOW_START || t.entryDate > WINDOW_END || t.exitDate > WINDOW_END) {
+      throw new Error(`trade outside ${LABEL} window: ${t.symbol} ${t.entryDate}→${t.exitDate}`);
+    }
   }
-  const m = metrics(result.done, result.eq);
-  const f = (x: number | null, d = 2) => (x === null || !Number.isFinite(x) ? "n/a" : x.toFixed(d));
-  const pct = (x: number | null) => (x === null ? "n/a" : `${(x * 100).toFixed(1)}%`);
-  const inr = (x: number) => Math.round(x).toLocaleString("en-IN");
+  const all = summarize("ALL TRADES", result.done, result.eq);
+  console.log(`Positional trend V3 (${LABEL} ${WINDOW_START}..${WINDOW_END}). Universe ${u.size} symbols. Book ₹${inr(BOOK)}, ${SLOTS} slots.`);
+  console.log(`Entries ${result.entries}, NIFTY regime-off sessions ${result.regimeOffSessions}, open at window end ${result.openAtEnd}.`);
+  printSet(all);
+  console.log(`  week-end checks ${result.diag.weekEnds}, while past +1.5R ${result.diag.weekEndsArmed}, of which weekly close below EMA50 ${result.diag.weekEndsArmedBelow}`);
 
-  console.log(`Positional trend V3 (IS ${IS_START}..${IS_END} only). Universe ${u.size} symbols. Book ₹${inr(BOOK)}, ${SLOTS} slots.`);
-  console.log(`Entries ${result.entries}, NIFTY regime-off sessions ${result.regimeOffSessions}, open at IS end ${result.openAtEnd}.`);
-  console.log(`Trades ${m.trades} | avg hold ${f(m.avgHoldDays, 1)} sessions | win rate ${pct(m.winRate)}`);
-  console.log(`Gross PF ${f(m.grossPf)} | Net PF ${f(m.netPf)} | Expectancy ${f(m.expectancyR, 3)} R`);
-  console.log(`Net P&L ₹${inr(m.netPnl)} | Max MTM drawdown ₹${inr(m.maxMtmDdRs)} (${pct(m.maxMtmDdPct)})`);
-  console.log(`Exit reasons: ${JSON.stringify(m.exitReasons)}`);
-  console.log(`Week-end checks ${result.diag.weekEnds}, while past +1.5R ${result.diag.weekEndsArmed}, of which weekly close below EMA50 ${result.diag.weekEndsArmedBelow}`);
-  console.log(`Total round-trip charges ₹${inr(m.chargesTotal)}`);
+  if (!OOS) {
+    fs.mkdirSync(OUT, { recursive: true });
+    fs.writeFileSync(path.join(OUT, "is-summary.json"), JSON.stringify({ window: [WINDOW_START, WINDOW_END], universe: u.size, book: BOOK, slots: SLOTS, metrics: all, entries: result.entries }, null, 1));
+    fs.writeFileSync(path.join(OUT, "is-trades.json"), JSON.stringify(result.done, null, 1));
+    console.log(`wrote ${path.join(OUT, "is-summary.json")} and is-trades.json`);
+    return;
+  }
+
+  // Pre-set gate, applied to the set that excludes positions forced closed on the final bar.
+  const adj = summarize("EXCLUDING FINAL-BAR FORCED CLOSES", result.done.filter((t) => t.reason !== "DATA_END"), result.eq);
+  printSet(adj);
+  const pass = adj.netPf !== null && adj.netPf >= 1.3 && adj.trades >= 30 && adj.netPnlWithoutLargestWinner > 0;
+  const verdict = pass ? "PASS (SHADOW CANDIDATE)" : "HOLD / DO NOT PROMOTE";
+  console.log(`\nGate on adjusted set: net PF ≥ 1.30 [${adj.netPf !== null && adj.netPf >= 1.3}], trades ≥ 30 [${adj.trades >= 30}], net profitable without largest winner [${adj.netPnlWithoutLargestWinner > 0}]`);
+  console.log(`VERDICT: ${verdict}`);
 
   fs.mkdirSync(OUT, { recursive: true });
-  fs.writeFileSync(path.join(OUT, "is-summary.json"), JSON.stringify({ window: [IS_START, IS_END], universe: u.size, book: BOOK, slots: SLOTS, metrics: m, entries: result.entries }, null, 1));
-  fs.writeFileSync(path.join(OUT, "is-trades.json"), JSON.stringify(result.done, null, 1));
-  console.log(`wrote ${path.join(OUT, "is-summary.json")} and is-trades.json`);
+  fs.writeFileSync(path.join(OUT, "oos-summary.json"), JSON.stringify({ window: [WINDOW_START, WINDOW_END], verdict, all, adjusted: adj, entries: result.entries }, null, 1));
+  fs.writeFileSync(path.join(OUT, "oos-trades.json"), JSON.stringify(result.done, null, 1));
+  console.log(`wrote ${path.join(OUT, "oos-summary.json")} and oos-trades.json`);
 }
 
 main();

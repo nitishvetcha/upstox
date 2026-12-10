@@ -25,7 +25,7 @@ const MONTHS_TO_TRY = 3; // newest first; a scheme missing from all three is rep
 // The TER page names AMCs by its own labels; each watchlist fund is matched to its AMC by the whole-word brand at the start of its name.
 const AMC_BRAND: [string, string][] = [
   ["Parag Parikh", "PPFAS"], ["ICICI Prudential", "ICICI Prudential"], ["Nippon India", "Nippon India"], ["UTI", "UTI"],
-  ["HDFC", "HDFC"], ["L&T", "L&T"], ["BNP Paribas", "BNP Paribas"], ["Kotak", "Kotak"], ["SBI", "SBI"],
+  ["HDFC", "HDFC"], ["HSBC", "HSBC"], ["Baroda", "Baroda"], ["Kotak", "Kotak"], ["SBI", "SBI"],
 ];
 
 const sleep = (secs: number) => execFileSync("sleep", [String(secs)]);
@@ -46,7 +46,9 @@ function get(url: string, referer?: string): string | null {
   return null;
 }
 
-const optionKey = (o: string) => o.replace(/\s*option$/i, "").trim().toLowerCase();
+// Growth, or Cumulative (AMFI's label for the no-payout option, e.g. ICICI Pru Nifty 50 Direct, which has no separate Growth code).
+// IDCW, Dividend, Bonus and similar payout options are not the watchlist's scheme.
+const isGrowth = (option: string): boolean => /growth|cumulative/i.test(option) && !/idcw|dividend|bonus/i.test(option);
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Every TER row for one AMC and month. Stops early once each wanted scheme name has a row. A 429 or non-JSON reply is retried
@@ -119,11 +121,16 @@ function main() {
       report.push(`${w.code} ${w.name}: not in NAVAll (code retired or renamed)`);
       continue;
     }
+    // The watchlist code must be a Direct Growth scheme in NAVAll. Rows for IDCW, Dividend, Bonus and Regular are excluded.
+    if (direct.plan !== "DIRECT" || !isGrowth(direct.option)) {
+      report.push(`${w.code} ${direct.name}: NAVAll shows ${direct.plan} ${direct.option}, not Direct Growth`);
+      continue;
+    }
     const fromMaster = masterIsin.get(w.code);
     const mismatch = direct.isinGrowth && fromMaster && direct.isinGrowth !== fromMaster;
     const isin = mismatch ? null : direct.isinGrowth ?? fromMaster ?? null;
-    // Regular twin: same scheme name, Regular plan, same option once the word "Option" is dropped.
-    const twins = nav.filter((r) => r.plan === "REGULAR" && r.name === direct.name && optionKey(r.option) === optionKey(direct.option));
+    // Regular twin: same scheme name, Regular plan, Growth option. Ambiguous or missing twins leave regularSchemeCode null.
+    const twins = nav.filter((r) => r.plan === "REGULAR" && r.name === direct.name && isGrowth(r.option));
     const brand = AMC_BRAND.find(([b]) => new RegExp(`^${escapeRe(b)}`, "i").test(w.name))?.[1];
     const brandRe = brand ? new RegExp(`\\b${escapeRe(brand)}\\b`, "i") : null;
     const amc = brandRe ? amcs.find((a) => brandRe.test(a.name)) : undefined;
