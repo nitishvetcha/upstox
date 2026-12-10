@@ -20,6 +20,7 @@ import { getRiskConfig, type RiskConfig } from "./services/risk/riskConfig.ts";
 import { configForAsset, costsFor, DEFAULT_TRANSACTION_COSTS, type TransactionCostConfig } from "./services/transactionCosts.ts";
 import { isCommodityId } from "./services/instrumentRegistry.ts";
 import { MAX_SPREAD_OF_MID, midSpreadPct } from "./services/executionFilters.ts";
+import { walkDepth } from "./depthFill.ts";
 import { calculateNetValue, calculateTradePnL, deliveryCostsAsTradeCosts, expiryInstant, istDay, r2, tradeCostsFor } from "./paperMath.ts";
 import { buildPaperLedgerReport, CLOSED_STATUSES } from "./paperReport.ts";
 import { istMinutes, istToday, isTradingDay, tradeFreshnessOf } from "./time.ts";
@@ -182,8 +183,12 @@ export function calculateEntryFill(
   leg: { side: "BUY" | "SELL"; type: "CE" | "PE"; strike: number; ltp: number },
   quote: Quote | undefined,
   slippagePct = 1.0,
+  qty?: number,
 ): { fillPrice: number; source: FillPriceSource } {
   const mult = slippagePct / 100;
+  // With the order book and a lot size, walk the book: a BUY lifts the asks, a SELL hits the bids.
+  const walk = qty && quote?.depth ? walkDepth(leg.side === "BUY" ? quote.depth.sell : quote.depth.buy, qty, leg.side, mult) : null;
+  if (walk) return { fillPrice: walk.fillPrice, source: "DEPTH_WALK" };
   if (leg.side === "BUY") {
     if (quote?.ask != null && quote.ask > 0) {
       return { fillPrice: Math.round(quote.ask * (1 + mult) * 100) / 100, source: "ASK" };
@@ -207,8 +212,12 @@ export function calculateExitFill(
   leg: PaperTradeLeg,
   quote: Quote | undefined,
   slippagePct = 1.0,
+  qty?: number,
 ): { fillPrice: number; source: FillPriceSource } {
   const mult = slippagePct / 100;
+  // Closing a BUY sells into the bids; closing a SELL buys from the asks.
+  const walk = qty && quote?.depth ? walkDepth(leg.side === "BUY" ? quote.depth.buy : quote.depth.sell, qty, leg.side === "BUY" ? "SELL" : "BUY", mult) : null;
+  if (walk) return { fillPrice: walk.fillPrice, source: "DEPTH_WALK" };
   if (leg.side === "BUY") {
     // Exiting a long position -> selling at bid
     if (quote?.bid != null && quote.bid > 0) {
@@ -493,7 +502,7 @@ export class PaperTradingEngine {
     const legs: PaperTradeLeg[] = plan.legs.map((leg) => {
       const row = rowForStrike(snapshot, leg.strike);
       const quote = quoteForLeg(row, leg.type);
-      const fill = calculateEntryFill(leg, quote, riskConfig.optionSlippagePercent);
+      const fill = calculateEntryFill(leg, quote, riskConfig.optionSlippagePercent, riskAssessment.quantity);
       return {
         side: leg.side,
         type: leg.type,
@@ -1567,7 +1576,7 @@ export class PaperTradingEngine {
         const match = matchLegQuote(validSnapshot, trade, leg);
         quote = match.quote;
       }
-      const fill = calculateExitFill(leg, quote, config.optionSlippagePercent);
+      const fill = calculateExitFill(leg, quote, config.optionSlippagePercent, trade.quantity);
       leg.exitPrice = fill.fillPrice;
       leg.exitFillSource = fill.source;
       exitSources.push(fill.source);

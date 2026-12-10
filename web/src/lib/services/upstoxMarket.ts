@@ -710,6 +710,13 @@ export function upstoxProvider(token: string, now = () => new Date()): MarketDat
               const sellDepth = (raw?.depth as { sell?: { price?: number }[] } | undefined)?.sell?.[0]?.price;
               const bid = pos(buyDepth);
               const ask = pos(sellDepth);
+              // Up to five levels per side, best first. A malformed level is dropped; fills walk only what is left.
+              const levels = (side: unknown): { price: number; quantity: number }[] => (Array.isArray(side) ? side : [])
+                .slice(0, 5)
+                .map((l: { price?: unknown; quantity?: unknown }) => ({ price: Number(l?.price), quantity: Number(l?.quantity) }))
+                .filter((l) => Number.isFinite(l.price) && l.price > 0 && Number.isFinite(l.quantity) && l.quantity > 0);
+              const rawDepth = raw?.depth as { buy?: unknown; sell?: unknown } | undefined;
+              const depth = rawDepth ? { buy: levels(rawDepth.buy), sell: levels(rawDepth.sell) } : null;
               const oi = num(raw?.oi) ?? 0;
               const volume = num(raw?.volume) ?? 0;
               const rawLtt = Number(raw?.last_trade_time);
@@ -730,6 +737,7 @@ export function upstoxProvider(token: string, now = () => new Date()): MarketDat
                 vega: null,
                 instrumentKey: key,
                 lastTradeTime,
+                depth,
               };
             };
 

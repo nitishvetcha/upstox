@@ -24,7 +24,7 @@ const PAPER_TRADE_STATUS_KEYS: Record<PaperTradeStatus, true> = {
 };
 export const PAPER_TRADE_STATUSES = Object.keys(PAPER_TRADE_STATUS_KEYS) as PaperTradeStatus[];
 
-export type FillPriceSource = "ASK" | "BID" | "LTP_FALLBACK" | "EXCHANGE_SETTLEMENT" | "MARKET_QUOTE";
+export type FillPriceSource = "ASK" | "BID" | "LTP_FALLBACK" | "EXCHANGE_SETTLEMENT" | "MARKET_QUOTE" | "DEPTH_WALK";
 
 // BREAKEVEN_STOP: a lab trade whose stop trailed to its net breakeven (entry + charges) and was hit there. Status STOPPED_OUT.
 // PROFIT_LOCK_EXIT / MOMENTUM_FADE_EXIT: lab post-entry manager exits (lab/postEntryManager.ts). Status CLOSED.

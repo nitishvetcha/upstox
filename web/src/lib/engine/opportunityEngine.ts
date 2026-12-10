@@ -232,7 +232,40 @@ export interface RejectedContract {
   reason: string;
 }
 
+// One strike and side of the chain as the engine saw it: the raw quote that IV-history persistence stores.
+export interface ChainSnapshotRow {
+  strike: number;
+  optionType: "CE" | "PE";
+  bid: number | null;
+  ask: number | null;
+  ltp: number;
+  iv: number | null;
+  delta: number | null;
+  theta: number | null;
+  gamma: number | null;
+  oi: number;
+  volume: number;
+  ivProvenance: string | null;
+  greeksProvenance: string | null;
+  quoteFetchedAt: string;   // when the chain was evaluated
+}
+
+const CHAIN_SNAPSHOT_STRIKES = 13; // the strikes nearest ATM: 6 each side plus ATM
+
+export function chainSnapshotOf(s: Snapshot, atm: number, quoteFetchedAt: string): ChainSnapshotRow[] {
+  const nearest = [...s.chain].sort((a, b) => Math.abs(a.strike - atm) - Math.abs(b.strike - atm)).slice(0, CHAIN_SNAPSHOT_STRIKES);
+  return nearest.flatMap((row) => (["CE", "PE"] as const).map((optionType) => {
+    const q = optionType === "CE" ? row.call : row.put;
+    return {
+      strike: row.strike, optionType, bid: q.bid ?? null, ask: q.ask ?? null, ltp: q.ltp, iv: q.iv ?? null,
+      delta: q.delta ?? null, theta: q.theta ?? null, gamma: q.gamma ?? null, oi: q.oi, volume: q.volume,
+      ivProvenance: q.ivProvenance ?? null, greeksProvenance: q.greeksProvenance ?? null, quoteFetchedAt,
+    };
+  }));
+}
+
 export interface OptionsOpportunityResult {
+  chainSnapshot?: ChainSnapshotRow[];
   timestamp: string;
   engineVersion: string;
   underlying: string;
@@ -1288,6 +1321,8 @@ export function evaluateOptionsOpportunity(
     timestamp,
     engineVersion: OPPORTUNITY_ENGINE_VERSION,
     underlying: underlyingLabel,
+    // Additive, diagnostic only: the strikes nearest ATM, persisted for IV history. Nothing here changes a grade.
+    chainSnapshot: chainSnapshotOf(s, atm, timestamp),
     source: aggregateRequiredSource(Object.values(s.sources)),
     dataQuality: dq,
     marketRegime: regime,

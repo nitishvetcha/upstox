@@ -1,3 +1,4 @@
+import type { DepthLevel } from "./depthFill.ts";
 export type IndexId = "nifty" | "banknifty" | "finnifty" | "midcpnifty" | "sensex" | "bankex";
 export type CommodityId = "crudeoil" | "naturalgas" | "goldm" | "silverm";
 export type UnderlyingId = IndexId | CommodityId;
@@ -41,6 +42,8 @@ export interface Quote {
   gamma?: number | null;
   theta?: number | null;
   vega?: number | null;
+  /** Up to 5 levels per side from the quote feed, best first (buy = bids, sell = asks). Absent for mock and backtest quotes. */
+  depth?: { buy: DepthLevel[]; sell: DepthLevel[] } | null;
   /** Upstox canonical instrument key for this option side (e.g. NSE_FO|NIFTY06OCT2026CE22700).
    *  null when the chain does not provide one (backtest/mock). Never constructed — must come from the source. */
   instrumentKey?: string | null;

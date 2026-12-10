@@ -35,6 +35,7 @@ export const GUARDED = {
   "historical-expired-probe.ts": "upstox",
   "historical-coverage-probe.ts": "upstox",
   "fetch-index-history.ts": "upstox",
+  "backfill-index-intraday.ts": "upstox",
   "fetch-india-vix.ts": "upstox",
   "historical-pilot-acquire.ts": "upstox",
   "rate-limit-test.ts": "upstox",

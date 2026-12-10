@@ -27,6 +27,7 @@ import { commodityMarketStatus, tradeFreshnessOf } from "../time.ts";
 import { pruneRunFiles } from "./runLogRetention.ts";
 import { execV1RejectionCode, recordExecV1Scan } from "../lab/scanStatus.ts";
 import { istDay } from "../paperMath.ts";
+import { appendIvCycle, atmIvOf, ivHistoryDir } from "../options/ivHistory.ts";
 
 // ── Audit log ─────────────────────────────────────────────────────────────────
 
@@ -424,6 +425,7 @@ export async function runLiveOpportunityCollection(
         continue;
       }
       hasLive = true;
+      persistIvCycle(label, r, now);
 
       for (const c of candidates) {
         const multiLeg = isMultiLegCandidate(c);
@@ -564,4 +566,18 @@ export async function runLiveOpportunityCollection(
   }
 
   return result;
+}
+
+// IV history for the rolling IVP. Only a verified LIVE chain reaches here (the caller checks data quality first). Best-effort:
+// a write fault is swallowed so it can never block a scan.
+function persistIvCycle(label: string, r: OptionsOpportunityResult, now: Date): void {
+  try {
+    if (!r.chainSnapshot?.length) return;
+    appendIvCycle(ivHistoryDir(), {
+      at: r.timestamp, index: label, day: istDay(now), spot: r.spot, atmStrike: r.atmStrike,
+      atmIv: atmIvOf(r.chainSnapshot, r.atmStrike), rows: r.chainSnapshot,
+    });
+  } catch {
+    // best-effort
+  }
 }

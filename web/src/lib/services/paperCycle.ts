@@ -28,7 +28,10 @@ import { reconcileOptionOpportunities, syncLinkedOpportunities } from "./paperOp
 import { getPaperTradingEngine } from "./paperStore.ts";
 import { evaluateOpenSwingPositions, runDailySwingPaperHook, SWING_PAPER_STRATEGY_KEY } from "./swingPaperEodRunner.ts";
 import { recordAutomationRun, supabasePersistenceIssue } from "./supabasePersistence.ts";
-import { tokenStatus, verifyCurrentCredentialCached } from "./upstoxAuth.ts";
+import { getAccessToken, tokenStatus, verifyCurrentCredentialCached } from "./upstoxAuth.ts";
+import { verifyEntryCharges } from "./upstoxCharges.ts";
+import { dataRoot } from "../dataRoot.ts";
+import path from "node:path";
 import {
   CHECKPOINT_HEARTBEAT_MS,
   checkpointValidationStateSerialized,
@@ -371,7 +374,7 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
       const { POST } = await import("../../app/api/paper-opportunities/monitor/route.ts");
       return POST(new Request("http://internal/api/paper-opportunities/monitor", { method: "POST", headers: operator }));
     },
-    open: (opportunityId) => runOpenFlow(opportunityId),
+    open: (opportunityId) => runOpenFlow(opportunityId).then((result) => { void verifyOpenedCharges(opportunityId); return result; }),
     labCollect: (now) => runLabCollection(now),
     labAlerts: async (now) => {
       const snapshot = await persistLabScanSnapshot({ nowMs: now.getTime(), marketOpen: activeWindows(now).nse });
@@ -433,4 +436,25 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
     persistenceIssue: () => supabasePersistenceIssue(),
     record: (id, status, payload) => recordAutomationRun(id, "PAPER_CYCLE", status, payload),
   };
+}
+
+// Advisory: checks the entry we just opened against Upstox's own charges and margin, appending to
+// .data/charges-verification.jsonl. It never blocks, changes or re-prices a trade; every failure is swallowed.
+async function verifyOpenedCharges(opportunityId: string): Promise<void> {
+  try {
+    const tradeId = getPaperOpportunity(opportunityId)?.openedPaperTradeId;
+    const trade = tradeId ? getPaperTradingEngine().getTrades().find((t) => t.id === tradeId) : undefined;
+    const leg = trade?.legs.find((l) => l.side === "BUY" && l.instrumentKey);
+    if (!trade || !leg?.instrumentKey) return;
+    const token = await getAccessToken().catch(() => null);
+    if (!token) return;
+    await verifyEntryCharges({
+      token,
+      tradeId: trade.id,
+      order: { instrumentKey: leg.instrumentKey, quantity: trade.quantity, price: leg.entryFillPrice, side: "BUY" },
+      logFile: path.join(dataRoot(), "charges-verification.jsonl"),
+    });
+  } catch {
+    // advisory only
+  }
 }
