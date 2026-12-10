@@ -125,3 +125,73 @@ test("a strategy with 3 costed trades in quarantine shows that progress, keeps t
     g.fetch = previousFetch;
   }
 });
+
+const mcxGroup = (container: HTMLElement) =>
+  (Array.from(container.querySelectorAll("details")) as HTMLDetailsElement[]).find((d) => /MCX Options Readiness/.test(d.querySelector("summary")?.textContent ?? ""));
+
+const laneCard = (name: string, completedTrades: number) => ({
+  strategy: name, verdict: "INSUFFICIENT_EVIDENCE", completedTrades, netR: 0, profitFactor: null, maxDrawdownR: 0,
+  distinctRegimes: [], costedLedgerRecords: completedTrades, quarantinedTrades: 0, excludedRecords: 0, blockers: [],
+  exclusionReasons: {}, setups: [], nextRequirement: "Collect more.", realMoneyEligible: false,
+});
+const laneReport = (mcxTrades: number) => ({
+  ...report,
+  labComparison: [],
+  strategies: [
+    laneCard("EQUITY_STOCKS", 0), laneCard("NIFTY_OPTIONS", 2), laneCard("BANKNIFTY_OPTIONS", 0), laneCard("OTHER_INDEX_OPTIONS", 0),
+    laneCard("MCX_CRUDEOIL", mcxTrades), laneCard("MCX_NATURALGAS", 0), laneCard("MCX_GOLDM", 0), laneCard("MCX_SILVERM", 0),
+  ],
+  execV1Scan: {
+    day: "2026-12-10", cycles: 40, evaluated: 120, passed: 3, reasons: { SPREAD_WIDE: 70, DELTA_OUT_OF_RANGE: 30, NO_QUOTE: 17 }, at: "2026-12-10T10:00:00.000Z",
+  },
+});
+
+async function withFetch(payload: unknown, fn: () => Promise<void>) {
+  const previous = g.fetch;
+  g.fetch = async () => new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } });
+  try { await fn(); } finally { g.fetch = previous; }
+}
+
+test("the stock card is off the grid; index lanes lead; MCX sits in a collapsed optional group when it has no trades", async () => {
+  await withFetch(laneReport(0), async () => {
+    const { container, root } = await mount();
+    await settle();
+    const titles = (Array.from(container.querySelectorAll("article h2")) as HTMLElement[]).map((h) => h.textContent);
+    assert.ok(!titles.includes("EQUITY STOCKS"), "Exec-V1 is options-only: no stock card");
+    assert.deepEqual(titles.slice(0, 3), ["NIFTY OPTIONS", "BANKNIFTY OPTIONS", "OTHER INDEX OPTIONS"]);
+    const group = mcxGroup(container);
+    assert.ok(group, "the optional MCX group is rendered");
+    assert.match(group.querySelector("summary")?.textContent ?? "", /MCX Options Readiness \(Optional\)/);
+    assert.equal(group.open, false, "no MCX trades: the group stays collapsed");
+    assert.equal(group.querySelectorAll("article").length, 4, "the four MCX cards live inside the group");
+    await act(async () => root.unmount());
+  });
+});
+
+test("the MCX group opens by itself once any MCX card has trades", async () => {
+  await withFetch(laneReport(2), async () => {
+    const { container, root } = await mount();
+    await settle();
+    const group = mcxGroup(container)!;
+    assert.equal(group.open, true, "MCX trades recorded: the group is open");
+    await act(async () => root.unmount());
+  });
+});
+
+test("today's Exec-V1 scan line shows evaluated, passed, refused and the top rejection reasons", async () => {
+  await withFetch(laneReport(0), async () => {
+    const { container, root } = await mount();
+    await settle();
+    assert.match(container.textContent ?? "", /Exec-V1 scan today: 40 cycles · 120 candidates evaluated · 3 passed · 117 refused · top reasons: spread wide 70, delta out of range 30, no quote 17\./);
+    await act(async () => root.unmount());
+  });
+});
+
+test("before any cycle today, the scan line says so instead of showing zeros", async () => {
+  await withFetch({ ...laneReport(0), execV1Scan: null }, async () => {
+    const { container, root } = await mount();
+    await settle();
+    assert.match(container.textContent ?? "", /Exec-V1 scan today: no option collector cycle has evaluated a candidate yet\./);
+    await act(async () => root.unmount());
+  });
+});

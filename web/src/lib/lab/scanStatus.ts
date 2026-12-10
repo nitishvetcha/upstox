@@ -101,15 +101,47 @@ export function spreadBlocksOn(day: string): number {
   return spreadBlocks?.day === day ? spreadBlocks.count : 0;
 }
 
+// Exec-V1 option collector, per IST day: how many candidates each cycle evaluated, how many passed every gate, and why
+// the rest were refused. A candidate is either passed or counted in exactly one reason.
+export interface ExecV1ScanDay {
+  day: string;                       // IST date, e.g. "2026-12-10"
+  cycles: number;                    // collector cycles that evaluated candidates today
+  evaluated: number;
+  passed: number;
+  reasons: Record<string, number>;   // rejection code -> candidates refused
+  at: string;                        // ISO time of the latest cycle
+}
+let execV1Day: ExecV1ScanDay | null = null;
+export function recordExecV1Scan(day: string, at: Date, cycle: { evaluated: number; passed: number; reasons: Record<string, number> }): void {
+  const base = execV1Day?.day === day ? execV1Day : { day, cycles: 0, evaluated: 0, passed: 0, reasons: {} as Record<string, number> };
+  const reasons = { ...base.reasons };
+  for (const [code, n] of Object.entries(cycle.reasons)) reasons[code] = (reasons[code] ?? 0) + n;
+  execV1Day = { day, cycles: base.cycles + 1, evaluated: base.evaluated + cycle.evaluated, passed: base.passed + cycle.passed, reasons, at: at.toISOString() };
+}
+export function execV1ScanOn(day: string): ExecV1ScanDay | null {
+  return execV1Day?.day === day ? execV1Day : null;
+}
+// Maps a free-text engine rejection (opportunityEngine rej()) to a stable code the readiness page can count.
+export function execV1RejectionCode(reason: string): string {
+  if (/Wide spread|Invalid or missing bid\/ask/.test(reason)) return /Invalid or missing/.test(reason) ? "NO_QUOTE" : "SPREAD_WIDE";
+  if (/Low OI|Low volume/.test(reason)) return "LIQUIDITY_LOW";
+  if (/Delta|R:R/.test(reason)) return /R:R/.test(reason) ? "RR_BELOW_MIN" : "DELTA_OUT_OF_RANGE";
+  if (/IVP|IV percentile/i.test(reason)) return "IVP_CAP";
+  if (/Theta Guard|0-DTE/.test(reason)) return "ZERO_DTE_RULE";
+  if (/Stale|MISMATCH|unavailable|Missing canonical|unverified/i.test(reason)) return "PRICE_UNVERIFIED";
+  return "OTHER";
+}
+
 // Everything above in one value, for persistence (scanSnapshot.ts).
 export interface LabScanSnapshot {
   at: string | null;
   readiness: LabBarReadiness[];
   dailyContext: DailyContextRow[];
   spreadBlocks: { day: string; count: number } | null;
+  execV1: ExecV1ScanDay | null;
 }
 export function labScanSnapshot(): LabScanSnapshot {
-  return { at: lastScanAt, readiness, dailyContext: dailyContextRows, spreadBlocks };
+  return { at: lastScanAt, readiness, dailyContext: dailyContextRows, spreadBlocks, execV1: execV1Day };
 }
 // Restores a stored snapshot only when it is newer than what this process already scanned.
 export function restoreLabScanSnapshot(s: LabScanSnapshot): boolean {
@@ -118,5 +150,16 @@ export function restoreLabScanSnapshot(s: LabScanSnapshot): boolean {
   readiness = s.readiness;
   dailyContextRows = s.dailyContext;
   spreadBlocks = s.spreadBlocks;
+  execV1Day = s.execV1;
   return true;
+}
+
+// One line for /readiness: today's Exec-V1 option scan. A quiet day still reads as scanning when cycles ran with no pass.
+export function execV1ScanText(scan: ExecV1ScanDay | null | undefined, now: Date): string {
+  const today = new Date(now.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10);
+  if (!scan || scan.day !== today) return "Exec-V1 scan today: no option collector cycle has evaluated a candidate yet.";
+  const failed = scan.evaluated - scan.passed;
+  const top = Object.entries(scan.reasons).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 3)
+    .map(([code, n]) => `${code.replace(/_/g, " ").toLowerCase()} ${n}`);
+  return `Exec-V1 scan today: ${scan.cycles} cycles · ${scan.evaluated} candidates evaluated · ${scan.passed} passed · ${failed} refused${top.length ? ` · top reasons: ${top.join(", ")}` : ""}.`;
 }

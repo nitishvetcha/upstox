@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { dataRoot } from "../dataRoot.ts";
 import { durableIo, type DurableIo } from "../services/durableState.ts";
-import { labScanSnapshot, restoreLabScanSnapshot, type LabScanSnapshot } from "./scanStatus.ts";
+import { labScanSnapshot, restoreLabScanSnapshot, type ExecV1ScanDay, type LabScanSnapshot } from "./scanStatus.ts";
 
 export const LAB_SCAN_DURABLE = "lab_scan_status";
 const DURABLE_EVERY_MS = 5 * 60_000;
@@ -23,7 +23,9 @@ export function parseLabScanSnapshot(raw: unknown): LabScanSnapshot | null {
   const dailyContext = Array.isArray(s.dailyContext) ? s.dailyContext.filter((r) => r && typeof r.index === "string") : [];
   const sb = s.spreadBlocks;
   const spreadBlocks = sb && typeof sb.day === "string" && Number.isFinite(sb.count) ? { day: sb.day, count: sb.count } : null;
-  return { at: s.at, readiness: s.readiness, dailyContext, spreadBlocks };
+  const ev = s.execV1 as ExecV1ScanDay | null | undefined;
+  const execV1 = ev && typeof ev.day === "string" && Number.isFinite(ev.evaluated) && Number.isFinite(ev.passed) && ev.reasons && typeof ev.reasons === "object" ? ev : null;
+  return { at: s.at, readiness: s.readiness, dailyContext, spreadBlocks, execV1 };
 }
 
 let savedLocalAt: string | null = null;

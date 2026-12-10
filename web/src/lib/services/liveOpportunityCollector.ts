@@ -25,6 +25,8 @@ import { COMMODITIES, getUnderlyingInstrument, isCommodityId } from "./instrumen
 import type { StockOpportunityResult } from "../engine/stockOpportunityEngine.ts";
 import { commodityMarketStatus, tradeFreshnessOf } from "../time.ts";
 import { pruneRunFiles } from "./runLogRetention.ts";
+import { execV1RejectionCode, recordExecV1Scan } from "../lab/scanStatus.ts";
+import { istDay } from "../paperMath.ts";
 
 // ── Audit log ─────────────────────────────────────────────────────────────────
 
@@ -377,6 +379,13 @@ export async function runLiveOpportunityCollection(
   let hasMock = false;
   let hasAuthExpired = false;
   let hasAuthUnavailable = false;
+  // Exec-V1 scan diagnostics (scanStatus.ts): each candidate ends as passed or in exactly one rejection code.
+  const scan = { evaluated: 0, passed: 0, reasons: {} as Record<string, number> };
+  const rejectCandidate = (code: string, message: string) => {
+    result.rejected++;
+    scan.reasons[code] = (scan.reasons[code] ?? 0) + 1;
+    result.errors.push(message);
+  };
 
   // ── Options (sequential to keep RSS < 300 MB on Render 512 MB / 0.1 vCPU) ─
   const optionSources: Array<{ label: OptionSourceLabel; fetch: () => Promise<OptionsOpportunityResult> }> = [];
@@ -395,6 +404,11 @@ export async function runLiveOpportunityCollection(
       const candidates = collectOptionCandidates(r);
       result.generated += (r.topOpportunities?.length ?? 0) + (r.rejectedContracts?.length ?? 0);
       result.rejected += r.rejectedContracts?.length ?? 0;
+      for (const rc of r.rejectedContracts ?? []) {
+        scan.evaluated++;
+        const code = execV1RejectionCode(rc.reason);
+        scan.reasons[code] = (scan.reasons[code] ?? 0) + 1;
+      }
 
       const dqValues = Object.values(r.dataQuality ?? {});
       if (dqValues.some((v) => v === "MOCK")) hasMock = true;
@@ -405,6 +419,8 @@ export async function runLiveOpportunityCollection(
       if (!hasRequiredLiveQuality(r.dataQuality ?? {})) {
         result.rejected += r.topOpportunities?.length ?? 0;
         result.errors.push(`${label}: non-LIVE data quality`);
+        scan.evaluated += candidates.length;
+        scan.reasons.NON_LIVE_DATA = (scan.reasons.NON_LIVE_DATA ?? 0) + candidates.length;
         continue;
       }
       hasLive = true;
@@ -415,67 +431,60 @@ export async function runLiveOpportunityCollection(
           // Commodity path only models single-leg options; skip spreads quietly without stalling collection.
           continue;
         }
+        scan.evaluated++;
         if (multiLeg && !INDEX_LABELS.has(label)) {
-          result.rejected++;
-          result.errors.push(`${label} ${c.strike}${c.optionType}: Multi-leg strategy ${c.strategyType ?? "spread"} rejected`);
+          rejectCandidate("MULTI_LEG_NOT_ALLOWED", `${label} ${c.strike}${c.optionType}: Multi-leg strategy ${c.strategyType ?? "spread"} rejected`);
           continue;
         }
         if (multiLeg) {
           const check = validateSpreadIntegrity(c);
           if (!check.isValid) {
-            result.rejected++;
-            result.errors.push(`${label} ${c.strike}${c.optionType}: Multi-leg strategy ${c.strategyType ?? "spread"} invalid (${check.error})`);
+            rejectCandidate("SPREAD_INVALID", `${label} ${c.strike}${c.optionType}: Multi-leg strategy ${c.strategyType ?? "spread"} invalid (${check.error})`);
             continue;
           }
           // Check short-leg wide spread too when present
           const wideLeg = c.legs?.find((l) => l.spreadPct != null && l.spreadPct > 5.0);
           if (wideLeg) {
-            result.rejected++;
-            result.errors.push(`${label} ${c.strike}${c.optionType}: spread leg ${wideLeg.strike}${wideLeg.type} spread ${wideLeg.spreadPct!.toFixed(1)}% exceeds 5.0% actionable limit`);
+            rejectCandidate("SPREAD_WIDE", `${label} ${c.strike}${c.optionType}: spread leg ${wideLeg.strike}${wideLeg.type} spread ${wideLeg.spreadPct!.toFixed(1)}% exceeds 5.0% actionable limit`);
             continue;
           }
         }
         if (c.grade === "REJECT" || c.grade === "C") {
-          result.rejected++;
-          result.errors.push(`${label} ${c.strike}${c.optionType}: ${c.grade} grade (${c.grade === "C" ? "watch-only" : "unverified or poor quality"})`);
+          rejectCandidate(`GRADE_${c.grade}`, `${label} ${c.strike}${c.optionType}: ${c.grade} grade (${c.grade === "C" ? "watch-only" : "unverified or poor quality"})`);
           continue;
         }
         if (c.spreadPct !== null && c.spreadPct > 5.0) {
-          result.rejected++;
-          result.errors.push(`${label} ${c.strike}${c.optionType}: spread ${c.spreadPct.toFixed(1)}% exceeds 5.0% actionable limit`);
+          rejectCandidate("SPREAD_WIDE", `${label} ${c.strike}${c.optionType}: spread ${c.spreadPct.toFixed(1)}% exceeds 5.0% actionable limit`);
           continue;
         }
         if (c.spreadPct === null) {
-          result.rejected++;
-          result.errors.push(`${label} ${c.strike}${c.optionType}: missing bid/ask quote`);
+          rejectCandidate("NO_QUOTE", `${label} ${c.strike}${c.optionType}: missing bid/ask quote`);
           continue;
         }
         const exec = executionBlockFor({
           label, isCommodity, bid: c.bid, ask: c.ask, oi: c.oi, volume: c.volume, expiry: c.expiry, now,
         });
         if (exec) {
-          result.rejected++;
           result.executionBlocked![exec.code] = (result.executionBlocked![exec.code] ?? 0) + 1;
-          result.errors.push(`${label} ${c.strike}${c.optionType}: ${exec.message}`);
+          rejectCandidate(exec.code, `${label} ${c.strike}${c.optionType}: ${exec.message}`);
           continue;
         }
         if (c.delta === null || !Number.isFinite(c.delta) || Math.abs(c.delta) < 0.10 || Math.abs(c.delta) > 0.80) {
-          result.rejected++;
-          result.errors.push(`${label} ${c.strike}${c.optionType}: delta ${c.delta} invalid or outside [0.10, 0.80]`);
+          rejectCandidate("DELTA_OUT_OF_RANGE", `${label} ${c.strike}${c.optionType}: delta ${c.delta} invalid or outside [0.10, 0.80]`);
           continue;
         }
         if (c.lastTradeTime !== undefined) {
           const mktStat = isCommodity ? commodityMarketStatus(now) : marketStatus(now);
           if (!c.lastTradeTime || tradeFreshnessOf(c.lastTradeTime, now, 1, mktStat as never).freshness !== "LIVE") {
-            result.rejected++;
-            result.errors.push(`${label} ${c.strike}${c.optionType}: unverified contract quote freshness`);
+            rejectCandidate("STALE_CONTRACT_QUOTE", `${label} ${c.strike}${c.optionType}: unverified contract quote freshness`);
             continue;
           }
         }
         result.accepted++;
         let paper: PaperOpportunity;
         try { paper = optionToPaper(c, label, r.spot, r.marketRegime); }
-        catch (e) { result.rejected++; result.errors.push(`${label} ${c.strike}${c.optionType}: ${(e as Error).message}`); continue; }
+        catch (e) { rejectCandidate("BUILD_FAILED", `${label} ${c.strike}${c.optionType}: ${(e as Error).message}`); continue; }
+        scan.passed++;
         const key = buildIdentityKey(paper);
 
         if (openKeys.has(key)) {
@@ -534,6 +543,8 @@ export async function runLiveOpportunityCollection(
   } else {
     result.source = "UNAVAILABLE";
   }
+
+  recordExecV1Scan(istDay(now), now, scan);
 
   // Record session evidence
   try {

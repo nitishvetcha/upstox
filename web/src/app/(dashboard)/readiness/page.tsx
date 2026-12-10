@@ -6,6 +6,7 @@ import type { McxContractHealth } from "@/lib/services/mcxContractHealth";
 import type { LabComparisonRow } from "@/lib/lab/comparison";
 import { numText } from "@/lib/displayNumbers";
 import { breakerLine, grossToNetText, persistenceLine, type HealthLine } from "@/lib/paperHealth";
+import { execV1ScanText, type ExecV1ScanDay } from "@/lib/lab/scanStatus";
 
 type Payload = {
   generatedAt: string;
@@ -19,6 +20,7 @@ type Payload = {
   ledger?: { closedTrades: number; grossPnL: number; totalCosts: number; netPnL: number };
   persistence?: { cloudConfigured: boolean; issue: string | null; restoreBlock: string | null };
   breaker?: { status: string; isTradeAllowed: boolean; activeReasons: string[] };
+  execV1Scan?: ExecV1ScanDay | null;
 };
 
 const tone = (value: string) => value === "PAPER_EVIDENCE_SUFFICIENT" || value === "READY_FOR_LIVE_CHECK" || value === "LIVE_VERIFIED"
@@ -37,6 +39,31 @@ const HEALTH_TONE: Record<HealthLine["tone"], string> = {
 const plain = (n: number | null | undefined) => (typeof n === "number" && Number.isFinite(n) ? String(n) : "—");
 const pct = (n: number | null | undefined) => (typeof n === "number" && Number.isFinite(n) ? `${Math.round(n * 100)}%` : "—");
 
+const MCX_LANES: string[] = ["MCX_CRUDEOIL", "MCX_NATURALGAS", "MCX_GOLDM", "MCX_SILVERM"];
+
+function StrategyCard({ strategy, requirements }: { strategy: StrategyReadinessReport; requirements: Payload["requirements"] }) {
+  return <article key={strategy.strategy} className="flex flex-col rounded-xl border border-zinc-800 bg-zinc-900 p-4">
+        <div className="flex items-start justify-between gap-3">
+          <h2 className="font-semibold text-zinc-100">{strategy.strategy.replace(/_/g, " ")}</h2>
+          <span className={`shrink-0 rounded border px-2 py-1 text-xs font-semibold ${tone(strategy.verdict)}`}>{strategy.verdict.replace(/_/g, " ")}</span>
+        </div>
+        <dl className="mt-4 grid grid-cols-3 gap-2 text-sm">
+          <div><dt className="text-zinc-500">Trades</dt><dd className="font-mono text-zinc-100">{plain(strategy.completedTrades)}</dd></div>
+          <div><dt className="text-zinc-500">Net R</dt><dd className="font-mono text-zinc-100">{numText(strategy.netR)}</dd></div>
+          <div><dt className="text-zinc-500">Profit factor</dt><dd className="font-mono text-zinc-100">{numText(strategy.profitFactor)}</dd></div>
+        </dl>
+        <p className="mt-3 text-xs text-zinc-400">Costed ledger: <span className="font-mono text-zinc-200">{plain(strategy.costedLedgerRecords)}</span> <span className="text-zinc-500">(needs {plain(requirements.setupQuarantineTrades ?? 30)}/setup to unlock readiness)</span></p>
+        {strategy.blockers.length > 0 && <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-amber-200">{strategy.blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul>}
+        <p className="mt-auto pt-3 text-xs text-zinc-400">{strategy.nextRequirement}</p>
+        <details className="mt-3 border-t border-zinc-800 pt-2 text-xs text-zinc-500">
+          <summary className="cursor-pointer hover:text-zinc-300">Ledger detail</summary>
+          <p className="mt-2">Drawdown {numText(strategy.maxDrawdownR)}R · regimes {strategy.distinctRegimes.join(", ") || "none"} · costed ledger trades {plain(strategy.costedLedgerRecords)} · quarantined outcomes {plain(strategy.quarantinedTrades)} · excluded records {plain(strategy.excludedRecords)}</p>
+          <p className="mt-1">Excluded: {Object.entries(strategy.exclusionReasons ?? {}).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(" · ") || "none"}</p>
+          {strategy.setups.length > 0 && <div className="mt-3 overflow-x-auto"><table className="w-full text-left text-xs tabular-nums"><thead className="text-zinc-500"><tr><th className="py-1">Setup</th><th>Trades</th><th>Net R</th><th>PF</th><th>Status</th></tr></thead><tbody>{strategy.setups.map((setup) => <tr key={setup.setup} className="border-t border-zinc-800"><td className="py-1.5">{setup.setup}</td><td>{plain(setup.completedTrades)}</td><td>{numText(setup.netR)}</td><td>{numText(setup.profitFactor)}</td><td>{setup.status.replace(/_/g, " ")}</td></tr>)}</tbody></table></div>}
+        </details>
+      </article>;
+}
+
 export default function ReadinessPage() {
   const [data, setData] = useState<Payload | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -50,6 +77,11 @@ export default function ReadinessPage() {
 
   if (error) return <p className="text-red-300">{error}</p>;
   if (!data) return <p className="text-zinc-400">Loading live-paper readiness…</p>;
+  // Exec-V1 is options-only, so the stock card would always read 0: it stays in the API payload, off this grid.
+  const visible = data.strategies.filter((strategy) => strategy.strategy !== "EQUITY_STOCKS");
+  const core = visible.filter((strategy) => !MCX_LANES.includes(strategy.strategy));
+  const mcx = visible.filter((strategy) => MCX_LANES.includes(strategy.strategy));
+  const mcxActive = mcx.some((strategy) => (strategy.completedTrades ?? 0) > 0);
   return <div className="mx-auto max-w-6xl space-y-6 text-zinc-200">
     <header>
       <p className="text-xs font-semibold uppercase tracking-widest text-sky-400">Validation control room</p>
@@ -82,28 +114,19 @@ export default function ReadinessPage() {
       </details>
     )}
 
-    <section className="grid items-stretch gap-3 md:grid-cols-2">
-      {data.strategies.map((strategy) => <article key={strategy.strategy} className="flex flex-col rounded-xl border border-zinc-800 bg-zinc-900 p-4">
-        <div className="flex items-start justify-between gap-3">
-          <h2 className="font-semibold text-zinc-100">{strategy.strategy.replace(/_/g, " ")}</h2>
-          <span className={`shrink-0 rounded border px-2 py-1 text-xs font-semibold ${tone(strategy.verdict)}`}>{strategy.verdict.replace(/_/g, " ")}</span>
-        </div>
-        <dl className="mt-4 grid grid-cols-3 gap-2 text-sm">
-          <div><dt className="text-zinc-500">Trades</dt><dd className="font-mono text-zinc-100">{plain(strategy.completedTrades)}</dd></div>
-          <div><dt className="text-zinc-500">Net R</dt><dd className="font-mono text-zinc-100">{numText(strategy.netR)}</dd></div>
-          <div><dt className="text-zinc-500">Profit factor</dt><dd className="font-mono text-zinc-100">{numText(strategy.profitFactor)}</dd></div>
-        </dl>
-        <p className="mt-3 text-xs text-zinc-400">Costed ledger: <span className="font-mono text-zinc-200">{plain(strategy.costedLedgerRecords)}</span> <span className="text-zinc-500">(needs {plain(data.requirements.setupQuarantineTrades ?? 30)}/setup to unlock readiness)</span></p>
-        {strategy.blockers.length > 0 && <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-amber-200">{strategy.blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul>}
-        <p className="mt-auto pt-3 text-xs text-zinc-400">{strategy.nextRequirement}</p>
-        <details className="mt-3 border-t border-zinc-800 pt-2 text-xs text-zinc-500">
-          <summary className="cursor-pointer hover:text-zinc-300">Ledger detail</summary>
-          <p className="mt-2">Drawdown {numText(strategy.maxDrawdownR)}R · regimes {strategy.distinctRegimes.join(", ") || "none"} · costed ledger trades {plain(strategy.costedLedgerRecords)} · quarantined outcomes {plain(strategy.quarantinedTrades)} · excluded records {plain(strategy.excludedRecords)}</p>
-          <p className="mt-1">Excluded: {Object.entries(strategy.exclusionReasons ?? {}).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(" · ") || "none"}</p>
-          {strategy.setups.length > 0 && <div className="mt-3 overflow-x-auto"><table className="w-full text-left text-xs tabular-nums"><thead className="text-zinc-500"><tr><th className="py-1">Setup</th><th>Trades</th><th>Net R</th><th>PF</th><th>Status</th></tr></thead><tbody>{strategy.setups.map((setup) => <tr key={setup.setup} className="border-t border-zinc-800"><td className="py-1.5">{setup.setup}</td><td>{plain(setup.completedTrades)}</td><td>{numText(setup.netR)}</td><td>{numText(setup.profitFactor)}</td><td>{setup.status.replace(/_/g, " ")}</td></tr>)}</tbody></table></div>}
-        </details>
-      </article>)}
+    <section aria-label="Exec-V1 option lanes" className="space-y-2">
+      <p className="text-xs text-zinc-400">{execV1ScanText(data.execV1Scan, new Date())}</p>
+      <div className="grid items-stretch gap-3 md:grid-cols-2">
+        {core.map((strategy) => <StrategyCard key={strategy.strategy} strategy={strategy} requirements={data.requirements} />)}
+      </div>
     </section>
+
+    <details open={mcxActive} className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4">
+      <summary className="cursor-pointer text-sm font-semibold text-zinc-200 hover:text-zinc-100">MCX Options Readiness (Optional){mcxActive ? " · trades recorded" : ""}</summary>
+      <div className="mt-3 grid items-stretch gap-3 md:grid-cols-2">
+        {mcx.map((strategy) => <StrategyCard key={strategy.strategy} strategy={strategy} requirements={data.requirements} />)}
+      </div>
+    </details>
 
     <section>
       <h2 className="mb-1 text-lg font-semibold text-zinc-100">Strategy Lab Comparison</h2>

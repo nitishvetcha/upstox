@@ -15,6 +15,8 @@ import { supabaseEnabled, supabasePersistenceIssue } from "@/lib/services/supaba
 import { paperPersistenceBlockedReason } from "@/lib/services/paperValidationPersistence";
 import { circuitBreaker } from "@/lib/services/portfolioCircuitBreaker";
 import { buildPaperLedgerReport } from "@/lib/paperReport";
+import { execV1ScanOn } from "@/lib/lab/scanStatus";
+import { istDay } from "@/lib/paperMath";
 
 // Read-only operator report. It cannot place orders or mark a strategy ready
 // for real money; see `realMoneyEligible: false` on every returned strategy.
@@ -46,6 +48,8 @@ export async function GET(request: Request) {
     },
     breaker: circuitBreaker.getState(),
     labComparison: labComparison(opportunities, trades),
+    // Today's Exec-V1 option scan: candidates evaluated, passed, and why the rest were refused (null before the first cycle).
+    execV1Scan: execV1ScanOn(istDay(new Date())),
     mcxContractHealth: mcxContractHealth(),
     collectorFilterVersion: COLLECTOR_FILTER_VERSION,
     disclaimer: "Readiness counts only closed, costed UPSTOX_LIVE ledger trades. Live-paper evidence is research only and does not authorize real-money trading.",
