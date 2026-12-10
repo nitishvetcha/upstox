@@ -6,7 +6,7 @@ import { classifyPopulation, countBefore, istDayWindow } from "./readinessPopula
 import { buildPaperReadinessReport, currentPaperReadiness } from "./strategyReadiness.ts";
 import { EXEC_V1_EFFECTIVE_FROM } from "./executionFilters.ts";
 
-const IN_WINDOW = "2026-12-03T04:00:00.000Z";
+const IN_WINDOW = "2026-12-11T04:00:00.000Z"; // after EXEC_V1_EFFECTIVE_FROM (2026-12-10 IST midnight)
 const BEFORE_WINDOW = "2026-11-20T04:00:00.000Z";
 
 function signal(overrides: Record<string, unknown> = {}): PaperOpportunity {
@@ -38,7 +38,7 @@ function trade(overrides: Record<string, unknown> = {}): PaperTrade {
     opportunityId: null,
     signalTimestamp: IN_WINDOW,
     entryTimestamp: IN_WINDOW,
-    exitTimestamp: "2026-12-03T05:00:00.000Z",
+    exitTimestamp: "2026-12-11T05:00:00.000Z",
     createdAt: IN_WINDOW,
     realizedPnL: 900,
     riskAmount: 1000,
@@ -134,7 +134,7 @@ test("Strategy Lab: a linked trade closed on a last-known mark is costed with it
   const closed = trade({ ...priced, legs: [{ exitFillSource: "LTP_FALLBACK" }] });
   const opp = signal({ ...LAB, openedPaperTradeId: closed.id, status: "TARGET1_HIT" });
   const [lab] = classifyPopulation({ opportunities: [opp], trades: [closed], from: EXEC_V1_EFFECTIVE_FROM, linkedMarksCount: true });
-  assert.deepEqual(lab!.outcome, { kind: "COSTED", realizedR: 0.9, closedAt: "2026-12-03T05:00:00.000Z" });
+  assert.deepEqual(lab!.outcome, { kind: "COSTED", realizedR: 0.9, closedAt: "2026-12-11T05:00:00.000Z" });
   // The exec-v1 population keeps the verified-quote rule for the same trade.
   const [exec] = classifyPopulation({ opportunities: [opp], trades: [closed], from: EXEC_V1_EFFECTIVE_FROM });
   assert.deepEqual(exec!.outcome, { kind: "EXCLUDED", reason: "stale_exit_mark" });

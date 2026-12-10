@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { buildDailySummary, isPricedExit, type PaperOpportunity } from "./paperOpportunityStore.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 
-const DAY = "2026-12-03";
+const DAY = "2026-12-11"; // on or after EXEC_V1_EFFECTIVE_FROM (2026-12-10 IST midnight)
 
 // The summary's performance is the ledger's costed population: a closed trade, linked to the signal it was opened from.
 function closedTrade(id: string, realizedR: number, exitReason: string, status = "CLOSED") {
