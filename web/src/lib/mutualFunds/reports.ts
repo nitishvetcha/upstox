@@ -45,10 +45,15 @@ export async function loadWatchlist(): Promise<Candidate[]> {
 
 // Disclosure-backed fields for one fund, plus its overlap with the pool. Pool funds without a disclosure stay unavailable.
 function disclosureFields(f: FundAnalytics, pool: readonly FundAnalytics[], disclosures: Map<number, SchemeDisclosure>) {
-  const own = disclosures.get(f.schemeCode);
-  const target: Holdable = { schemeCode: f.schemeCode, schemeName: f.schemeName, holdings: own?.holdings ?? null };
-  const peers: Holdable[] = pool.map((p) => ({ schemeCode: p.schemeCode, schemeName: p.schemeName, holdings: disclosures.get(p.schemeCode)?.holdings ?? null }));
-  return { holdings: own?.holdings ?? null, expenseRatio: own?.expenseRatio ?? null, overlap: holdingsOverlap(target, peers) };
+  // A TER-only scheme has an empty holdings list, which must read as unavailable, not as a portfolio with no stocks.
+  const held = (code: number): Holding[] | null => {
+    const h = disclosures.get(code)?.holdings;
+    return h && h.length > 0 ? h : null;
+  };
+  const own = held(f.schemeCode);
+  const target: Holdable = { schemeCode: f.schemeCode, schemeName: f.schemeName, holdings: own };
+  const peers: Holdable[] = pool.map((p) => ({ schemeCode: p.schemeCode, schemeName: p.schemeName, holdings: held(p.schemeCode) }));
+  return { holdings: own, expenseRatio: disclosures.get(f.schemeCode)?.expenseRatio ?? null, overlap: holdingsOverlap(target, peers) };
 }
 
 // Full figures for each requested scheme code, scored against the watchlist peers in its category, with its reasons and,

@@ -61,11 +61,14 @@ test("promoter pledge above 15% is a warning, and exactly 15% is not", () => {
   assert.equal(parseQuarterly(record({ promoterPledgePct: 150 }), ISIN)?.promoterPledgePct, null, "above 100% is invalid and dropped on its own");
 });
 
-test("the loader reads the file for an ISIN and refuses a malformed ISIN before touching the file system", () => {
+test("the loader reads one ISIN from the cache file, and refuses a malformed ISIN before touching the file system", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lt-quarterly-"));
-  fs.writeFileSync(path.join(dir, `${ISIN}.json`), JSON.stringify(record()));
-  assert.equal(loadQuarterly(ISIN, dir)?.quarters.length, 4);
-  assert.equal(loadQuarterly("INE009A01021", dir), null, "no file for this ISIN");
-  assert.equal(loadQuarterly("../../etc/passwd", dir), null, "a path-like ISIN is refused");
+  const file = path.join(dir, "quarterly-fundamentals.json");
+  fs.writeFileSync(file, JSON.stringify({ [ISIN]: record(), "INE009A01021": { ...record(), isin: "INE009A01021", quarters: "bad" } }));
+  assert.equal(loadQuarterly(ISIN, file)?.quarters.length, 4);
+  assert.equal(loadQuarterly("INE009A01021", file), null, "an invalid record for this ISIN is ignored on its own");
+  assert.equal(loadQuarterly("INE002A01018", file), null, "no record for this ISIN");
+  assert.equal(loadQuarterly("../../etc/passwd", file), null, "a path-like ISIN is refused");
+  assert.equal(loadQuarterly(ISIN, path.join(dir, "missing.json")), null, "a missing file yields nothing");
   fs.rmSync(dir, { recursive: true, force: true });
 });

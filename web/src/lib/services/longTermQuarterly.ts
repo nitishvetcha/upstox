@@ -1,11 +1,11 @@
-// Quarterly fundamentals per ISIN, read from a local cache directory (one JSON file per ISIN). The cache is filled by a data
-// job outside this module; nothing here fetches. Trailing four-quarter EPS and book value per share let P/E and P/B be
-// computed from the live price. A file that fails validation is ignored as a whole, so the valuation falls back to the
-// served key ratios rather than to a half-valid record. Server-side only (it reads the file system).
+// Quarterly fundamentals per ISIN, read from .research-data/quarterly-fundamentals.json (one object keyed by ISIN). The file is
+// filled by scripts/data/fetch-nse-fundamentals.ts; nothing here fetches. Trailing four-quarter EPS and book value per share let
+// P/E and P/B be computed from the live price. A record that fails validation is ignored as a whole, so the valuation falls back
+// to the served key ratios rather than to a half-valid record. Server-side only (it reads the file system).
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-export const QUARTERLY_DIR_DEFAULT = path.join(process.cwd(), ".research-data", "long-term-quarterly");
+export const QUARTERLY_FILE_DEFAULT = path.join(process.cwd(), ".research-data", "quarterly-fundamentals.json");
 export const PLEDGE_WARN_PCT = 15; // promoter pledge above this is a risk warning
 
 export interface QuarterEps {
@@ -84,11 +84,13 @@ export function priceToBook(ltp: number | null | undefined, q: QuarterlyFundamen
 
 export const pledgeWarning = (pct: number | null | undefined): boolean => pct != null && pct > PLEDGE_WARN_PCT;
 
-// Reads <ISIN>.json from the cache directory. The ISIN is checked before it is used in a path. Null when absent or invalid.
-export function loadQuarterly(isin: string, dir: string = process.env.LONG_TERM_QUARTERLY_DIR ?? QUARTERLY_DIR_DEFAULT): QuarterlyFundamentals | null {
+// The record for one ISIN from the cache file. Null when the ISIN is malformed, the file is absent or unreadable, or the record is invalid.
+// shortcut: the file is read on every call, which is fine for the weekly scan; cache the parsed file once it grows.
+export function loadQuarterly(isin: string, file: string = process.env.LONG_TERM_QUARTERLY_FILE ?? QUARTERLY_FILE_DEFAULT): QuarterlyFundamentals | null {
   if (!ISIN.test(isin)) return null;
   try {
-    return parseQuarterly(JSON.parse(fs.readFileSync(path.join(dir, `${isin}.json`), "utf8")), isin);
+    const all = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    return parseQuarterly(all[isin], isin);
   } catch {
     return null;
   }
