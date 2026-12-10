@@ -18,6 +18,7 @@ import { evaluateTradeRisk } from "./services/risk/riskService.ts";
 import { getRiskConfig, type RiskConfig } from "./services/risk/riskConfig.ts";
 import { configForAsset, costsFor, DEFAULT_TRANSACTION_COSTS, type TransactionCostConfig } from "./services/transactionCosts.ts";
 import { isCommodityId } from "./services/instrumentRegistry.ts";
+import { MAX_SPREAD_OF_MID, midSpreadPct } from "./services/executionFilters.ts";
 import { calculateNetValue, calculateTradePnL, deliveryCostsAsTradeCosts, expiryInstant, istDay, r2, tradeCostsFor } from "./paperMath.ts";
 import { buildPaperLedgerReport, CLOSED_STATUSES } from "./paperReport.ts";
 import { istMinutes, istToday, isTradingDay, tradeFreshnessOf } from "./time.ts";
@@ -383,9 +384,11 @@ export class PaperTradingEngine {
         if (!quote || quote.bid == null || quote.bid <= 0 || quote.ask == null || quote.ask <= 0) {
           return { created: false, trade: null, reason: `EXECUTION_QUALITY_REJECTED: ${leg.strike} ${leg.type} lacks an executable two-sided quote` };
         }
-        const spreadPct = ((quote.ask - quote.bid) / ((quote.ask + quote.bid) / 2)) * 100;
-        if (!Number.isFinite(spreadPct) || spreadPct > 2) {
-          return { created: false, trade: null, reason: `EXECUTION_QUALITY_REJECTED: ${leg.strike} ${leg.type} spread ${spreadPct.toFixed(2)}% exceeds 2.00%` };
+        // Same rule as the collector (executionBlockFor): (ask - bid) / mid. A crossed or unverifiable book is rejected.
+        const spread = midSpreadPct(quote.bid, quote.ask);
+        if (spread === null || spread > MAX_SPREAD_OF_MID) {
+          const shown = spread === null ? "unverified" : `${(spread * 100).toFixed(2)}%`;
+          return { created: false, trade: null, reason: `EXECUTION_QUALITY_REJECTED: ${leg.strike} ${leg.type} spread ${shown} of mid exceeds 2.50%` };
         }
         if (!Number.isFinite(quote.iv) || quote.iv == null || quote.iv <= 0 || !Number.isFinite(quote.delta) || quote.delta == null) {
           return { created: false, trade: null, reason: `EXECUTION_QUALITY_REJECTED: ${leg.strike} ${leg.type} is missing verified IV or delta` };

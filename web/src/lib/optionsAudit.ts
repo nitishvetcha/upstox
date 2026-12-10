@@ -2,7 +2,7 @@
 import type { OptionRow } from "./types.ts";
 import { bs } from "./services/mock.ts";
 import { FILTERS } from "./engine/opportunityEngine.ts";
-import { MAX_SPREAD_OF_MID, midSpreadPct } from "./services/executionFilters.ts";
+import { midSpreadPct } from "./services/executionFilters.ts";
 
 export const AUDIT_VERSION_LEGACY = "options-audit-1";
 export const AUDIT_VERSION = "options-audit-1a";
@@ -60,10 +60,12 @@ export interface Sample {
   chainBid?: number | null; chainAsk?: number | null; chainOi?: number; chainVolume?: number; chainDelta?: number | null;
 }
 
-// The spread half of the liquidity flag, on the execution basis: (ask - bid) / mid <= 5%. A missing, non-finite, zero or crossed bid or ask FAILS.
+// Audit and research ceiling: (ask - bid) / mid <= 5%. Wider than the 2.5% execution gate on purpose, so the audit can
+// show how many samples the execution gate would have dropped. A missing, non-finite, zero or crossed bid or ask FAILS.
+export const AUDIT_MAX_SPREAD_OF_MID = 0.05;
 export function spreadWithinCeiling(bid: number | null | undefined, ask: number | null | undefined): boolean {
   const spread = midSpreadPct(bid, ask);
-  return spread !== null && spread <= MAX_SPREAD_OF_MID;
+  return spread !== null && spread <= AUDIT_MAX_SPREAD_OF_MID;
 }
 
 export function sampleRound(rows: OptionRow[], quotes: Map<string, QuoteEntry>, spot: number, expiry: string, fetchedAt: Date, strikesEachSide = 5): Sample[] {

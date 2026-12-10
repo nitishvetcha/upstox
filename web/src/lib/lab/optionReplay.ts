@@ -39,7 +39,7 @@ const EXPIRY_CLOSE = "15:30:00";
 
 // NSE expiry calendar. NIFTY weekly: Thursday until 2025-08-31, Tuesday from 2025-09-01. BANKNIFTY weekly (Wednesday) ended after
 // 2024-11-13. BANKNIFTY monthly: last Thursday from 2024-11-14 to 2025-08-31, last Tuesday from 2025-09-01 (NSE circular
-// FAOP/68747, 25 Jun 2025; the 68685 reference could not be confirmed). An expiry on an NSE holiday or a non-regular session
+// FAOP/68685, 23 Jun 2025, and FAOP/68747, 25 Jun 2025; see time.ts). An expiry on an NSE holiday or a non-regular session
 // moves to the previous trading day (time.ts).
 // shortcut: the holiday list in time.ts covers 2025-08 onward and 2026, so earlier holiday-shifted expiries are not moved.
 const NIFTY_TUESDAY_FROM = "2025-09-01";

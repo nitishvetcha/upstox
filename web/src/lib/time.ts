@@ -62,6 +62,9 @@ export function sessionWindow(ymd: string): { open: number; close: number } | nu
   return NSE_SPECIAL_SESSIONS[ymd] ?? (isTradingDay(ymd) ? REGULAR_SESSION : null);
 }
 
+// Index expiry rules cite NSE/FAOP/68685 (23 Jun 2025) and NSE/FAOP/68747 (25 Jun 2025), which move BANKNIFTY monthly expiry
+// from the last Thursday to the last Tuesday from 2025-09-01 (applied in lab/optionReplay.ts expiryOn). 68685 is cited as
+// supplied; it was not found in public search.
 // A full regular session: the only kind of day an exchange expiry is placed on (holiday/special → previous day).
 export const isRegularSession = (ymd: string) => isTradingDay(ymd) && !NSE_SPECIAL_SESSIONS[ymd];
 

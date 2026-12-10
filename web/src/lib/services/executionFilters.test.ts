@@ -14,13 +14,13 @@ describe("bid-ask spread", () => {
   it("measures the spread against the mid price", () => {
     assert.equal(Math.round(midSpreadPct(100, 103)! * 1000) / 1000, 0.03);
   });
-  it("rejects a wide spread: 100/106 is 5.8% of mid", () => {
-    const b = executionBlockFor({ ...base, bid: 100, ask: 106 });
+  it("rejects a wide spread: 100/104 is 3.9% of mid, above the 2.5% execution gate", () => {
+    const b = executionBlockFor({ ...base, bid: 100, ask: 104 });
     assert.equal(b?.code, "SPREAD_WIDE");
-    assert.match(b?.message ?? "", /exceeds 5%/);
+    assert.match(b?.message ?? "", /exceeds 2\.5%/);
   });
-  it("allows a spread inside the 5% limit: 100/104 is 3.9% of mid", () => {
-    assert.equal(executionBlockFor({ ...base, bid: 100, ask: 104 }), null);
+  it("allows a spread inside the 2.5% limit: 100/102 is 2.0% of mid", () => {
+    assert.equal(executionBlockFor({ ...base, bid: 100, ask: 102 }), null);
   });
   it("rejects a contract with no bid or ask rather than assuming a spread", () => {
     assert.equal(executionBlockFor({ ...base, bid: null, ask: 101 })?.code, "SPREAD_WIDE");
