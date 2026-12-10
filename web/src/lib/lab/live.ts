@@ -18,6 +18,8 @@ import { cachedDailyContext, refreshDailyContext } from "./dailyContext.ts";
 import { LAB_STOCKS_STRATEGY, runLabStocksCycle, STOCK_CANDLE_TTL_MS } from "./stocksLive.ts";
 import { closes15mOf, STOCK_MAX_OPEN, type StockPrior } from "./stocks.ts";
 import { recordPremiumObservations } from "./premiumObservations.ts";
+import { recordRegimeEvent } from "./regimeLog.ts";
+import { VIX_KEY } from "../services/historicalContext.ts";
 import { logEvent } from "../ops/structuredLog.ts";
 
 type Provider = ReturnType<typeof upstoxProvider>;
@@ -58,6 +60,23 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
       } catch (err) {
         logEvent("warn", "lab_premium_record_failed", { error: err instanceof Error ? err.message : String(err) });
       }
+    },
+    // Live India VIX: the last 1m bar's close, if it is fresh. Anything else is unavailable and the candle gate fails open.
+    vixLevel: async () => {
+      if (!provider?.getMinuteCandles) return null;
+      const bars = await provider.getMinuteCandles(VIX_KEY, 1, "vix", 5_000);
+      const last = bars.at(-1);
+      return last && now.getTime() - Date.parse(last.timestamp) <= 5 * 60_000 ? last.close : null;
+    },
+    regimeLog: {
+      record: (day, key, code) => {
+        // Best-effort like the premium log: a disk fault is logged and never stops collection.
+        try {
+          recordRegimeEvent(day, key, code);
+        } catch (err) {
+          logEvent("warn", "lab_regime_record_failed", { error: err instanceof Error ? err.message : String(err) });
+        }
+      },
     },
   });
   // Equities run on the same cycle: intraday stock positions on the paper ledger, not index options.

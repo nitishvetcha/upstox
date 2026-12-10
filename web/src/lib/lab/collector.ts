@@ -19,6 +19,7 @@ import {
   type LabOpportunityMeta, type LabProfile, type LabSignal,
 } from "./profiles.ts";
 import { recordMomentum } from "./postEntryManager.ts";
+import { candleRegimeReject, REGIME_LABEL, type RegimeCode } from "./candleRegime.ts";
 import { noteSpreadBlock, recordLabBarReadiness, recordLabScan, type LabBarReadiness, type LabLatestCheck } from "./scanStatus.ts";
 
 export const LAB_LIVE_INDEXES: UnderlyingId[] = ["nifty", "banknifty", "finnifty", "midcpnifty", "sensex"];
@@ -101,6 +102,19 @@ export interface LabCollectDeps {
   // Prior-session context for the candle and runner gates. Not wired in production yet (the live bars hold today only), so
   // those two lanes record nothing until a caller supplies it.
   dailyContext?(index: UnderlyingId): DailyContext | null;
+  // Live India VIX for the candle lane's VIX gate. Null or a throw means unavailable: the gate fails open and logs it.
+  vixLevel?(): Promise<number | null>;
+  // Records one regime event per unique signal (regimeLog.ts). Optional: the collector runs without it.
+  regimeLog?: { record(day: string, key: string, code: RegimeCode): void };
+}
+
+async function vixOrNull(fn: (() => Promise<number | null>) | undefined): Promise<number | null> {
+  if (!fn) return null;
+  try {
+    return await fn();
+  } catch {
+    return null;
+  }
 }
 
 export interface LabCollectResult {
@@ -118,6 +132,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
   const known = deps.existing();
   const premium: PremiumObservation[] = [];
   const readiness = new Map<string, LabBarReadiness>();
+  const vix = await vixOrNull(deps.vixLevel);
 
   for (const index of LAB_LIVE_INDEXES) {
     const underlying = index.toUpperCase();
@@ -191,6 +206,17 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
               o.labMeta?.signalTime === signal.signalTime,
           );
           if (duplicate) continue;
+          // Candle-lane regime gates (candleRegime.ts). Each unique signal is logged once; a rejected signal is never opened.
+          if (profile === "lab-candle-5m") {
+            const key = `${underlying}|${profile}|${signal.signalTime}`;
+            const reject = candleRegimeReject({ minute: istMinutes(new Date(signal.signalTime)).minutes, vix, isExpiryDay: snapshot.expiry === day });
+            if (reject) {
+              deps.regimeLog?.record(day, key, reject);
+              blocked.push(`${index} ${profile}: ${REGIME_LABEL[reject]}`);
+              continue;
+            }
+            if (vix === null) deps.regimeLog?.record(day, key, "vix_unavailable_pass");
+          }
           // At most one open trade per underlying per profile: one breakout move must not open a second position on the same index.
           if (known.some((o) => o.strategyProfile === profile && o.underlying === underlying && o.status === "OPEN")) {
             blocked.push(`${index} ${profile}: a trade is already open on this index in this profile`);

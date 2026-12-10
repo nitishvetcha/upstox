@@ -9,6 +9,8 @@ import { Card, Stat } from "@/components/ui";
 import { ProfileFilterBar } from "@/components/lab/ProfileFilterBar";
 import { LedgerHealthStrip } from "@/components/lab/LedgerHealthStrip";
 import { grossToNetText } from "@/lib/paperHealth";
+import { virtualAccount } from "@/lib/execution/virtualAccount";
+import { VirtualAccountBanner } from "@/components/lab/VirtualAccountBanner";
 
 const finite = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n);
 // Whole rupees, grouped as in India (1,00,000). Missing values show as "—".
@@ -104,6 +106,8 @@ export function PaperTradingView({ title, filter }: { title: string; filter: Pro
         </div>
         <ProfileFilterBar basePath="/paper-trading" active={filter} />
       </div>
+
+      <VirtualAccountBanner account={filter === "all" ? null : virtualAccount({ summary, trades, now: new Date() })} />
 
       <LedgerHealthStrip profile={filter} />
 

@@ -21,6 +21,7 @@ import { configForAsset, costsFor, DEFAULT_TRANSACTION_COSTS, type TransactionCo
 import { isCommodityId } from "./services/instrumentRegistry.ts";
 import { MAX_SPREAD_OF_MID, midSpreadPct } from "./services/executionFilters.ts";
 import { walkDepth } from "./depthFill.ts";
+import { simulateSmartFill, singleLegMaxEntry } from "./execution/paperSmartFill.ts";
 import { calculateNetValue, calculateTradePnL, deliveryCostsAsTradeCosts, expiryInstant, istDay, r2, tradeCostsFor } from "./paperMath.ts";
 import { buildPaperLedgerReport, CLOSED_STATUSES } from "./paperReport.ts";
 import { istMinutes, istToday, isTradingDay, tradeFreshnessOf } from "./time.ts";
@@ -499,10 +500,19 @@ export class PaperTradingEngine {
     }
 
     // 5. Fill paper legs with spread (ask/bid) and slippage
+    // Smart-limit simulation (execution/paperSmartFill.ts): each leg is priced on the 5-level book, and a single-leg option
+    // BUY whose simulated book fill is above Max Entry is refused. The fill price itself is unchanged.
+    const maxEntry = singleLegMaxEntry({ legs: plan.legs, stop: plan.stop ?? null, target1: plan.target1 ?? null, lotSize: riskAssessment.lotSize });
+    let smartRefusal: string | null = null;
     const legs: PaperTradeLeg[] = plan.legs.map((leg) => {
       const row = rowForStrike(snapshot, leg.strike);
       const quote = quoteForLeg(row, leg.type);
       const fill = calculateEntryFill(leg, quote, riskConfig.optionSlippagePercent, riskAssessment.quantity);
+      const smart = simulateSmartFill({
+        action: "OPEN", legSide: leg.side, quote: quote ? { bid: quote.bid ?? null, ask: quote.ask ?? null } : undefined,
+        depth: quote?.depth, qty: riskAssessment.quantity, maxEntry,
+      });
+      smartRefusal ??= smart.refused;
       return {
         side: leg.side,
         type: leg.type,
@@ -513,8 +523,10 @@ export class PaperTradingEngine {
         currentPrice: fill.fillPrice,
         exitPrice: null,
         instrumentKey: quote?.instrumentKey ?? null,
+        entrySmartFill: smart.record,
       };
     });
+    if (smartRefusal) return { created: false, trade: null, reason: `SMART_FILL_REFUSED: ${smartRefusal}` };
 
     // Net entry price calculation
     let entryPrice = 0;
@@ -1577,6 +1589,11 @@ export class PaperTradingEngine {
         quote = match.quote;
       }
       const fill = calculateExitFill(leg, quote, config.optionSlippagePercent, trade.quantity);
+      // Telemetry only on close: an exit is never refused, it records the book gap beside the fill.
+      leg.exitSmartFill = simulateSmartFill({
+        action: "CLOSE", legSide: leg.side, quote: quote ? { bid: quote.bid ?? null, ask: quote.ask ?? null } : undefined,
+        depth: quote?.depth, qty: trade.quantity, maxEntry: null,
+      }).record;
       leg.exitPrice = fill.fillPrice;
       leg.exitFillSource = fill.source;
       exitSources.push(fill.source);

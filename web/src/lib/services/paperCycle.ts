@@ -20,6 +20,7 @@ import { isCommodityId, isUnderlyingId } from "./instrumentRegistry.ts";
 import { runOpenFlow } from "./paperOpportunityOpenFlow.ts";
 import { runLabCollection } from "../lab/live.ts";
 import { runLabAlerts } from "../lab/labAlerts.ts";
+import { regimeCountsOn } from "../lab/regimeLog.ts";
 import { persistLabScanSnapshot } from "../lab/scanSnapshot.ts";
 import { labScanSnapshot, spreadBlocksOn } from "../lab/scanStatus.ts";
 import { forgetAlert, getNotificationConfig, rememberAlert, sendTelegramMessage, wasAlertRemembered } from "./notificationService.ts";
@@ -387,6 +388,7 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
         readiness: scan.readiness,
         dailyContext: scan.dailyContext,
         spreadBlocks: (day) => spreadBlocksOn(day),
+        regime: (day) => regimeCountsOn(day),
         claim: (key) => {
           if (!cfg.enabled || wasAlertRemembered(key)) return false;
           rememberAlert(key, now.getTime());

@@ -30,6 +30,8 @@ export type FillPriceSource = "ASK" | "BID" | "LTP_FALLBACK" | "EXCHANGE_SETTLEM
 // PROFIT_LOCK_EXIT / MOMENTUM_FADE_EXIT: lab post-entry manager exits (lab/postEntryManager.ts). Status CLOSED.
 export type ExitReason = "TARGET" | "STOP_LOSS" | "BREAKEVEN_STOP" | "TRAILING_SL" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT" | "TIME_EXIT_45M" | "TIME_EXIT_25M" | "TIME_EXIT_8M" | "EOD_SQUARE_OFF" | "TIME_EXIT_EXPIRY" | "TIME_EXIT_3D" | "OVERNIGHT_GAP_EXIT" | "PROFIT_LOCK_EXIT" | "MOMENTUM_FADE_EXIT";
 
+import type { SmartFillRecord } from "./execution/paperSmartFill.ts";
+
 export interface PaperTradeLeg {
   side: "BUY" | "SELL";
   type: "CE" | "PE";
@@ -42,6 +44,9 @@ export interface PaperTradeLeg {
   exitPrice: number | null;
   exitFillSource?: FillPriceSource | null;
   instrumentKey?: string | null;
+  // Simulated smart-limit telemetry beside the fill (execution/paperSmartFill.ts). Absent on older trades.
+  entrySmartFill?: SmartFillRecord | null;
+  exitSmartFill?: SmartFillRecord | null;
 }
 
 export interface PaperTradeEvent {

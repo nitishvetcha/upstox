@@ -9,6 +9,8 @@ import { istMinutes, istToday, isTradingDay } from "../time.ts";
 import { labCardMoney } from "./cardMoney.ts";
 import { runnerRvolAt, tradingDaysAfter } from "./runner.ts";
 import { DAILY_CONTEXT_INDEXES, type DailyContextRow, type LabBarReadiness } from "./scanStatus.ts";
+import { regimeLine } from "./present.ts";
+import type { RegimeCode } from "./candleRegime.ts";
 
 export const ALERTED_LAB_PROFILES = { "lab-options-runner": "OPTION RUNNER", "lab-candle-5m": "5M CANDLE" } as const;
 type AlertedProfile = keyof typeof ALERTED_LAB_PROFILES;
@@ -85,6 +87,7 @@ export interface LabDigestInput {
   dailyContext: DailyContextRow[];
   trades: PaperTrade[];
   spreadBlocks: number;
+  regime?: Partial<Record<RegimeCode, number>>;
 }
 
 // Mirrors the /opportunities Strategy Lab card: readiness per index, today's lab trades, and the gate rejections.
@@ -109,6 +112,8 @@ export function labEodDigest(input: LabDigestInput): string {
   for (const r of input.readiness) for (const [k, n] of Object.entries(r.latest?.gates ?? {})) gates[k] = (gates[k] ?? 0) + n;
   const top = Object.entries(gates).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 6);
   lines.push("", `<b>Gate rejections</b>: ${top.length ? top.map(([k, n]) => `${k} ${n}`).join(" · ") : "none"}`);
+  const regime = regimeLine(input.regime);
+  if (regime) lines.push(escapeTelegramHtml(regime));
   return lines.join("\n");
 }
 
@@ -123,6 +128,8 @@ export interface LabAlertDeps {
   readiness: LabBarReadiness[];
   dailyContext: DailyContextRow[];
   spreadBlocks(day: string): number;
+  // Today's 5M Candle regime tally for the EOD digest (regimeLog.ts). Optional: omitted means no regime line.
+  regime?(day: string): Partial<Record<RegimeCode, number>>;
   // Dedup: claim returns false when the key was already claimed; release frees a claim whose send failed.
   claim(key: string): boolean;
   release(key: string): void;
@@ -153,7 +160,7 @@ export async function runLabAlerts(deps: LabAlertDeps): Promise<{ entries: numbe
   const day = istToday(deps.now);
   const minute = istMinutes(deps.now).minutes;
   if (isTradingDay(day) && minute >= LAB_DIGEST_FROM_MIN && minute < LAB_DIGEST_TO_MIN) {
-    out.digest = await deliver(`LAB_EOD|${day}`, () => labEodDigest({ day, readiness: deps.readiness, dailyContext: deps.dailyContext, trades: deps.trades, spreadBlocks: deps.spreadBlocks(day) }));
+    out.digest = await deliver(`LAB_EOD|${day}`, () => labEodDigest({ day, readiness: deps.readiness, dailyContext: deps.dailyContext, trades: deps.trades, spreadBlocks: deps.spreadBlocks(day), regime: deps.regime?.(day) }));
   }
   return out;
 }

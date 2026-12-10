@@ -2,6 +2,19 @@
 
 import { useEffect, useRef, useState } from "react";
 import { grossPnl, longTermBufferPct, recalcLongTermReview } from "@/lib/levelRecalc";
+import { cautionText, upcomingCaution, type UpcomingAction } from "@/lib/longTermCaution";
+import { istToday } from "@/lib/time";
+
+// Amber badge when a result or corporate action falls within the caution window (longTermCaution.ts).
+function CautionBadge({ actions }: { actions: UpcomingAction[] }) {
+  const caution = upcomingCaution(actions, istToday(new Date()));
+  if (!caution) return null;
+  return (
+    <span className="mt-1 inline-block rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300">
+      {cautionText(caution)}
+    </span>
+  );
+}
 import { entryAction, horizonDisplay, stopLevels, whyBullets, zonePosition } from "@/lib/longTermExplain";
 
 type Horizon = { code: string; label: string; reasons: string[] };
@@ -165,7 +178,10 @@ export function PickCard({ p, onSave, saving }: { p: Pick; onSave?: (p: Pick) =>
           <div className="text-[11px] text-zinc-500">Next review</div>
           <p className="mt-1 font-mono text-zinc-200">{p.plan.reviewDate} (90 days)</p>
           {p.corporateActions.upcoming.length > 0 ? (
-            <p className="mt-1 text-zinc-300">Upcoming: {p.corporateActions.upcoming.map((a) => `${a.name} (${a.expiryDate})`).join(", ")}</p>
+            <>
+              <p className="mt-1 text-zinc-300">Upcoming: {p.corporateActions.upcoming.map((a) => `${a.name} (${a.expiryDate})`).join(", ")}</p>
+              <CautionBadge actions={p.corporateActions.upcoming} />
+            </>
           ) : (
             <p className="mt-1 text-zinc-500">No upcoming corporate actions.</p>
           )}

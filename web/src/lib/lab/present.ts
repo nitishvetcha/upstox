@@ -10,6 +10,7 @@ import {
   type LabPatternName, type LabProfile, type LabSizing, type StrategyProfile,
 } from "./profiles.ts";
 import type { ScoreBreakdown } from "./scoring.ts";
+import { REGIME_CODES, REGIME_LABEL, type RegimeCode } from "./candleRegime.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import type { LabBarReadiness, StockLaneScan } from "./scanStatus.ts";
 import { istToday } from "../time.ts";
@@ -64,7 +65,10 @@ const GATE_LABEL: Record<string, string> = {
 };
 
 // "Why 0 setups right now": the last scan time, then one line per lane and index with each gate's rejections so far today.
-export function whyNoSetupLines(rows: LabBarReadiness[], lastScanAt: string | null, lanes: ReadonlyArray<StrategyProfile>): string[] {
+// `regime` is today's 5M Candle regime tally (regimeLog.ts): one line when any gate has rejected a signal.
+export function whyNoSetupLines(
+  rows: LabBarReadiness[], lastScanAt: string | null, lanes: ReadonlyArray<StrategyProfile>, regime?: Record<RegimeCode, number>,
+): string[] {
   const last = lastScanAt ? `${hhmm(istMinute(lastScanAt))} IST` : "not yet on this server";
   const lines = [`Why 0 setups right now · last scan ${last}`];
   for (const r of rows) {
@@ -78,7 +82,16 @@ export function whyNoSetupLines(rows: LabBarReadiness[], lastScanAt: string | nu
     const counts = keys.map((k) => `${GATE_LABEL[k] ?? k} ${r.latest?.gates?.[k] ?? 0}`);
     lines.push(`${head}: ${counts.join(" · ")}`);
   }
+  const regimeText = regimeLine(regime);
+  if (regimeText && lanes.includes("lab-candle-5m")) lines.push(regimeText);
   return lines;
+}
+
+// "Regime rejects today: VIX above 18 2 · midday 11:00–12:30 5 …", or null when nothing has been rejected or passed open.
+export function regimeLine(regime: Partial<Record<RegimeCode, number>> | undefined): string | null {
+  if (!regime) return null;
+  const parts = REGIME_CODES.filter((c) => (regime[c] ?? 0) > 0).map((c) => `${REGIME_LABEL[c]} ${regime[c]}`);
+  return parts.length ? `5M CANDLE regime today: ${parts.join(" · ")}` : null;
 }
 
 const STOCK_GATE_LABEL: Record<string, string> = {

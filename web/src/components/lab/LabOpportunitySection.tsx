@@ -5,6 +5,7 @@ import {
   scanStatusText, sizingText, whyNoSetupLines, ALL_ACTIVE_LANES, type ProfileFilter,
 } from "@/lib/lab/present";
 import { dailyContextText, lastDailyContextRows, lastLabBarReadiness, lastLabScan } from "@/lib/lab/scanStatus";
+import { regimeCountsOn } from "@/lib/lab/regimeLog";
 import type { OptionLevels } from "@/lib/lab/chartSeries";
 import { getPaperTradingEngine } from "@/lib/services/paperStore";
 import { istToday } from "@/lib/time";
@@ -38,7 +39,7 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
   const activity = newestFirst(all.filter((o) => inView(o) && isLabSessionActivity(o, today))).slice(0, MAX_CARDS);
   const count = records.length > MAX_CARDS ? `newest ${MAX_CARDS} of ${records.length}` : String(records.length);
   const lanes = filter === "all" ? ALL_ACTIVE_LANES : [filter as StrategyProfile];
-  const whyNone = whyNoSetupLines(lastLabBarReadiness(), lastLabScan(), lanes);
+  const whyNone = whyNoSetupLines(lastLabBarReadiness(), lastLabScan(), lanes, regimeCountsOn(today));
   // The 5m section says why it is quiet after its 13:30 IST entry cutoff; active trades are still managed.
   const cutoffNote = filter === "all" || filter === "lab-candle-5m" ? candleCutoffNote(new Date()) : null;
   return (
