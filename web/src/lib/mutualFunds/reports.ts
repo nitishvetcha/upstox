@@ -1,18 +1,23 @@
 // Loads NAV history through the bounded in-memory cache and turns it into the figures the page and the monthly picks use.
 // The raw series stays here; only derived figures leave this module.
-import { analyseFund, explainFund, relativeResilience, withCategoryScores, withDrawdownResilience, type CategoryBeat, type FundAnalytics } from "./analytics.ts";
+import { analyseFund, explainFund, holdingsOverlap, relativeResilience, withCategoryScores, withDrawdownResilience, type CategoryBeat, type FundAnalytics, type Holdable, type PeerOverlap } from "./analytics.ts";
 import { findBetterAlternative, type BetterAlternative, type Candidate } from "./alternatives.ts";
 import { beatShareAgainst, type NavPoint } from "./nav.ts";
 import { selectMonthlyTopMutualFund } from "./monthlyPick.ts";
 import { mfClient } from "./mfapi.ts";
 import type { Holding } from "./holdings.ts";
+import type { ExpenseRatio } from "./expenseDrag.ts";
+import { loadDisclosures, type SchemeDisclosure } from "./holdingsFeed.ts";
 import { MF_WATCHLIST } from "./schemes.ts";
 
 export interface FundReport extends FundAnalytics {
   reasons: string[];
   betterAlternative: BetterAlternative | null;
-  // mfapi publishes no portfolio, so this stays null until a holdings source is wired in. Null shows "unavailable", never 0%.
+  // From the disclosure cache. Null shows "unavailable", never 0%.
   holdings: Holding[] | null;
+  expenseRatio: ExpenseRatio | null;
+  // Overlap with each watchlist fund that has holdings. Empty when this fund has none.
+  overlap: PeerOverlap[];
 }
 
 // How often each window beats the median of the other watchlist funds in the same category, on the same end dates.
@@ -38,11 +43,20 @@ export async function loadWatchlist(): Promise<Candidate[]> {
   }));
 }
 
+// Disclosure-backed fields for one fund, plus its overlap with the pool. Pool funds without a disclosure stay unavailable.
+function disclosureFields(f: FundAnalytics, pool: readonly FundAnalytics[], disclosures: Map<number, SchemeDisclosure>) {
+  const own = disclosures.get(f.schemeCode);
+  const target: Holdable = { schemeCode: f.schemeCode, schemeName: f.schemeName, holdings: own?.holdings ?? null };
+  const peers: Holdable[] = pool.map((p) => ({ schemeCode: p.schemeCode, schemeName: p.schemeName, holdings: disclosures.get(p.schemeCode)?.holdings ?? null }));
+  return { holdings: own?.holdings ?? null, expenseRatio: own?.expenseRatio ?? null, overlap: holdingsOverlap(target, peers) };
+}
+
 // Full figures for each requested scheme code, scored against the watchlist peers in its category, with its reasons and,
 // where one exists, a better Direct-Growth alternative.
 export async function fundReports(codes: readonly number[]): Promise<FundReport[]> {
   const pool = await loadWatchlist();
   const peers = pool.map((c) => c.fund);
+  const disclosures = loadDisclosures();
   const targets = await Promise.all(
     codes.map(async (code) => {
       const h = await mfClient.history(code);
@@ -52,7 +66,12 @@ export async function fundReports(codes: readonly number[]): Promise<FundReport[
   return targets.map((t) => {
     const scored = withDrawdownResilience(t.fund, relativeResilience(t.fund, peers));
     const fund = { ...scored, categoryBeat: categoryBeatOf(scored.schemeCode, scored.category, t.series, pool) };
-    return { ...fund, reasons: explainFund(fund, peers), betterAlternative: findBetterAlternative(fund, t.series, pool), holdings: null };
+    return {
+      ...fund,
+      reasons: explainFund(fund, peers),
+      betterAlternative: findBetterAlternative(fund, t.series, pool),
+      ...disclosureFields(fund, peers, disclosures),
+    };
   });
 }
 
@@ -65,6 +84,8 @@ export interface MonthlySpotlight {
 export async function monthlySpotlight(): Promise<MonthlySpotlight> {
   const funds = (await loadWatchlist()).map((c) => c.fund);
   const picks = selectMonthlyTopMutualFund(funds);
-  const report = (f: FundAnalytics | null): FundReport | null => (f ? { ...f, reasons: explainFund(f, funds), betterAlternative: null, holdings: null } : null);
+  const disclosures = loadDisclosures();
+  const report = (f: FundAnalytics | null): FundReport | null =>
+    f ? { ...f, reasons: explainFund(f, funds), betterAlternative: null, ...disclosureFields(f, funds, disclosures) } : null;
   return { equity: report(picks.equity), conservative: report(picks.conservative) };
 }

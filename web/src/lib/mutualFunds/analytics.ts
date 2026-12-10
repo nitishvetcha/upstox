@@ -2,6 +2,7 @@
 import { calendarYearReturns, dayChange, annualisedVolatility, downsideDeviation, maxDrawdown, rollingShareAbove, rollingStats, rollingThreeYear, sortinoRatio, trailingCagr, yearsBetween, type NavPoint, type RollingStats, type YearReturn } from "./nav.ts";
 import { classifyPlan, type MfPlan } from "./schemes.ts";
 import { simulatePlan } from "./simulate.ts";
+import { holdingsOverlapPct, OVERLAP_FLAG_PCT, type Holding } from "./holdings.ts";
 
 // Score benchmarks. Equity compounding is judged against an equity hurdle, not a debt rate, so a hybrid fund is not
 // rewarded for low volatility alone.
@@ -199,4 +200,39 @@ export function bestRiskAdjusted(funds: readonly FundAnalytics[]): number | null
   let best = scored[0]!;
   for (const f of scored) if (f.consistencyScore! > best.consistencyScore!) best = f;
   return best.schemeCode;
+}
+
+// ── Holdings overlap ──────────────────────────────────────────────────────────
+
+export const HOLDINGS_UNAVAILABLE = "Holdings data unavailable" as const;
+
+export interface Holdable {
+  schemeCode: number;
+  schemeName: string;
+  holdings: readonly Holding[] | null;
+}
+
+export type OverlapResult =
+  | { status: "AVAILABLE"; overlapPct: number; flagged: boolean }
+  | { status: "UNAVAILABLE"; reason: typeof HOLDINGS_UNAVAILABLE };
+
+export interface PeerOverlap {
+  schemeCode: number;
+  schemeName: string;
+  result: OverlapResult;
+}
+
+// Stock overlap for two funds. Either side without holdings is unavailable, never 0%. Flagged when above OVERLAP_FLAG_PCT.
+export function pairOverlap(a: Holdable, b: Holdable): OverlapResult {
+  const pct = holdingsOverlapPct(a.holdings, b.holdings);
+  if (pct === null) return { status: "UNAVAILABLE", reason: HOLDINGS_UNAVAILABLE };
+  return { status: "AVAILABLE", overlapPct: pct, flagged: pct > OVERLAP_FLAG_PCT };
+}
+
+// The target's overlap with every other fund in the pool. The target itself is skipped. A target without holdings gives
+// unavailable against every peer.
+export function holdingsOverlap(target: Holdable, peers: readonly Holdable[]): PeerOverlap[] {
+  return peers
+    .filter((p) => p.schemeCode !== target.schemeCode)
+    .map((p) => ({ schemeCode: p.schemeCode, schemeName: p.schemeName, result: pairOverlap(target, p) }));
 }

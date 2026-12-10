@@ -19,7 +19,7 @@ const fund = (over: Partial<FundReport>): FundReport => ({
   rolling3y: { count: 2000, avg: 0.17, min: -0.02, max: 0.34, median: 0.17, positiveShare: 0.93 },
   maxDrawdown: -0.31, volatility: 0.16, consistencyScore: 72, consistencyParts: null,
   rolling5y: null, categoryBeat: { threeYear: 0.62, fiveYear: null }, sortino: 1.23, downsideDeviation: 0.12,
-  reasons: ["Beat 10.0% CAGR in 94% of 3-year rolling windows"], betterAlternative: null, holdings: null, ...over,
+  reasons: ["Beat 10.0% CAGR in 94% of 3-year rolling windows"], betterAlternative: null, holdings: null, expenseRatio: null, overlap: [], ...over,
 });
 
 test("the comparison table names the best risk-adjusted pick, flags a Regular plan, and shows the Direct badge", () => {
@@ -154,4 +154,26 @@ test("the plan builder shows the cut-off outcome for a purchase placed before 15
   }));
   assert.match(html, /before the 15:00 IST cut-off\) takes the NAV dated 2026-12-09/);
   assert.match(html, /ELSS: each SIP instalment is locked for 3 years/);
+});
+
+test("the comparison table shows the Direct-vs-Regular TER drag when both ratios are loaded, and unavailable holdings as a reason", () => {
+  const ter = { direct: 0.5, regular: 1.5, asOf: "2026-11" };
+  const html = renderToStaticMarkup(React.createElement(FundComparisonTable, {
+    funds: [
+      fund({ schemeCode: 1, schemeName: "Parag Parikh Flexi Cap Fund - Direct Plan - Growth", expenseRatio: ter }),
+      fund({ schemeCode: 2, schemeName: "Other Flexi Fund - Direct Plan - Growth", expenseRatio: null }),
+    ],
+    bestCode: null,
+  }));
+  assert.match(html, /Expense drag: Direct vs Regular/);
+  assert.match(html, /TER Direct 0\.50% vs Regular 1\.50% \(as of 2026-11\)/);
+  assert.match(html, /Holdings data unavailable/);
+});
+
+test("the plan builder shows the Direct-vs-Regular drag only when a drag is passed in", () => {
+  const drag = [{ years: 3, directValue: 167000, regularValue: 160000, dragRs: 7000, dragPct: 0.0419 }];
+  const withDrag = renderToStaticMarkup(React.createElement(SipLumpsumPanel, { code: null, fundName: null, cagr3y: null, expenseDrag: drag }));
+  assert.match(withDrag, /Direct vs Regular, lumpsum/);
+  const without = renderToStaticMarkup(React.createElement(SipLumpsumPanel, { code: null, fundName: null, cagr3y: null }));
+  assert.doesNotMatch(without, /Direct vs Regular, lumpsum/);
 });

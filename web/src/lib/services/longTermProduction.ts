@@ -7,6 +7,7 @@ import { getFundamentals } from "./longTermFundamentals.ts";
 import { loadLongTermSavedHoldings, loadLongTermSnapshot, saveLongTermSavedHoldings, saveLongTermSnapshot, supabaseEnabled } from "./supabasePersistence.ts";
 import { sendTelegramMessage } from "./notificationService.ts";
 import type { ScanCandidate, ScanDeps, StoreDeps } from "./longTermScanner.ts";
+import { loadQuarterly } from "./longTermQuarterly.ts";
 import type { HoldingsIo } from "./longTermSavedStore.ts";
 import type { DailyBar } from "../stockV2/swingV1.ts";
 import { istToday } from "../time.ts";
@@ -43,6 +44,7 @@ export async function scanDepsFor(capital: number): Promise<ScanDeps | null> {
       return out;
     },
     fundamentals: (isin) => getFundamentals(isin, token),
+    quarterly: (isin) => loadQuarterly(isin),
   };
 }
 

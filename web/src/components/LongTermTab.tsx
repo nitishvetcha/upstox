@@ -13,14 +13,14 @@ type Pick = {
     pe: number | null; sectorPe: number | null; pb: number | null; sectorPb: number | null; verdict: string;
     // Optional: snapshots saved before repricing carry none of these.
     peRepriced?: number | null; pbRepriced?: number | null; earningsYieldPct?: number | null;
-    valuationBasis?: "REPRICED_AT_CURRENT_PRICE" | "SNAPSHOT_AS_SERVED";
+    valuationBasis?: "TTM_EPS_BVPS_AT_LIVE_PRICE" | "REPRICED_AT_CURRENT_PRICE" | "SNAPSHOT_AS_SERVED";
     repricedFrom?: { date: string; close: number } | null;
   };
   fundamentals?: { asOf: string | null; fetchedAt: string | null; source: string } | null;
   plan: { capital: number; qty: number; price: number | null; priceSource?: "LIVE_QUOTE" | "LAST_CLOSE" | "NONE"; deliveryChargesRoundTripEst: number | null; accumulationZone: { low: number; high: number } | null; reviewLevel: number | null; reviewLevelBasis: string | null; reviewDate: string };
   corporateActions: { upcoming: { name: string; expiryDate: string }[] };
   dataQuality: { partial: boolean; missing: string[] };
-  proof?: { profitCagr3y: number | null; roe: number | null; roce: number | null; liabToEquity: number | null; multiYear: string; ltpVs200: "ABOVE" | "BELOW" | null; goldenCross: boolean | null };
+  proof?: { profitCagr3y: number | null; roe: number | null; roce: number | null; liabToEquity: number | null; multiYear: string; ltpVs200: "ABOVE" | "BELOW" | null; goldenCross: boolean | null; promoterPledgePct?: number | null; pledgeWarning?: boolean };
   // Optional: snapshots saved before the model existed carry none.
   model?: {
     directionLabel: string; horizon: { bucket: string; basis: "TREND_VELOCITY" | "ATR_DISTANCE" | "UNAVAILABLE" };
@@ -76,8 +76,15 @@ function ValuationProvenance({ p }: { p: Pick }) {
       <p className="mt-1 text-zinc-400">
         {repriced
           ? `Repriced to ${inr(p.plan.price)} from the ${inr(v.repricedFrom!.close)} close on ${v.repricedFrom!.date}; served P/E ${multipleText(v.pe)}.`
-          : "Multiples as served by the data source (no price basis available)."}
+          : v.valuationBasis === "TTM_EPS_BVPS_AT_LIVE_PRICE"
+            ? "P/E = live price ÷ trailing four-quarter EPS; P/B = live price ÷ book value per share (quarterly record)."
+            : "Multiples as served by the data source (no price basis available)."}
       </p>
+      {p.proof?.pledgeWarning && (
+        <p role="alert" className="mt-2 rounded border border-amber-700/60 bg-amber-950/40 px-2 py-1 text-amber-200">
+          Risk warning: promoters have pledged {multipleText(p.proof.promoterPledgePct)}% of their holding, above 15%.
+        </p>
+      )}
       <p className="mt-1 text-[11px] text-zinc-500">
         Fundamentals as of <span className="font-semibold text-zinc-300">{p.fundamentals?.asOf ?? "—"}</span>
         {" · "}fetched {fetchedOn(p.fundamentals?.fetchedAt)}

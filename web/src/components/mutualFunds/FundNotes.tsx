@@ -26,9 +26,9 @@ export function NavCutoffNote({ now }: { now?: Date }) {
 }
 
 // Redemption and plan notes for one scheme, read from its name and category.
-export function FundRuleNotes({ category, name }: { category: string | null; name: string }) {
+export function FundRuleNotes({ category, name, expenseRatioLoaded = false }: { category: string | null; name: string; expenseRatioLoaded?: boolean }) {
   const notes: string[] = [];
-  if (classifyPlan(name) === "REGULAR") {
+  if (classifyPlan(name) === "REGULAR" && !expenseRatioLoaded) {
     const twin = directSwitchName(name);
     notes.push(
       `Expense ratio is not in this data, so the drag is not quantified. Switch check: compare with ${twin ?? "its Direct plan"} before buying.`,

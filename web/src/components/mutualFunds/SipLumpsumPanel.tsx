@@ -16,6 +16,7 @@ import {
   type SipFrequency,
   type TopUp,
 } from "@/lib/mutualFunds/scenario";
+import type { TerDrag } from "@/lib/mutualFunds/expenseDrag";
 import { pct } from "./FundComparisonTable";
 import { FundRuleNotes, NavCutoffNote } from "./FundNotes";
 
@@ -78,12 +79,14 @@ export function SipLumpsumPanel({
   cagr3y,
   category = null,
   now,
+  expenseDrag = [],
 }: {
   code: number | null;
   fundName: string | null;
   cagr3y: number | null;
   category?: string | null;
   now?: Date; // for tests; the page reads the clock
+  expenseDrag?: TerDrag[]; // Direct-vs-Regular drag for the selected fund; empty when its TERs are not loaded
 }) {
   const nextId = useRef(3); // "p1" and "p2" are the default plans
   const newId = () => `p${nextId.current++}`;
@@ -159,6 +162,18 @@ export function SipLumpsumPanel({
       <SectionTitle hint="Compare up to three plans. History replays the fund's real NAVs; the estimate assumes a steady CAGR.">
         Investment plans
       </SectionTitle>
+      {expenseDrag.length > 0 && (
+        <div className="mb-3 rounded-md border border-zinc-800 bg-zinc-950/60 p-3 text-xs text-zinc-300" aria-label="Expense drag">
+          <div className="text-[11px] text-zinc-500">Direct vs Regular, lumpsum ₹1,00,000 (what the Regular TER costs)</div>
+          <ul className="mt-1 space-y-0.5">
+            {expenseDrag.map((d) => (
+              <li key={d.years}>
+                {d.years} years: Direct {rupees(d.directValue)} vs Regular {rupees(d.regularValue)}, <span className="text-amber-300">{rupees(d.dragRs)} ({pct(d.dragPct, 2)}) lost to the higher TER</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="mb-3 flex gap-2" role="tablist" aria-label="Mode">
         {(["HISTORY", "FUTURE"] as const).map((m) => (
           <button
@@ -263,7 +278,7 @@ export function SipLumpsumPanel({
           <p className="text-xs text-zinc-500">Projection only: no fund&apos;s future return is known. LTCG assumes one exit at the horizon, with the ₹1.25 lakh exemption applied once.</p>
         </div>
       )}
-      {code !== null && fundName && <FundRuleNotes category={category} name={fundName} />}
+      {code !== null && fundName && <FundRuleNotes category={category} name={fundName} expenseRatioLoaded={expenseDrag.length > 0} />}
     </Card>
   );
 }

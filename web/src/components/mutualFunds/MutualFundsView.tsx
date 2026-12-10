@@ -5,6 +5,7 @@ import { Card, SectionTitle } from "@/components/ui";
 import { bestRiskAdjusted } from "@/lib/mutualFunds/analytics";
 import type { OptionKind } from "@/lib/mutualFunds/alternatives";
 import { MF_CATEGORY_LABEL, MF_WATCHLIST, type MfCategory, type MfPlan } from "@/lib/mutualFunds/schemes";
+import { expenseDragRows } from "@/lib/mutualFunds/expenseDrag";
 import type { FundReport } from "@/lib/mutualFunds/reports";
 import { FundComparisonTable } from "./FundComparisonTable";
 import { MonthlySpotlight } from "./MonthlySpotlight";
@@ -183,6 +184,7 @@ export function MutualFundsView() {
         fundName={funds[0]?.schemeName ?? null}
         category={funds[0]?.category ?? null}
         cagr3y={funds[0]?.cagr3y ?? null}
+        expenseDrag={funds[0] ? expenseDragRows(funds[0]) : []}
       />
     </div>
   );

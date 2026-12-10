@@ -4,6 +4,7 @@ import type { DailyBar } from "../stockV2/swingV1.ts";
 import { roundTripDeliveryCharges } from "../stockV2/risk.ts";
 import type { CorporateAction, FundamentalsBundle, Hist } from "./longTermFundamentals.ts";
 import { buildLongTermModel, type LongTermModel } from "./longTermTargets.ts";
+import { pledgeWarning, priceToBook, priceToEarnings, type QuarterlyFundamentals } from "./longTermQuarterly.ts";
 
 export const DEFAULT_LONG_TERM_CAPITAL = 25_000;
 export const MAX_FUNDAMENTALS = 48;
@@ -24,6 +25,7 @@ export interface LongTermInput {
   ltp: number | null;               // last price, if known; otherwise the last candle close is used
   fundamentals: FundamentalsBundle | null;
   candles: DailyBar[];              // oldest first
+  quarterly?: QuarterlyFundamentals | null; // trailing four-quarter EPS and BVPS: P/E and P/B at the live price when present
 }
 
 export interface LongTermProof {
@@ -34,6 +36,8 @@ export interface LongTermProof {
   multiYear: string;               // e.g. "2 of 3 fiscal years with revenue and profit growth"
   ltpVs200: "ABOVE" | "BELOW" | null;
   goldenCross: boolean | null;     // 50 DMA at or above 200 DMA
+  promoterPledgePct?: number | null; // share of promoter holding pledged, when a quarterly record serves it
+  pledgeWarning?: boolean;           // pledge above the risk threshold: shown as a warning, does not change the verdict
 }
 
 export interface LongTermResult {
@@ -50,7 +54,7 @@ export interface LongTermResult {
   valuation: {
     pe: number | null; sectorPe: number | null; pb: number | null; sectorPb: number | null; verdict: string;
     peRepriced?: number | null; pbRepriced?: number | null; earningsYieldPct?: number | null;
-    valuationBasis?: "REPRICED_AT_CURRENT_PRICE" | "SNAPSHOT_AS_SERVED";
+    valuationBasis?: "TTM_EPS_BVPS_AT_LIVE_PRICE" | "REPRICED_AT_CURRENT_PRICE" | "SNAPSHOT_AS_SERVED";
     repricedFrom?: { date: string; close: number } | null; // the daily close the served multiples are taken to match
   };
   // asOf: the newest fiscal period in the income statement ("Mar 2026"); fetchedAt: when the bundle was pulled.
@@ -122,11 +126,19 @@ export function snapshotReference(bars: DailyBar[], fetchedAt: string | null): {
 }
 
 // Valuation against the sector benchmark served with the key ratios. Up to 10 points each for P/E and P/B.
-function scoreValuation(f: FundamentalsBundle, missing: string[], price: number | null, ref: { date: string; close: number } | null) {
+// P/E and P/B from the live price and the trailing four-quarter EPS and BVPS when the quarterly record has them. Otherwise
+// the served multiples are rescaled from the snapshot close, labelled as repriced.
+function scoreValuation(f: FundamentalsBundle, missing: string[], price: number | null, ref: { date: string; close: number } | null, q: QuarterlyFundamentals | null) {
   const pe = f.keyRatios?.["P/E"] ?? null;
   const pb = f.keyRatios?.["P/B"] ?? null;
-  const peNow = repriced(pe?.company, price, ref);
-  const pbNow = repriced(pb?.company, price, ref);
+  const peDirect = priceToEarnings(price, q);
+  const pbDirect = priceToBook(price, q);
+  const peServed = repriced(pe?.company, price, ref);
+  const pbServed = repriced(pb?.company, price, ref);
+  const peNow = peDirect ?? peServed;
+  const pbNow = pbDirect ?? pbServed;
+  const servedUsed = (peDirect === null && peServed !== null) || (pbDirect === null && pbServed !== null);
+  const directUsed = peDirect !== null || pbDirect !== null;
   let pts = 0;
   const band = (co: number | null | undefined, sec: number | null | undefined): number => {
     if (co == null || sec == null || sec <= 0) return 0;
@@ -139,12 +151,12 @@ function scoreValuation(f: FundamentalsBundle, missing: string[], price: number 
   pts += band(peNow ?? pe?.company, pe?.sector) + band(pbNow ?? pb?.company, pb?.sector);
   const benchmarked = pe?.company != null && pe.sector != null || pb?.company != null && pb.sector != null;
   const verdict = !benchmarked ? "Unknown (no sector benchmark)" : pts >= 15 ? "Reasonable vs sector" : pts >= 5 ? "Slightly rich vs sector" : "Rich vs sector";
-  const repricedAny = peNow != null || pbNow != null;
+  const repricedAny = servedUsed;
   return {
     points: pts, pe: pe?.company ?? null, sectorPe: pe?.sector ?? null, pb: pb?.company ?? null, sectorPb: pb?.sector ?? null, verdict,
     peRepriced: peNow, pbRepriced: pbNow,
     earningsYieldPct: (peNow ?? pe?.company ?? 0) > 0 ? round2(100 / (peNow ?? pe!.company!)) : null,
-    valuationBasis: repricedAny ? "REPRICED_AT_CURRENT_PRICE" as const : "SNAPSHOT_AS_SERVED" as const,
+    valuationBasis: repricedAny ? "REPRICED_AT_CURRENT_PRICE" as const : directUsed ? "TTM_EPS_BVPS_AT_LIVE_PRICE" as const : "SNAPSHOT_AS_SERVED" as const,
     repricedFrom: repricedAny && ref ? { date: ref.date, close: ref.close } : null,
   };
 }
@@ -307,7 +319,7 @@ export function evaluateLongTerm(input: LongTermInput): LongTermResult {
   const fundPts = f ? scoreFundamentals(f, missing) : null;
   const ref = f ? snapshotReference(bars, f.fetchedAt) : null;
   const val = f
-    ? scoreValuation(f, missing, ltp, ref)
+    ? scoreValuation(f, missing, ltp, ref, input.quarterly ?? null)
     : {
         points: 0, pe: null, sectorPe: null, pb: null, sectorPb: null, verdict: "Unknown (no fundamentals)",
         peRepriced: null, pbRepriced: null, earningsYieldPct: null, valuationBasis: "SNAPSHOT_AS_SERVED" as const, repricedFrom: null,
@@ -367,6 +379,8 @@ export function evaluateLongTerm(input: LongTermInput): LongTermResult {
     multiYear: multi.checkedYears === 0 ? "not enough fiscal years served" : `${multi.positiveYears} of ${multi.checkedYears} checkable fiscal years with revenue and profit growth`,
     ltpVs200,
     goldenCross,
+    promoterPledgePct: input.quarterly?.promoterPledgePct ?? null,
+    pledgeWarning: pledgeWarning(input.quarterly?.promoterPledgePct),
   };
   return {
     symbol: input.symbol,

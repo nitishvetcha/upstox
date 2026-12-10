@@ -3,6 +3,7 @@
 import type { DailyBar } from "../stockV2/swingV1.ts";
 import { evaluateLongTerm, atr14, sma, type LongTermResult, type Verdict } from "./longTermEvaluator.ts";
 import type { FundamentalsBundle } from "./longTermFundamentals.ts";
+import type { QuarterlyFundamentals } from "./longTermQuarterly.ts";
 
 export const STAGE1_LIMIT = 25;          // candidates that receive the (throttled) fundamentals call
 export const TOP_N = 5;                  // picks kept in a scan
@@ -86,6 +87,7 @@ export function weeklyScanDue(latest: LongTermSnapshot | null, weekKey: string):
 export interface ScanDeps {
   candidates: () => Promise<ScanCandidate[]>;
   fundamentals: (isin: string) => Promise<FundamentalsBundle>;
+  quarterly?: (isin: string) => QuarterlyFundamentals | null; // optional: a missing quarterly record falls back to the served multiples
   sleep: (ms: number) => Promise<void>;
   now: () => Date;
   capital: number;
@@ -107,6 +109,7 @@ export async function runLongTermScan(deps: ScanDeps, trigger: LongTermSnapshot[
       ltp: null,
       fundamentals: f,
       candles: c.bars,
+      quarterly: deps.quarterly?.(c.isin) ?? null,
     }));
   }
   return {

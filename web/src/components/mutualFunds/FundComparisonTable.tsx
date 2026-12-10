@@ -1,7 +1,9 @@
 // Side-by-side comparison of up to three funds, then per-category detail cards: NAV, year-by-year returns, gross growth,
 // reasons and any better alternative. Figures come from lib/mutualFunds; nothing is recomputed here.
 import { Badge, Card, SectionTitle, num } from "@/components/ui";
-import { holdingsOverlapPct, OVERLAP_FLAG_PCT } from "@/lib/mutualFunds/holdings";
+import { pairOverlap } from "@/lib/mutualFunds/analytics";
+import { OVERLAP_FLAG_PCT } from "@/lib/mutualFunds/holdings";
+import { expenseDragRows } from "@/lib/mutualFunds/expenseDrag";
 import type { FundReport } from "@/lib/mutualFunds/reports";
 import { FundRuleNotes } from "./FundNotes";
 
@@ -148,7 +150,7 @@ function FundDetail({ f }: { f: FundReport }) {
         </ul>
       )}
 
-      <FundRuleNotes category={f.category} name={f.schemeName} />
+      <FundRuleNotes category={f.category} name={f.schemeName} expenseRatioLoaded={f.expenseRatio !== null} />
 
       {alt && (
         <div className="mt-3 rounded-md border border-sky-700/50 bg-sky-950/30 px-3 py-2 text-xs text-sky-200">
@@ -163,19 +165,51 @@ function FundDetail({ f }: { f: FundReport }) {
 // Stock overlap for every pair. Missing holdings show as unavailable, never as 0%.
 function HoldingsOverlap({ funds }: { funds: FundReport[] }) {
   if (funds.length < 2) return null;
-  const pairs = funds.flatMap((a, i) => funds.slice(i + 1).map((b) => ({ a, b, overlap: holdingsOverlapPct(a.holdings, b.holdings) })));
+  const pairs = funds.flatMap((a, i) => funds.slice(i + 1).map((b) => ({ a, b, result: pairOverlap(a, b) })));
   return (
     <div className="mt-5">
       <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-400">Holdings overlap</h3>
       <ul className="space-y-1 text-sm text-zinc-300">
-        {pairs.map(({ a, b, overlap }) => (
+        {pairs.map(({ a, b, result }) => (
           <li key={`${a.schemeCode}-${b.schemeCode}`}>
             {a.schemeName} vs {b.schemeName}:{" "}
-            {overlap === null ? (
-              <span className="text-zinc-500">Holdings data unavailable</span>
+            {result.status === "UNAVAILABLE" ? (
+              <span className="text-zinc-500">{result.reason}</span>
             ) : (
-              <span className={overlap > OVERLAP_FLAG_PCT ? "text-amber-300" : ""}>
-                {`${num(overlap, 1)}%${overlap > OVERLAP_FLAG_PCT ? ` · above ${OVERLAP_FLAG_PCT}%: mostly the same stocks` : ""}`}
+              <span className={result.flagged ? "text-amber-300" : ""}>
+                {`${num(result.overlapPct, 1)}%${result.flagged ? ` · above ${OVERLAP_FLAG_PCT}%: mostly the same stocks` : ""}`}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// Direct vs Regular expense drag per horizon, in ₹ and %, from the disclosed TERs. Shown only when a fund has both ratios.
+function ExpenseDrag({ funds }: { funds: FundReport[] }) {
+  const rows = funds.map((f) => ({ f, drags: expenseDragRows(f) }));
+  if (rows.every((r) => r.drags.length === 0)) return null;
+  return (
+    <div className="mt-5">
+      <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-400">Expense drag: Direct vs Regular (lumpsum ₹1,00,000)</h3>
+      <ul className="space-y-1 text-sm text-zinc-300">
+        {rows.map(({ f, drags }) => (
+          <li key={f.schemeCode}>
+            {f.schemeName}:{" "}
+            {f.plan !== "DIRECT" ? (
+              <span className="text-zinc-500">the NAV is already a Regular plan, so there is no Direct-vs-Regular drag to show</span>
+            ) : drags.length === 0 ? (
+              <span className="text-zinc-500">expense ratios not loaded</span>
+            ) : (
+              <span>
+                TER Direct {pct((f.expenseRatio?.direct ?? 0) / 100, 2)} vs Regular {pct((f.expenseRatio?.regular ?? 0) / 100, 2)} (as of {f.expenseRatio?.asOf}).{" "}
+                {drags.map((d) => (
+                  <span key={d.years} className="mr-3">
+                    {d.years}y: {inr(d.dragRs)} ({pct(d.dragPct, 2)})
+                  </span>
+                ))}
               </span>
             )}
           </li>
@@ -198,6 +232,7 @@ export function FundComparisonTable({ funds, bestCode }: { funds: FundReport[]; 
       <SectionTitle hint="Historical figures from real NAV history. Past returns do not predict future returns.">Fund comparison</SectionTitle>
       <Comparison funds={funds} bestCode={bestCode} />
       <HoldingsOverlap funds={funds} />
+      <ExpenseDrag funds={funds} />
       {[...sections.entries()].map(([category, list]) => (
         <section key={category} className="mt-5">
           <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-400">{category}</h3>

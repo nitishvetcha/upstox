@@ -5,6 +5,7 @@ import { requireOperator } from "@/lib/operatorSession";
 import { ALL_LIQUID_CONSTITUENTS } from "@/lib/services/breadthConstituents.generated";
 import { resolveSymbol, stockQuote } from "@/lib/services/stockService";
 import { evaluateLongTerm, DEFAULT_LONG_TERM_CAPITAL } from "@/lib/services/longTermEvaluator";
+import { loadQuarterly } from "@/lib/services/longTermQuarterly";
 import { fetchDailyBars, getFundamentals, tokenFor } from "@/lib/services/longTermProduction";
 import { normalizeEquitySymbolInput } from "@/app/api/stocks/swing-check/swingCheckHandler";
 import { istToday } from "@/lib/time";
@@ -38,7 +39,7 @@ export async function GET(request: Request) {
   const fundamentals = fundRes.ok ? fundRes.bundle : null;
   const candles = candleRes.ok ? candleRes.bars : [];
   const ltp = quote?.ltp != null && quote.ltp > 0 ? quote.ltp : null;
-  const result = evaluateLongTerm({ symbol, capital, now, ltp, fundamentals, candles });
+  const result = evaluateLongTerm({ symbol, capital, now, ltp, fundamentals, candles, quarterly: loadQuarterly(isin) });
   return Response.json({
     generatedAt: now.toISOString(),
     tradingDay: istToday(now),
