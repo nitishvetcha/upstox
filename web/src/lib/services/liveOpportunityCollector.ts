@@ -26,6 +26,9 @@ import type { StockOpportunityResult } from "../engine/stockOpportunityEngine.ts
 import { commodityMarketStatus, tradeFreshnessOf } from "../time.ts";
 import { pruneRunFiles } from "./runLogRetention.ts";
 import { execV1RejectionCode, recordExecV1Scan } from "../lab/scanStatus.ts";
+import { maxEntryForNetRr } from "../options/manualExecution.ts";
+import { appendSimulatedOrder, executionTelemetryFile, simulateOrder } from "../execution/paperExecutionAdapter.ts";
+import type { GuardState } from "../execution/executionGuard.ts";
 import { istDay } from "../paperMath.ts";
 import { appendIvCycle, atmIvOf, ivHistoryDir } from "../options/ivHistory.ts";
 
@@ -349,6 +352,9 @@ export async function runLiveOpportunityCollection(
   const equityEntryOpen = equityOpen && (isForced || istMin < ENTRY_CUTOFF_IST_MIN);
 
   const existing = listPaperOpportunities();
+  // Entry guard state for the simulated execution log, read once per cycle. If the paper book cannot be read, capital is 0,
+  // which the guard treats as "no capital known" and blocks: fail closed.
+  const executionGuard = await loadExecutionGuard(now);
   const openOpps = existing.filter((o) => o.status === "OPEN");
   const openKeys = new Set(openOpps.map(buildIdentityKey));
   const existingKeys = new Set(existing.map(buildIdentityKey));
@@ -499,6 +505,7 @@ export async function runLiveOpportunityCollection(
           continue;
         }
 
+        recordSimulatedSignal(label, c, lotSizeForLabel(label, r.lotSize), executionGuard, now);
         savePaperOpportunity(paper);
         openKeys.add(key);
         existingKeys.add(key);
@@ -579,5 +586,39 @@ function persistIvCycle(label: string, r: OptionsOpportunityResult, now: Date): 
     });
   } catch {
     // best-effort
+  }
+}
+
+// Entry guard state from the paper book. Fail closed: an unreadable book reports capital 0, so the guard blocks.
+async function loadExecutionGuard(now: Date): Promise<GuardState> {
+  const empty: GuardState = { realizedR: 0, unrealizedR: 0, realizedRs: 0, unrealizedRs: 0, openPositions: 0, openRiskRs: 0, capitalRs: 0 };
+  try {
+    const { getPaperTradingEngine } = await import("./paperStore.ts");
+    const { guardStateFrom } = await import("../execution/guardState.ts");
+    return guardStateFrom(getPaperTradingEngine().getTrades(), now);
+  } catch {
+    return empty;
+  }
+}
+
+// One simulated order per new actionable signal, logged to .data/execution-telemetry.jsonl. Simulation only: the paper
+// ledger and its evidence are unchanged. The guard's open-position and risk counts grow with each simulated fill this cycle.
+function recordSimulatedSignal(label: string, c: ContractOpportunity, lot: number, guard: GuardState, now: Date): void {
+  try {
+    const maxEntry = maxEntryForNetRr({
+      target1: c.target1, stop: c.stop, lotSize: lot, costs: c.estimatedValues?.transactionCosts.totalCosts ?? Number.NaN,
+    });
+    const order = simulateOrder({
+      at: now, underlying: label, instrumentKey: c.instrumentKey ?? null, lot,
+      quote: { bid: c.bid ?? null, ask: c.ask ?? null }, depthAsk: c.depth?.sell ?? null,
+      maxEntry, guard, modeRaw: process.env.EXECUTION_MODE,
+    });
+    appendSimulatedOrder(executionTelemetryFile(), order);
+    if (order.decision === "SIMULATED") {
+      guard.openPositions++;
+      guard.openRiskRs += c.estimatedValues?.netRiskPerLot ?? 0;
+    }
+  } catch {
+    // best-effort: a telemetry fault never blocks a signal
   }
 }

@@ -26,9 +26,10 @@ export const INDEX_OPTION_SPECS: Record<IndexId, { step: number; lot: number; vo
 export interface UnderlyingModel {
   id: string;
   step(spot: number): number;
-  lot(spot: number): number;
+  lot(spot: number, day?: string): number;   // day: the entry date, for contracts whose lot size changes by date
   vol(day: string): number;
   expiry(day: string): string;
+  entryAllowed?(day: string): boolean;        // false: no entry on this day (e.g. a lot size the calendar does not cover)
 }
 export function indexModel(index: IndexId): UnderlyingModel {
   const s = INDEX_OPTION_SPECS[index];
@@ -259,7 +260,8 @@ export function replayIndexRunner(minuteBars: Candle[], index: IndexId, moneynes
 // The runner on any underlying model (index or stock). A signal more than 5 trading days from its expiry also needs
 // RVOL >= 1.8x (runnerExpiryGate); `gated` counts the signals that gate refused.
 export function replayRunner(
-  minuteBars: Candle[], model: UnderlyingModel, moneyness: Moneyness = "ATM", spreadPct = OPTION_ASSUMPTIONS.spreadPct, gated = { farDte: 0 },
+  minuteBars: Candle[], model: UnderlyingModel, moneyness: Moneyness = "ATM", spreadPct = OPTION_ASSUMPTIONS.spreadPct,
+  gated: { farDte: number; unspecified?: number } = { farDte: 0 },
 ): OptionTrade[] {
   const rules = LAB_RULES["lab-options-runner"];
   const runner = rules.runner!;
@@ -276,6 +278,7 @@ export function replayRunner(
         const day = istDate(signal.signalTime);
         const k = session.findIndex((c) => c.timestamp === signal.signalTime);
         // An expiry-day entry after the zero-DTE minute rolls to the next expiry (collector behaviour).
+        if (model.entryAllowed && !model.entryAllowed(day)) { gated.unspecified = (gated.unspecified ?? 0) + 1; continue; }
         let expiry = model.expiry(day);
         if (expiry === day && istMinute(signal.signalTime) >= runner.zeroDteAfterMinute) expiry = model.expiry(addDaysYmd(day, 1));
         if (runnerExpiryGate(tradingDaysAfter(day, expiry), runnerRvolAt(session, k)) !== null) { gated.farDte++; continue; }
@@ -293,7 +296,7 @@ export function replayRunner(
       const atr = runnerEntryRisk(signal.direction === "LONG" ? "BULLISH" : "BEARISH", session.slice(0, k + 1))?.atr ?? 0;
       open = {
         signal, entryDay: day, expiry, strike, type, fill, peak: fill, atr, entryMs, direction: signal.direction, kind: signal.kind,
-        risk: fill * rules.stopPct, moneyness, spreadPct, vol, lot: model.lot(signal.entry),
+        risk: fill * rules.stopPct, moneyness, spreadPct, vol, lot: model.lot(signal.entry, day),
       };
       // Walk the rest of the entry session first.
       const trade = walkRunner(open, session.slice(k + 1), prevClose, model.id, rules, runner);

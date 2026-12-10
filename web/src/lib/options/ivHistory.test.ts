@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { appendIvCycle, atmIvOf, dailyAtmIv, ivPercentile, IVP_MIN_SESSIONS, type IvCycleRecord } from "./ivHistory.ts";
+import { appendIvCycle, atmIvOf, dailyAtmIv, ivpTelemetry, ivPercentile, IVP_MIN_SESSIONS, type IvCycleRecord } from "./ivHistory.ts";
 import { chainSnapshotOf, type ChainSnapshotRow } from "../engine/opportunityEngine.ts";
 
 const row = (strike: number, optionType: "CE" | "PE", iv: number | null, ivProvenance: string | null): ChainSnapshotRow => ({
@@ -61,5 +61,22 @@ describe("engine chain snapshot", () => {
     assert.ok(rows.every((r) => r.quoteFetchedAt === "2026-12-10T05:00:00.000Z"));
     assert.equal(rows.filter((r) => r.optionType === "PE").length, 13);
     assert.equal(atmIvOf(rows, 22000), 14.5, "ATM IV is the mean of the verified call and put");
+  });
+});
+
+describe("IVP warm-up telemetry", () => {
+  it("shows sessions collected out of 20, and the percentile only once 20 prior sessions exist", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ivp-"));
+    const base = { index: "NIFTY", spot: 22000, atmStrike: 22000, rows: [] as ChainSnapshotRow[] };
+    for (let i = 1; i <= 3; i++) appendIvCycle(dir, { ...base, at: `2026-12-0${i}T05:00:00Z`, day: `2026-12-0${i}`, atmIv: 10 + i });
+    appendIvCycle(dir, { ...base, at: "2026-12-10T05:00:00Z", day: "2026-12-10", atmIv: 12.5 });
+    const [nifty, sensex] = ivpTelemetry(dir, "2026-12-10", ["NIFTY", "SENSEX"]);
+    assert.equal(nifty!.sessionsCollected, 3);
+    assert.equal(nifty!.required, 20);
+    assert.equal(nifty!.currentAtmIv, 12.5);
+    assert.equal(nifty!.ivp, null);
+    assert.match(nifty!.reason ?? "", /3 of 20 sessions/);
+    assert.equal(sensex!.sessionsCollected, 0);
+    assert.equal(sensex!.currentAtmIv, null);
   });
 });

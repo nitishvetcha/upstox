@@ -21,6 +21,8 @@ type Payload = {
   persistence?: { cloudConfigured: boolean; issue: string | null; restoreBlock: string | null };
   breaker?: { status: string; isTradeAllowed: boolean; activeReasons: string[] };
   execV1Scan?: ExecV1ScanDay | null;
+  execution?: { mode: { ok: true; mode: string } | { ok: false; reason: string }; guard: { allowed: boolean; lockedOut: boolean; reasons: string[] }; telemetry: { orders: number; simulated: number; rejected: number; blocked: number; medianSlippageBps: number | null } };
+  ivpTelemetry?: { index: string; sessionsCollected: number; required: number; currentAtmIv: number | null; ivp: number | null; reason: string | null }[];
 };
 
 const tone = (value: string) => value === "PAPER_EVIDENCE_SUFFICIENT" || value === "READY_FOR_LIVE_CHECK" || value === "LIVE_VERIFIED"
@@ -38,6 +40,52 @@ const HEALTH_TONE: Record<HealthLine["tone"], string> = {
 
 const plain = (n: number | null | undefined) => (typeof n === "number" && Number.isFinite(n) ? String(n) : "—");
 const pct = (n: number | null | undefined) => (typeof n === "number" && Number.isFinite(n) ? `${Math.round(n * 100)}%` : "—");
+
+// Execution readiness: the mode is fail closed, the guard is today's paper book, and the telemetry is today's simulated orders.
+function ExecutionCard({ execution }: { execution: NonNullable<Payload["execution"]> }) {
+  const { mode, guard, telemetry } = execution;
+  return (
+    <section aria-label="Execution readiness" className="rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-xs">
+      <p className="mb-2 font-semibold text-zinc-300">Execution <span className="font-normal text-zinc-500">· simulated only · no broker orders can be sent from this build</span></p>
+      <ul className="grid gap-2 md:grid-cols-3">
+        <li className="rounded border border-zinc-800 bg-zinc-950/60 px-2 py-1.5">
+          <span className="text-zinc-500">Mode</span>
+          <p className="font-mono text-zinc-200">{mode.ok ? mode.mode : "REFUSED"}</p>
+          {!mode.ok && <p className="text-red-300">{mode.reason}</p>}
+        </li>
+        <li className={`rounded border px-2 py-1.5 ${guard.allowed ? "border-emerald-800/60 bg-emerald-950/30" : "border-red-800/60 bg-red-950/30"}`}>
+          <span className="text-zinc-500">Entry guard</span>
+          <p className="font-mono text-zinc-200">{guard.allowed ? "OPEN for new entries" : guard.lockedOut ? "LOCKED OUT" : "ENTRIES BLOCKED"}</p>
+          {guard.reasons.map((r) => <p key={r} className="text-zinc-400">{r}</p>)}
+        </li>
+        <li className="rounded border border-zinc-800 bg-zinc-950/60 px-2 py-1.5">
+          <span className="text-zinc-500">Simulated orders today</span>
+          <p className="font-mono text-zinc-200">{telemetry.orders} · filled {telemetry.simulated} · rejected {telemetry.rejected} · guard-blocked {telemetry.blocked}</p>
+          <p className="font-mono text-zinc-400">Median slippage vs expected limit: {telemetry.medianSlippageBps !== null ? `${telemetry.medianSlippageBps} bps` : "—"}</p>
+        </li>
+      </ul>
+      <p className="mt-2 text-zinc-500">Exchange-side stop-loss orders are not built. They would need an order endpoint, which SAFETY-02 forbids in this build.</p>
+    </section>
+  );
+}
+
+// IV percentile warm-up. Exec-V1 grading does not read these values yet: its ivPercentile stays null.
+function IvpPanel({ rows }: { rows: NonNullable<Payload["ivpTelemetry"]> }) {
+  return (
+    <section aria-label="IV percentile warm-up" className="rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-xs">
+      <p className="mb-2 font-semibold text-zinc-300">IV percentile (IVP) warm-up <span className="font-normal text-zinc-500">· Exec-V1 grading still uses no IVP</span></p>
+      <ul className="grid gap-2 sm:grid-cols-3 md:grid-cols-5">
+        {rows.map((row) => (
+          <li key={row.index} className="rounded border border-zinc-800 bg-zinc-950/60 px-2 py-1.5">
+            <span className="font-semibold text-zinc-200">{row.index}</span>
+            <span className="ml-2 font-mono text-zinc-400">{row.sessionsCollected} / {row.required} sessions collected</span>
+            <p className="mt-0.5 font-mono text-zinc-300">{row.ivp !== null ? `IVP ${row.ivp} · ATM IV ${row.currentAtmIv}` : `IVP warming up${row.currentAtmIv !== null ? ` · ATM IV today ${row.currentAtmIv}` : ""}`}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 const MCX_LANES: string[] = ["MCX_CRUDEOIL", "MCX_NATURALGAS", "MCX_GOLDM", "MCX_SILVERM"];
 
@@ -116,6 +164,8 @@ export default function ReadinessPage() {
 
     <section aria-label="Exec-V1 option lanes" className="space-y-2">
       <p className="text-xs text-zinc-400">{execV1ScanText(data.execV1Scan, new Date())}</p>
+      {data.execution && <ExecutionCard execution={data.execution} />}
+      <IvpPanel rows={data.ivpTelemetry ?? []} />
       <div className="grid items-stretch gap-3 md:grid-cols-2">
         {core.map((strategy) => <StrategyCard key={strategy.strategy} strategy={strategy} requirements={data.requirements} />)}
       </div>

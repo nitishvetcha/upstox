@@ -2,9 +2,9 @@
 // Verification only: nothing here changes a fill, a stop or a trade. Fail closed: a missing or unreadable Upstox answer is
 // recorded as UNVERIFIED, never as a match.
 //
-// Endpoint (Upstox v2): GET /v2/charges/brokerage (per-order charges). A read only: no POST, so the repo's rule that the
-// only POST to Upstox is the OAuth exchange (SAFETY-03) still holds. Margin is not checked: its endpoint is a POST, which SAFETY-03 forbids outside OAuth.
-// The response field name is read defensively; a shape that differs yields UNVERIFIED, not a guess.
+// Endpoints (Upstox v2): GET /v2/charges/brokerage (per-order charges) and POST /v2/charges/margin (the read-only margin
+// calculator). SAFETY-03 allow-lists exactly this POST beside OAuth; no order endpoint is ever named here.
+// Response field names are read defensively; a shape that differs yields null / UNVERIFIED, never a guess.
 import fs from "node:fs";
 import path from "node:path";
 import { UPSTOX_API_BASE } from "./upstoxEndpoints.ts";
@@ -60,7 +60,24 @@ export async function fetchUpstoxBrokerage(token: string, order: UpstoxBrokerage
   return typeof total === "number" && Number.isFinite(total) ? total : null;
 }
 
-// The log line for one entry: what Upstox charged for the entry order and what we modelled.
+// POST /v2/charges/margin: the margin Upstox requires for the entry order, or null when it cannot be read.
+export async function fetchUpstoxMargin(token: string, order: UpstoxBrokerageOrder, fetchImpl: typeof fetch = fetch): Promise<number | null> {
+  const res = await fetchImpl(`${UPSTOX_API_BASE}/v2/charges/margin`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      instruments: [{ instrument_key: order.instrumentKey, quantity: order.quantity, transaction_type: order.side, product: order.product ?? "I", price: order.price }],
+    }),
+    cache: "no-store",
+  });
+  const body = (await res.json().catch(() => null)) as { status?: string; data?: { required_margin?: unknown } } | null;
+  if (!res.ok || body?.status !== "success") return null;
+  const margin = body.data?.required_margin;
+  return typeof margin === "number" && Number.isFinite(margin) ? margin : null;
+}
+
+// The log line for one entry: what Upstox charged, what we modelled, and the margin Upstox requires against the capital
+// the trade ties up (a long option needs its premium: entry price × quantity).
 export interface EntryChargeRecord {
   at: string;
   tradeId: string;
@@ -68,6 +85,9 @@ export interface EntryChargeRecord {
   quantity: number;
   price: number;
   comparison: ChargeComparison;
+  upstoxMargin: number | null;
+  internalCapital: number;   // entry price × quantity: what the position ties up
+  marginVsCapital: number | null; // upstoxMargin − internalCapital; null when Upstox's figure is unavailable
 }
 
 export function appendChargeRecord(file: string, record: EntryChargeRecord): void {
@@ -81,7 +101,11 @@ export async function verifyEntryCharges(input: {
 }): Promise<EntryChargeRecord> {
   const { token, order, fetchImpl = fetch } = input;
   const internalTotal = internalOrderCharges(order, input.cfg);
-  const upstoxTotal = await fetchUpstoxBrokerage(token, order, fetchImpl).catch(() => null);
+  const [upstoxTotal, upstoxMargin] = await Promise.all([
+    fetchUpstoxBrokerage(token, order, fetchImpl).catch(() => null),
+    fetchUpstoxMargin(token, order, fetchImpl).catch(() => null),
+  ]);
+  const internalCapital = Math.round(order.price * order.quantity * 100) / 100;
   const record: EntryChargeRecord = {
     at: new Date().toISOString(),
     tradeId: input.tradeId,
@@ -89,6 +113,9 @@ export async function verifyEntryCharges(input: {
     quantity: order.quantity,
     price: order.price,
     comparison: compareCharges(upstoxTotal, internalTotal),
+    upstoxMargin,
+    internalCapital,
+    marginVsCapital: upstoxMargin === null ? null : Math.round((upstoxMargin - internalCapital) * 100) / 100,
   };
   appendChargeRecord(input.logFile, record);
   return record;

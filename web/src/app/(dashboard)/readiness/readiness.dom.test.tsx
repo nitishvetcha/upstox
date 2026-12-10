@@ -195,3 +195,32 @@ test("before any cycle today, the scan line says so instead of showing zeros", a
     await act(async () => root.unmount());
   });
 });
+
+test("the IVP warm-up shows sessions out of 20, and the execution card shows fail-closed mode, the guard and today's slippage", async () => {
+  const payload = {
+    ...laneReport(0),
+    ivpTelemetry: [
+      { index: "NIFTY", sessionsCollected: 3, required: 20, currentAtmIv: 12.5, ivp: null, reason: "INSUFFICIENT_HISTORY: 3 of 20 sessions" },
+      { index: "SENSEX", sessionsCollected: 22, required: 20, currentAtmIv: 14, ivp: 61, reason: null },
+    ],
+    execution: {
+      mode: { ok: true, mode: "PAPER" },
+      guard: { allowed: false, lockedOut: true, reasons: ["daily loss -2.10R reached the -2R lockout"] },
+      telemetry: { orders: 9, simulated: 4, rejected: 2, blocked: 3, medianSlippageBps: 38 },
+    },
+  };
+  await withFetch(payload, async () => {
+    const { container, root } = await mount();
+    await settle();
+    const text = container.textContent ?? "";
+    assert.match(text, /NIFTY3 \/ 20 sessions collected|3 \/ 20 sessions collected/);
+    assert.match(text, /IVP warming up · ATM IV today 12\.5/);
+    assert.match(text, /IVP 61 · ATM IV 14/);
+    assert.match(text, /LOCKED OUT/);
+    assert.match(text, /daily loss -2\.10R reached the -2R lockout/);
+    assert.match(text, /Simulated orders today: ?9 · filled 4 · rejected 2 · guard-blocked 3|9 · filled 4 · rejected 2 · guard-blocked 3/);
+    assert.match(text, /Median slippage vs expected limit: 38 bps/);
+    assert.match(text, /Exchange-side stop-loss orders are not built/);
+    await act(async () => root.unmount());
+  });
+});

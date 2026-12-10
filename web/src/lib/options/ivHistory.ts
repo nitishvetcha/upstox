@@ -83,3 +83,41 @@ export function ivPercentile(history: { atmIv: number }[], currentAtmIv: number 
   const atOrBelow = history.filter((h) => h.atmIv <= currentAtmIv).length;
   return { value: Math.round((atOrBelow / sessions) * 100), sessions, reason: null };
 }
+
+export const IVP_INDICES = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX"] as const;
+
+export interface IvpTelemetryRow {
+  index: string;
+  sessionsCollected: number;      // prior sessions with a usable ATM IV
+  required: number;               // IVP_MIN_SESSIONS
+  currentAtmIv: number | null;    // latest usable ATM IV today
+  ivp: number | null;             // null until the history is sufficient
+  reason: string | null;
+}
+
+// The latest usable ATM IV recorded today for an index, or null.
+function latestAtmIvToday(dir: string, index: string, today: string): number | null {
+  const file = path.join(dir, `iv-${index.toLowerCase()}-${today}.jsonl`);
+  if (!fs.existsSync(file)) return null;
+  let latest: number | null = null;
+  for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+    if (!line) continue;
+    try {
+      const rec = JSON.parse(line) as IvCycleRecord;
+      if (typeof rec.atmIv === "number" && Number.isFinite(rec.atmIv) && rec.atmIv > 0) latest = rec.atmIv;
+    } catch {
+      // a torn line is skipped
+    }
+  }
+  return latest;
+}
+
+// Warm-up and IVP per index for /readiness. Read-only.
+export function ivpTelemetry(dir: string, today: string, indices: readonly string[] = IVP_INDICES): IvpTelemetryRow[] {
+  return indices.map((index) => {
+    const history = dailyAtmIv(dir, index, today);
+    const currentAtmIv = latestAtmIvToday(dir, index, today);
+    const r = ivPercentile(history, currentAtmIv);
+    return { index, sessionsCollected: history.length, required: IVP_MIN_SESSIONS, currentAtmIv, ivp: r.value, reason: r.reason };
+  });
+}

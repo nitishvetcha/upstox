@@ -140,6 +140,8 @@ export interface ContractOpportunity {
   ltpConsistent?: boolean | null;
   // When the scan's contract quote (bid/ask) response arrived: local receipt time, never used for the grade.
   quoteResponseTime?: string | null;
+  // Order-book levels from the quote feed (best first): the fill a real order would walk. Null when the feed gave none.
+  depth?: { buy: { price: number; quantity: number }[]; sell: { price: number; quantity: number }[] } | null;
   // Display-only fresh quote from the page refresh (full quote). Never feeds the engine decision.
   liveLtp?: number | null;
   liveLtpAt?: string | null; // when that quote response arrived
@@ -1039,6 +1041,7 @@ export function evaluateOptionsOpportunity(
       gradeReasons,
       lastTradeTime: q.lastTradeTime ?? null,
       quoteResponseTime: q.quoteResponseTime ?? null,
+      depth: q.depth ?? null,
       independentQuoteLtp: q.independentQuoteLtp ?? null,
       ltpDiscrepancy: q.ltpDiscrepancy ?? null,
       ltpConsistent: q.ltpConsistent ?? null,

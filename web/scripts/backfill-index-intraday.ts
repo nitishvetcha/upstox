@@ -18,7 +18,15 @@ export const INDEX_BACKFILL = [
   { id: "FINNIFTY", key: "NSE_INDEX|Nifty Fin Service", file: "NSE_INDEX_Nifty_Fin_Service" },
   { id: "MIDCPNIFTY", key: "NSE_INDEX|NIFTY MID SELECT", file: "NSE_INDEX_NIFTY_MID_SELECT" },
 ] as const;
-const INTERVALS = [1, 5] as const;
+// BACKFILL_SET=sectors selects the NIFTY sector indices (1m only) that the equity lanes need beside NIFTY BANK.
+export const SECTOR_BACKFILL = [
+  { id: "NIFTY IT", key: "NSE_INDEX|Nifty IT", file: "NSE_INDEX_Nifty_IT" },
+  { id: "NIFTY AUTO", key: "NSE_INDEX|Nifty Auto", file: "NSE_INDEX_Nifty_Auto" },
+  { id: "NIFTY PHARMA", key: "NSE_INDEX|Nifty Pharma", file: "NSE_INDEX_Nifty_Pharma" },
+  { id: "NIFTY METAL", key: "NSE_INDEX|Nifty Metal", file: "NSE_INDEX_Nifty_Metal" },
+] as const;
+const SECTORS = process.env.BACKFILL_SET === "sectors";
+const INTERVALS: readonly (1 | 5)[] = SECTORS ? [1] : [1, 5];
 const FROM = process.env.FETCH_FROM ?? "2022-01-01";
 const TO = process.env.FETCH_TO ?? "2024-12-31";
 const CHUNK_DAYS = 28; // keeps each request inside Upstox's intraday range cap
@@ -69,7 +77,8 @@ async function main() {
   }
   console.log("[TOKEN] using a configured token; value not logged");
   fs.mkdirSync(HISTORY_DIR, { recursive: true });
-  for (const idx of INDEX_BACKFILL) {
+  const set: readonly { id: string; key: string; file: string }[] = SECTORS ? SECTOR_BACKFILL : INDEX_BACKFILL;
+  for (const idx of set) {
     for (const interval of INTERVALS) {
       let total = 0;
       let first: string | null = null;

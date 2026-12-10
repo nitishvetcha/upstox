@@ -337,10 +337,16 @@ describe("SAFETY — mock, orders, secrets, strategy", () => {
     const hits = files.filter((f) => /\/v[23]\/orders?\b|order\/place|order\/modify|order\/cancel|placeOrder|modifyOrder|cancelOrder/.test(read(f)));
     assert.deepEqual(hits, []);
   });
-  it("SAFETY-03. the only POST to Upstox is the OAuth token exchange", () => {
+  it("SAFETY-03. the only POSTs to Upstox are the OAuth token exchange and the read-only margin calculator", () => {
     // The Upstox host is referenced literally or through the shared UPSTOX_API_BASE constant (upstoxEndpoints.ts).
     const posting = files.filter((f) => /api\.upstox\.com|UPSTOX_API_BASE/.test(read(f)) && /method:\s*"POST"/.test(read(f)));
-    assert.deepEqual(posting.map((f) => path.basename(f)), ["upstoxAuth.ts"]);
+    assert.deepEqual(posting.map((f) => path.basename(f)).sort(), ["upstoxAuth.ts", "upstoxCharges.ts"]);
+    // The charges file's only POST is the margin calculator. Its path is named, and no order path appears beside it.
+    const charges = read(path.join(ROOT, "src/lib/services/upstoxCharges.ts"));
+    const posts = charges.split("\n").filter((l) => /method:\s*"POST"/.test(l));
+    assert.equal(posts.length, 1, "exactly one POST in upstoxCharges.ts");
+    assert.match(charges, /\$\{UPSTOX_API_BASE\}\/v2\/charges\/margin`,\s*\{\s*method: "POST"/);
+    assert.ok(!/\/orders?\b|order\/(place|modify|cancel)/.test(charges), "no order endpoint in the charges file");
   });
   it("SAFETY-04. secret never reaches the browser: no NEXT_PUBLIC_ Upstox vars, no client import of upstoxAuth", () => {
     for (const f of files) assert.ok(!/NEXT_PUBLIC_UPSTOX|NEXT_PUBLIC_.*SECRET/.test(read(f)), f);
