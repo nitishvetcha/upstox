@@ -22,6 +22,9 @@ export const LIVE_DISABLED_PROFILES: readonly LabProfile[] = ["lab-scalp-2m"];
 export function isLiveLabProfile(profile: LabProfile): boolean {
   return !LIVE_DISABLED_PROFILES.includes(profile);
 }
+// Indices the Option Runner Lab scans; the candle labs keep all five. IS 2022–2024 at 1.0% spread (options-runner-multi,
+// options-runner-new-indices): NIFTY PF 1.69, BANKNIFTY 1.69, FINNIFTY 2.57. SENSEX 0.54 and MIDCPNIFTY 0.81 were refuted.
+export const RUNNER_LIVE_INDEXES: readonly UnderlyingId[] = ["nifty", "banknifty", "finnifty"];
 
 // Names of stored records stay in the union after a pattern is retired (VWAP_ENGULFING_5M, MOMENTUM_SWING_2M, VWAP_RECLAIM_2M),
 // so old journal rows still type-check and label.

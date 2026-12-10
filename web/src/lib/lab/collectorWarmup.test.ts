@@ -38,7 +38,8 @@ describe("collector warmup and bar readiness", () => {
     const nifty5 = rows.find((r) => r.index === "NIFTY" && r.timeframe === "5m");
     assert.equal(nifty5?.firstBar, "09:15");
     assert.equal(nifty5?.blocker, null);
-    assert.equal(rows.length, 10, "each of the five indices reports a candle row and an option runner row");
+    assert.equal(rows.length, 8, "five candle rows, and option runner rows for NIFTY, BANKNIFTY and FINNIFTY only");
+    assert.ok(!rows.some((r) => r.lane === "lab-options-runner" && (r.index === "SENSEX" || r.index === "MIDCPNIFTY")));
     assert.match(barReadinessLine(rows), /^Bars ready: NIFTY 5m Candle ✓ Option Runner ✓ · BANKNIFTY/);
   });
 

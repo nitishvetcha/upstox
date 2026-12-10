@@ -1,10 +1,10 @@
-// Both lab profiles scan all five F&O indices. Covers the index universe, lot-size fallback, the no-futures path, strike
+// The candle lab scans all five F&O indices; the Option Runner Lab scans RUNNER_LIVE_INDEXES only. Covers the index universe, lot-size fallback, the no-futures path, strike
 // selection and the one-lot sizing for the expensive indices, and the telemetry lines naming every index.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { LAB_LIVE_INDEXES, collectLabOpportunities, pickLabStrike } from "./collector.ts";
 import { spotWithFuturesVolume } from "./bars.ts";
-import { labFallbackLotSize, labRiskOverride } from "./profiles.ts";
+import { labFallbackLotSize, labRiskOverride, RUNNER_LIVE_INDEXES } from "./profiles.ts";
 import { barReadinessLine } from "./present.ts";
 import { lastLabBarReadiness, type LabBarReadiness } from "./scanStatus.ts";
 import { buildLabAnalysis, atmRow } from "./premium.ts";
@@ -17,6 +17,10 @@ const M = new Date("2026-10-05T07:00:00Z"); // 12:30 IST
 describe("lab index universe and lot sizes", () => {
   it("scans all five F&O indices", () => {
     assert.deepEqual(LAB_LIVE_INDEXES, ["nifty", "banknifty", "finnifty", "midcpnifty", "sensex"]);
+  });
+
+  it("the option runner scans NIFTY, BANKNIFTY and FINNIFTY only (SENSEX and MIDCPNIFTY refuted in IS)", () => {
+    assert.deepEqual(RUNNER_LIVE_INDEXES, ["nifty", "banknifty", "finnifty"]);
   });
 
   it("falls back to the exchange lots when contract metadata has none", () => {
@@ -72,7 +76,7 @@ describe("five-index telemetry", () => {
     for (const name of ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX"]) assert.match(line, new RegExp(`${name} 5m ✓`));
   });
 
-  it("a collection cycle records one 5m readiness row per index, plus an option runner row per index", async () => {
+  it("a collection cycle records one 5m candle row per index, plus an option runner row for each runner index", async () => {
     await collectLabOpportunities({
       now: () => M,
       candles: async () => [],
@@ -84,8 +88,10 @@ describe("five-index telemetry", () => {
       save: () => {},
     });
     const rows = lastLabBarReadiness();
-    assert.equal(rows.length, 10, "five candle rows and five runner rows: the option runner scans every lab index");
+    assert.equal(rows.length, 8, "five candle rows and three runner rows: the option runner scans RUNNER_LIVE_INDEXES only");
     assert.ok(rows.some((r) => r.index === "SENSEX" && r.timeframe === "5m"));
     assert.ok(rows.some((r) => r.index === "FINNIFTY" && r.timeframe === "5m"));
+    const runnerRows = rows.filter((r) => r.lane === "lab-options-runner").map((r) => r.index).sort();
+    assert.deepEqual(runnerRows, ["BANKNIFTY", "FINNIFTY", "NIFTY"]);
   });
 });
