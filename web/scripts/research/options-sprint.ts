@@ -1,12 +1,18 @@
-// Options diagnostic sprint, IN-SAMPLE ONLY (2022-01-01..2024-12-31). RESEARCH ONLY: reads .data/history and .data/history-vix,
-// writes .test-data/options-sprint/. Changes nothing in src/ (it calls the lab option engine as it is).
+// Options diagnostic sprint. RESEARCH ONLY: reads .data/history and .data/history-vix, writes .test-data/options-sprint/.
+// Changes nothing in src/ (it calls the lab option engine as it is).
 //
-// Premiums are MODELLED: Black-Scholes on the index bars with a flat vol per index (optionReplay.ts). No option-chain history exists
-// for 2022-2024, so spread and liquidity effects are assumed (0.35%, 1.0%, 2.0% of premium), not observed. Charges: the 2026 options
-// schedule in optionReplay.ts. India VIX is used only to classify trades and gate entries; it does not change the modelled premium.
+// Modes:
+//   (default)          IN-SAMPLE diagnostics, 2022-01-01..2024-12-31: breakdowns, H1/H2/H3.
+//   --oos-dry-run      the OOS code path run on the IN-SAMPLE window, to check it before the read. NOT an OOS read.
+//   --oos              the single OOS read, 2025-01-01..2026-11-05, on the pre-set variants only. Refuses to run twice.
 //
-// Window guard: no history chunk wholly outside 2022-01-01..2024-12-31 is opened, and bars outside it are dropped on read.
-// The 2025-2026 OOS window is not evaluated here.
+// Premiums are MODELLED: Black-Scholes on the index bars with a flat vol per index (optionReplay.ts). No option-chain history
+// exists for these windows, so spread and liquidity effects are assumed (0.35%, 1.0%, 2.0% of premium). Charges: the 2026 options
+// schedule in optionReplay.ts. India VIX classifies trades and gates entries; it does not change the modelled premium.
+// Expiry model: optionReplay.ts fixes one weekday for the whole window (NIFTY Thursday, BANKNIFTY Wednesday). Known mismatch in the
+// OOS window: NIFTY weekly moved to Tuesday from 2025-09-01, and BANKNIFTY weekly expiries ended after 2024-11-13. Reported, not fixed.
+//
+// Index spot volume: stored as 0, read as null (bars.ts convention). Otherwise the candle lane's 1.3x volume rule fails on every bar.
 import fs from "node:fs";
 import path from "node:path";
 import { LAB_RULES } from "../../src/lib/lab/profiles.ts";
@@ -14,12 +20,16 @@ import { expiryOn, INDEX_OPTION_SPECS, replayIndexLane, replayIndexRunner, type 
 import { istDate, istMinute } from "../../src/lib/lab/bars.ts";
 import type { Candle } from "../../src/lib/types.ts";
 
+type Mode = "IS" | "OOS" | "DRY_RUN_IS";
+const MODE: Mode = process.argv.includes("--oos") ? "OOS" : process.argv.includes("--oos-dry-run") ? "DRY_RUN_IS" : "IS";
+const WINDOW = MODE === "OOS" ? { from: "2025-01-01", to: "2026-11-05" } : { from: "2022-01-01", to: "2024-12-31" };
+
 const ROOT = process.cwd();
 const HIST = path.join(ROOT, ".data", "history");
-const VIX_FILE = path.join(ROOT, ".data", "history-vix", "NSE_INDEX_India_VIX_1d_2022-01-01_2024-12-31.json");
+const VIX_DIR = path.join(ROOT, ".data", "history-vix");
+const VIX_IS = "NSE_INDEX_India_VIX_1d_2022-01-01_2024-12-31.json";
+const VIX_OOS = "NSE_INDEX_India_VIX_1d_2025-01-01_2026-11-05.json";
 const OUT = path.join(ROOT, ".test-data", "options-sprint");
-const IS_FROM = "2022-01-01";
-const IS_TO = "2024-12-31";
 const SPREADS = [0.0035, 0.01, 0.02];
 const BASE = 1; // the 1.0% spread drives the detailed metrics
 const INDEXES: IndexId[] = ["NIFTY", "BANKNIFTY"];
@@ -29,25 +39,26 @@ const WINDOWS: [string, number, number][] = [
   ["11:00-12:30", 660, 750], ["12:30-13:30", 750, 810], ["13:30-15:10", 810, 910],
 ];
 
-function loadIs(prefix: string): Candle[] {
+// Chunks wholly outside the window are not opened; bars outside it are dropped on read.
+function loadWindow(prefix: string): Candle[] {
   const seen = new Map<string, Candle>();
   for (const f of fs.readdirSync(HIST).sort()) {
     const m = f.match(/_1m_(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})\.json$/);
     if (!f.startsWith(`${prefix}_1m_`) || !m) continue;
-    if (m[2]! < IS_FROM || m[1]! > IS_TO) continue; // chunk wholly outside IS: not opened
+    if (m[2]! < WINDOW.from || m[1]! > WINDOW.to) continue;
     for (const r of JSON.parse(fs.readFileSync(path.join(HIST, f), "utf8")) as Candle[]) {
       const d = istDate(r.timestamp);
-      // Index spot bars carry no volume. The stored 0 is read as "no volume" (null), as bars.ts documents for indices; otherwise
-      // the candle lane's 1.3x volume rule fails on every bar (volumeRatio 0), which hid the whole candle lane.
-      if (d >= IS_FROM && d <= IS_TO) seen.set(r.timestamp, { ...r, volume: r.volume !== null && r.volume > 0 ? r.volume : null });
+      // Index spot bars carry no volume. Stored 0 is read as "no volume" (null), per bars.ts.
+      if (d >= WINDOW.from && d <= WINDOW.to) seen.set(r.timestamp, { ...r, volume: r.volume !== null && r.volume > 0 ? r.volume : null });
     }
   }
   return [...seen.values()].sort((a, b) => (a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0));
 }
 
-const BARS = Object.fromEntries(INDEXES.map((i) => [i, loadIs(PREFIX[i])])) as Record<IndexId, Candle[]>;
-const VIX = (JSON.parse(fs.readFileSync(VIX_FILE, "utf8")) as { date: string; close: number }[])
-  .filter((r) => r.date >= IS_FROM && r.date <= IS_TO)
+const BARS = Object.fromEntries(INDEXES.map((i) => [i, loadWindow(PREFIX[i])])) as Record<IndexId, Candle[]>;
+const VIX_FILES = MODE === "OOS" ? [VIX_IS, VIX_OOS] : [VIX_IS];
+const VIX = VIX_FILES
+  .flatMap((f) => JSON.parse(fs.readFileSync(path.join(VIX_DIR, f), "utf8")) as { date: string; close: number }[])
   .sort((a, b) => a.date.localeCompare(b.date));
 
 // Last India VIX close strictly before `day`: the level known at the open, so a day's regime never uses that day's own close.
@@ -113,8 +124,9 @@ const f2 = (x: number | null) => (x === null ? "n/a" : x.toFixed(2));
 const pct = (x: number | null) => (x === null ? "n/a" : `${(x * 100).toFixed(1)}%`);
 const HEAD = "| Slice | Trades | Win | Gross PF | Net PF 0.35% | Net PF 1.0% | Net PF 2.0% | Exp R (1.0%) | Net ₹ (1.0%) | Max DD R (1.0%) |";
 const SEP = "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|";
+const line = (r: Row) => `| ${r.label} | ${r.n} | ${pct(r.win)} | ${f2(r.grossPf)} | ${f2(r.netPf[0] ?? null)} | ${f2(r.netPf[1] ?? null)} | ${f2(r.netPf[2] ?? null)} | ${f2(r.expR)} | ${Math.round(r.netRs).toLocaleString("en-IN")} | ${f2(r.ddR)} |`;
 function table(rows: Row[]): string {
-  return [HEAD, SEP, ...rows.map((r) => `| ${r.label} | ${r.n} | ${pct(r.win)} | ${f2(r.grossPf)} | ${f2(r.netPf[0] ?? null)} | ${f2(r.netPf[1] ?? null)} | ${f2(r.netPf[2] ?? null)} | ${f2(r.expR)} | ${Math.round(r.netRs).toLocaleString("en-IN")} | ${f2(r.ddR)} |`)].join("\n");
+  return [HEAD, SEP, ...rows.map(line)].join("\n");
 }
 
 function breakdown(run: Run): { title: string; rows: Row[] }[] {
@@ -152,11 +164,12 @@ function coverage(): string {
     const last = b[b.length - 1]?.timestamp.slice(0, 10) ?? "none";
     return `- ${i}: ${b.length} one-minute bars, ${sessions} sessions, ${b[0]?.timestamp.slice(0, 10) ?? "none"} to ${last}`;
   });
-  lines.push(`- India VIX: ${VIX.length} daily closes, ${VIX[0]?.date} to ${VIX[VIX.length - 1]?.date}`);
+  lines.push(`- India VIX: ${VIX.length} daily closes loaded, ${VIX[0]?.date} to ${VIX[VIX.length - 1]?.date}`);
   return lines.join("\n");
 }
 
-function main() {
+// ── IN-SAMPLE diagnostics (default mode) ──────────────────────────────────────
+function isReport(): void {
   const out: string[] = [];
   const summary: Record<string, unknown> = {};
   out.push("# Options diagnostic sprint: IN-SAMPLE 2022-01-01..2024-12-31", "", "## Data coverage", coverage(), "");
@@ -191,13 +204,79 @@ function main() {
     summary[lane.id] = { breakdown: bd, allowedBands: allowed, hypotheses: hypotheses(lane.run, allowed), h3: lane.h3 ? [rowOf("fixed", lane.run, () => true), rowOf("trail-only", lane.h3, () => true)] : null };
   }
 
-  out.push("## 3. Exec-V1 snapshot audit (5% spread cap, IVP caps, liquidity gates)", "");
-  out.push("Not run. The only snapshot log found (`.data/options-audit/rounds.jsonl`) has 3 sessions, 2026-10-26 to 2026-10-28, all outside the in-sample window. Reading them for pass and reject rates would be an OOS read, so they were not evaluated. No 2022-2024 chain snapshots exist.", "");
-
   fs.mkdirSync(OUT, { recursive: true });
   fs.writeFileSync(path.join(OUT, "is-report.md"), out.join("\n"));
   fs.writeFileSync(path.join(OUT, "is-summary.json"), JSON.stringify(summary, null, 1));
   console.log(out.join("\n"));
 }
 
-main();
+// ── OOS (the single read) and its dry run ─────────────────────────────────────
+// Variants are fixed here before the read. Approval bar: Net PF >= 1.20 at 1.0% with trades >= minTrades.
+const PF_BAR = 1.2;
+const VIX_LOW_MODERATE = ["LOW <13", "MODERATE 13-18"]; // "VIX <= 18", by bandOf (no close above 18 in these bands)
+function oosReport(): void {
+  const isDry = MODE === "DRY_RUN_IS";
+  const outFile = isDry ? "dry-run-is-report.md" : "oos-report.md";
+  const summaryFile = isDry ? "dry-run-is-summary.json" : "oos-summary.json";
+  // Single-read guard: the OOS read is one shot. Only the dry run may be repeated.
+  if (MODE === "OOS" && fs.existsSync(path.join(OUT, summaryFile))) {
+    console.error(`REFUSED: the OOS read has already been run (${path.join(OUT, summaryFile)} exists). It is single-shot.`);
+    process.exit(2);
+  }
+
+  const candle = runLane("candle");
+  const runner = runLane("runner");
+  const midday = (t: OptionTrade) => windowOf(t.signalTime) !== "11:00-12:30";
+  const notExpiry = (t: OptionTrade) => dayOf(t) !== "expiry day";
+  const vixLM = (t: OptionTrade) => VIX_LOW_MODERATE.includes(bandOfTrade(t));
+  type Variant = { lane: "B" | "A"; label: string; run: Run; keep: Keep; minTrades: number };
+  const variants: Variant[] = [
+    { lane: "B", label: "Baseline (NIFTY + BANKNIFTY)", run: runner, keep: () => true, minTrades: 30 },
+    { lane: "B", label: "NIFTY-only slice", run: runner, keep: (t) => t.index === "NIFTY", minTrades: 30 },
+    { lane: "A", label: "Baseline", run: candle, keep: () => true, minTrades: 25 },
+    { lane: "A", label: "H2: VIX ≤ 18 (LOW & MODERATE only)", run: candle, keep: vixLM, minTrades: 25 },
+    { lane: "A", label: "H1 + H2: VIX ≤ 18 + block 11:00–12:30 & expiry days", run: candle, keep: (t) => vixLM(t) && midday(t) && notExpiry(t), minTrades: 25 },
+  ];
+
+  const out: string[] = [];
+  const results: Record<string, unknown>[] = [];
+  out.push(isDry
+    ? "# DRY RUN on IN-SAMPLE data (2022-01-01..2024-12-31). This validates the OOS code path. It is NOT an OOS read."
+    : `# OOS read (single shot): ${WINDOW.from}..${WINDOW.to}`, "");
+  out.push("## Data coverage", coverage(), "");
+  out.push("Variants fixed before the read. Approval bar: Net PF ≥ 1.20 at 1.0% spread with trades ≥ 30 (Runner) or ≥ 25 (5m Candle).", "");
+  out.push("Expiry caveat: the model fixes NIFTY on Thursday and BANKNIFTY on Wednesday for the whole window. NIFTY weekly moved to Tuesday from 2025-09-01, and BANKNIFTY weekly expiries ended after 2024-11-13. Expiry-day splits and time-to-expiry are wrong for those dates.", "");
+
+  const OOS_HEAD = "| Variant | Trades | Win | Gross PF | Net PF 0.35% | Net PF 1.0% | Net PF 2.0% | Exp R (1.0%) | Net ₹ (1.0%) | Max DD R (1.0%) | Bar |";
+  const OOS_SEP = "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|";
+  for (const lane of ["B", "A"] as const) {
+    out.push(lane === "B" ? "## Lane B: Option Runner Lab (lab-options-runner)" : "## Lane A: 5m Candle ORB (lab-candle-5m)", "");
+    const rows: string[] = [];
+    for (const v of variants.filter((x) => x.lane === lane)) {
+      const r = rowOf(v.label, v.run, v.keep);
+      const pass = r.n >= v.minTrades && (r.netPf[BASE] ?? 0) >= PF_BAR;
+      rows.push(`${line(r).slice(0, -2)} | ${pass ? "PASS" : "FAIL"} |`);
+      results.push({ lane, variant: v.label, row: r, minTrades: v.minTrades, pass });
+    }
+    out.push([OOS_HEAD, OOS_SEP, ...rows].join("\n"), "");
+  }
+
+  // Exposure to the known expiry-model mismatch, so the reader can size it.
+  const exposure = {
+    runnerBankniftyTrades: runner[BASE]!.filter((t) => t.index === "BANKNIFTY").length,
+    runnerNiftyTradesOnOrAfter2025_09_01: runner[BASE]!.filter((t) => t.index === "NIFTY" && t.date >= "2025-09-01").length,
+    candleBankniftyTrades: candle[BASE]!.filter((t) => t.index === "BANKNIFTY").length,
+  };
+  out.push("## Expiry-model exposure (trades that depend on the mismatched weekdays)", "");
+  out.push(`- Runner BANKNIFTY trades (weekly contracts no longer listed): ${exposure.runnerBankniftyTrades}`);
+  out.push(`- Runner NIFTY trades on or after 2025-09-01 (Thursday model, Tuesday expiry): ${exposure.runnerNiftyTradesOnOrAfter2025_09_01}`);
+  out.push(`- Candle BANKNIFTY trades: ${exposure.candleBankniftyTrades}`, "");
+
+  fs.mkdirSync(OUT, { recursive: true });
+  fs.writeFileSync(path.join(OUT, outFile), out.join("\n"));
+  fs.writeFileSync(path.join(OUT, summaryFile), JSON.stringify({ mode: MODE, window: WINDOW, results, exposure }, null, 1));
+  console.log(out.join("\n"));
+}
+
+if (MODE === "IS") isReport();
+else oosReport();

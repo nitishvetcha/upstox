@@ -78,9 +78,13 @@ export function dailyContextFromDays(days: { high: number; low: number; close: n
 
 // Index spot bars carry no volume. The futures bar at the same timestamp supplies it; a spot bar with no match keeps null,
 // so every volume rule fails closed on it.
+// A zero-volume futures bar (e.g. a placeholder minute) is "no volume", not a volume of zero: a zero would fail every 1.3x rule.
 export function withVolume(bars: Candle[], volumeBars: Candle[]): Candle[] {
   const volumeAt = new Map(volumeBars.map((c) => [c.timestamp, c.volume]));
-  return bars.map((c) => ({ ...c, volume: volumeAt.get(c.timestamp) ?? null }));
+  return bars.map((c) => {
+    const v = volumeAt.get(c.timestamp);
+    return { ...c, volume: v !== undefined && v !== null && v > 0 ? v : null };
+  });
 }
 
 // Spot bars with futures volume copied in. Without a futures series, or one with no volume at all, the bars carry null
