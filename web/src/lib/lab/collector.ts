@@ -11,7 +11,7 @@ import { scoreAtCreation } from "./scoring.ts";
 import { emptyCandleGates, scanCandle5m } from "./candle5m.ts";
 import { scanPullback5m } from "./pullback5m.ts";
 import { atmRow, buildLabAnalysis } from "./premium.ts";
-import { emptyRunnerGates, scanAfternoonRunner } from "./runner.ts";
+import { emptyRunnerGates, runnerExpiryGate, runnerRvolAt, scanAfternoonRunner, tradingDaysAfter } from "./runner.ts";
 import { contractObservation, type PremiumObservation } from "./premiumObservations.ts";
 import { evaluateTradeRisk } from "../services/risk/riskService.ts";
 import {
@@ -125,8 +125,6 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
     for (const profile of LAB_PROFILES) {
       if (profile === "lab-stocks-intraday") continue; // equities: stocksLive.ts
       if (!isLiveLabProfile(profile)) continue; // disabled for live trading (profiles.ts LIVE_DISABLED_PROFILES)
-      // The option runner scans NIFTY only: BANKNIFTY lists no weekly contract after 2024-11-13 (expiryOn in optionReplay.ts).
-      if (profile === "lab-options-runner" && index !== "nifty") continue;
       const timeframe = LAB_RULES[profile].timeframe;
       // Last write wins per index, timeframe and lane: the bar state the scan ended with. Lanes sharing a timeframe keep separate rows.
       const key = `${underlying}|${timeframe}|${profile}`;
@@ -216,6 +214,14 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
               continue;
             }
             chain = withFallbackLot(index, rolled);
+          }
+          // Monthly-only underlyings are often far from expiry: beyond 5 trading days the break also needs RVOL >= 1.8x.
+          if (runnerRules) {
+            const gate = runnerExpiryGate(tradingDaysAfter(day, chain.expiry), runnerRvolAt(session, session.findIndex((c) => c.timestamp === signal.signalTime)));
+            if (gate) {
+              blocked.push(`${index} ${profile}: ${gate}`);
+              continue;
+            }
           }
 
           const row = pickLabStrike(chain, profile, signal.direction, now);

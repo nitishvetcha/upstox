@@ -86,8 +86,27 @@ export function runnerGapExit(
   return adverse >= rules.gapAdverseAtr * p.atr;
 }
 
+// Expiry distance gate. Weekly contracts (NIFTY, SENSEX) are always within 5 trading days. Monthly-only underlyings
+// (BANKNIFTY, FINNIFTY, MIDCPNIFTY, stocks) are often further out: there the afternoon break must also carry RVOL >= 1.8x.
+// Unknown volume fails closed. Returns the block reason, or null when the signal may trade.
+export const RUNNER_NEAR_DTE_DAYS = 5;
+export const RUNNER_FAR_DTE_RVOL = 1.8;
+export function runnerExpiryGate(dteTradingDays: number, rvol: number | null): string | null {
+  if (dteTradingDays <= RUNNER_NEAR_DTE_DAYS) return null;
+  if (rvol === null || !Number.isFinite(rvol)) return `expiry is ${dteTradingDays} trading days out: needs RVOL >= ${RUNNER_FAR_DTE_RVOL}x, volume unavailable`;
+  if (rvol < RUNNER_FAR_DTE_RVOL) return `expiry is ${dteTradingDays} trading days out: needs RVOL >= ${RUNNER_FAR_DTE_RVOL}x, got ${rvol.toFixed(2)}x`;
+  return null;
+}
+
+// RVOL of the bar at `i`: its volume over the prior 20-bar average, the same basis as the scanner's 1.2x floor. Null without volume.
+export function runnerRvolAt(session: Candle[], i: number): number | null {
+  const bar = session[i];
+  const avg = averageVolume(session, i, VOLUME_LOOKBACK, 1);
+  return bar && bar.volume !== null && avg ? bar.volume / avg : null;
+}
+
 // Trading days strictly after `fromDay`, up to and including `toDay` (both IST YYYY-MM-DD).
-function tradingDaysAfter(fromDay: string, toDay: string): number {
+export function tradingDaysAfter(fromDay: string, toDay: string): number {
   let count = 0;
   for (let day = nextDay(fromDay); day <= toDay; day = nextDay(day)) if (isTradingDay(day)) count++;
   return count;

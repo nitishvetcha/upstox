@@ -74,7 +74,7 @@ function vixBefore(day: string): number | null {
 const windowOf = (ts: string) => { const m = istMinute(ts); return WINDOWS.find(([, a, b]) => m >= a && m < b)?.[0] ?? "outside"; };
 const bandOf = (v: number | null) => (v === null ? "n/a" : v < 13 ? "LOW <13" : v <= 18 ? "MODERATE 13-18" : "HIGH >18");
 const bandOfTrade = (t: OptionTrade) => bandOf(vixBefore(t.date));
-const dayOf = (t: OptionTrade) => (expiryOn(t.index, t.date) === t.date ? "expiry day" : "non-expiry");
+const dayOf = (t: OptionTrade) => (expiryOn(t.index as IndexId, t.date) === t.date ? "expiry day" : "non-expiry"); // index lanes only
 
 // Runs one lane at every spread. Result: [spreadIndex] -> trades across both indices.
 type Run = OptionTrade[][];
@@ -115,7 +115,7 @@ function rowOf(label: string, run: Run, keep: Keep): Row {
     grossPf: pf(base.map((t) => t.grossR)),
     netPf: per.map((ts) => pf(ts.map((t) => t.netR))),
     expR: base.length ? mean(base.map((t) => t.netR)) : null,
-    netRs: base.reduce((a, t) => a + t.netR * t.fill * LAB_RULES[t.profile].stopPct * INDEX_OPTION_SPECS[t.index].lot, 0),
+    netRs: base.reduce((a, t) => a + t.netR * t.fill * LAB_RULES[t.profile].stopPct * INDEX_OPTION_SPECS[t.index as IndexId].lot, 0),
     ddR: dd,
   };
 }

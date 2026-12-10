@@ -72,7 +72,7 @@ describe("five-index telemetry", () => {
     for (const name of ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX"]) assert.match(line, new RegExp(`${name} 5m ✓`));
   });
 
-  it("a collection cycle records one 5m readiness row per index, plus the option runner's row for NIFTY only", async () => {
+  it("a collection cycle records one 5m readiness row per index, plus an option runner row per index", async () => {
     await collectLabOpportunities({
       now: () => M,
       candles: async () => [],
@@ -84,7 +84,7 @@ describe("five-index telemetry", () => {
       save: () => {},
     });
     const rows = lastLabBarReadiness();
-    assert.equal(rows.length, 6, "five candle rows, and one runner row (NIFTY): the option runner scans NIFTY only");
+    assert.equal(rows.length, 10, "five candle rows and five runner rows: the option runner scans every lab index");
     assert.ok(rows.some((r) => r.index === "SENSEX" && r.timeframe === "5m"));
     assert.ok(rows.some((r) => r.index === "FINNIFTY" && r.timeframe === "5m"));
   });

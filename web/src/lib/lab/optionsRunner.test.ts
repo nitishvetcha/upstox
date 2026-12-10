@@ -3,7 +3,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { LAB_RULES, LAB_PROFILES, labRuleSummary } from "./profiles.ts";
-import { emptyRunnerGates, runnerGapExit, runnerStop, runnerTimeExit, scanAfternoonRunner as scanRunnerWithDaily } from "./runner.ts";
+import { emptyRunnerGates, runnerExpiryGate, runnerGapExit, runnerStop, runnerTimeExit, scanAfternoonRunner as scanRunnerWithDaily } from "./runner.ts";
 import { intradayTimeExit } from "../paperEngine.ts";
 import { collectLabOpportunities, type LabCollectDeps } from "./collector.ts";
 import { PROFILE_FILTERS } from "./present.ts";
@@ -200,6 +200,57 @@ describe("expiry-day roll at entry", () => {
       `blocked when no next expiry: ${result.blocked.join(" | ")}`,
     );
     assert.equal(saved.filter((o) => o.strategyProfile === "lab-options-runner").length, 0);
+  });
+});
+
+describe("expiry distance gate: monthly-only underlyings need RVOL >= 1.8x beyond 5 trading days", () => {
+  it("passes within 5 trading days whatever the volume; beyond, needs RVOL of at least 1.8x and fails closed without volume", () => {
+    assert.equal(runnerExpiryGate(5, null), null, "5 trading days out: standard rules");
+    assert.match(runnerExpiryGate(6, null) ?? "", /volume unavailable/);
+    assert.match(runnerExpiryGate(6, 1.79) ?? "", /got 1\.79x/);
+    assert.equal(runnerExpiryGate(6, 1.8), null, "exactly 1.8x passes");
+  });
+
+  // A LONG BANKNIFTY runner break on Tue 8 Dec 2026, clocked just after its signal bar, against a chain expiring `expiry`.
+  async function bankniftyRun(expiry: string, withVolume: boolean) {
+    const raw = runnerTape("2026-12-08T13:30:00", 19); // last bar on 2x volume: RVOL 2.0
+    const tape = withVolume ? raw : raw.map((c) => ({ ...c, volume: null }));
+    const signal = scanAfternoonRunner(tape, RUNNER).find((s) => s.direction === "LONG")!;
+    const now = new Date(Date.parse(signal.signalTime) + 6 * 60_000);
+    const snap = { ...mockSnapshot("banknifty", now), expiry } as unknown as Snapshot;
+    const saved: string[] = [];
+    const deps: LabCollectDeps = {
+      now: () => now,
+      candles: async (index) => (index === "banknifty" ? tape : []),
+      snapshot: async () => snap,
+      provenanceOk: () => true,
+      dailyContext: () => PERMISSIVE_DAILY,
+      existing: () => [],
+      save: (o) => { if (o.strategyProfile === "lab-options-runner") saved.push(o.underlying); },
+    };
+    const result = await collectLabOpportunities(deps);
+    const gated = result.blocked.filter((b) => b.includes("lab-options-runner") && b.includes("needs RVOL"));
+    const reachedPlan = saved.includes("BANKNIFTY") || result.blocked.some((b) => b.startsWith("banknifty lab-options-runner") && !b.includes("needs RVOL"));
+    return { gated, reachedPlan, saved };
+  }
+
+  it("scans BANKNIFTY: a break 14 trading days before the 29 Dec monthly expiry passes on RVOL 2.0x", async () => {
+    const { gated, reachedPlan } = await bankniftyRun("2026-12-29", true);
+    assert.equal(gated.length, 0, gated.join(" | "));
+    assert.ok(reachedPlan, "the BANKNIFTY runner signal reaches the plan path");
+  });
+
+  it("refuses the same far-dated break when the bars carry no volume", async () => {
+    const { gated, saved } = await bankniftyRun("2026-12-29", false);
+    assert.equal(gated.length, 1);
+    assert.match(gated[0]!, /14 trading days out: needs RVOL >= 1\.8x, volume unavailable/);
+    assert.equal(saved.length, 0);
+  });
+
+  it("applies the standard rules within 5 trading days of expiry, with or without volume", async () => {
+    const { gated, reachedPlan } = await bankniftyRun("2026-12-10", false);
+    assert.equal(gated.length, 0, gated.join(" | "));
+    assert.ok(reachedPlan);
   });
 });
 
