@@ -76,7 +76,9 @@ export function labEntryMessage(trade: PaperTrade, opp: PaperOpportunity | null,
   return [
     `<b>${verdict.headline}</b>`,
     `⚡ <b>STRATEGY LAB · ${ALERTED_LAB_PROFILES[profile]}</b>`,
-    `🧪 <i>Paper trade · research lane, not Exec-V1 · do not trade live</i>`,
+    verdict.sendTelegram && runner
+      ? `🟢 <b>[GUARDED 1-LOT CALIBRATION · MANUAL UPSTOX ONLY]</b>`
+      : `🧪 <i>Paper trade · research lane, not Exec-V1 · do not trade live</i>`,
     `<b>Lane:</b> ${escapeTelegramHtml(profile)} | <b>Grade:</b> ${escapeTelegramHtml(opp?.grade ?? "UNGRADED")}`,
     `<b>Underlying:</b> ${escapeTelegramHtml(String(trade.index).toUpperCase())}`,
     `<b>Contract:</b> ${escapeTelegramHtml(contractOf(trade))} (${trade.quantity} qty)`,

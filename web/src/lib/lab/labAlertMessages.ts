@@ -58,7 +58,7 @@ export function renderEntryAlert(a: LabEntryAlert): string {
   return [
     a.verdict?.headline ?? PAPER_LINE,
     "⚡ STRATEGY LAB ENTRY",
-    `Lane: ${a.lane} | Paper`,
+    `Lane: ${a.lane} | ${a.verdict?.sendTelegram ? "Guarded 1-lot calibration · manual Upstox only" : "Paper"}`,
     `Instrument: ${a.symbol} ${text(a.strike === null ? null : String(a.strike))} ${text(a.optionType)} (${text(a.expiry)})`,
     `Grade: ${text(a.grade)} | Fill: ${text(a.fillGrade?.toUpperCase() ?? null)}`,
     `Spread: ${num(a.spreadPct)}% | Quote age: ${num(a.quoteAgeS, 1)}s`,

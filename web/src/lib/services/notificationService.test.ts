@@ -225,7 +225,9 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
       const opp = createDummyOpportunity({ grade: "A" });
       const res = await notifyOpportunitySignal(opp, { verifiedChain: true, lotSize: 75, signalAt: new Date().toISOString() });
       assert.equal(res.telegram, true);
-      assert.ok(sentBody.includes("PAPER VALIDATION"));
+      // Green/blue A on the real-money lane carries the guarded label, never the paper one.
+      assert.ok(sentBody.includes("[GUARDED 1-LOT CALIBRATION · MANUAL UPSTOX ONLY]"));
+      assert.ok(!sentBody.includes("PAPER VALIDATION"));
       assert.ok(sentBody.includes("45m Theta Stop:</b> Exit by"));
       assert.ok(sentBody.includes("IST if T1 not reached"));
       // Lane, max entry, post-tax nets for one lot, spread band and quote age.
@@ -523,6 +525,7 @@ describe("Telegram formatters: gates, lanes and claim release", () => {
     try {
       await notifyOpportunitySignal(createDummyOpportunity({ grade: "A+" }), { verifiedChain: true, signalAt: new Date().toISOString(), labProfile: "lab-candle-5m", lotSize: 75 });
       assert.ok(cap.bodies[0].includes("<b>Lane:</b> lab-candle-5m"));
+      assert.ok(cap.bodies[0].includes("[PAPER VALIDATION — DO NOT TRADE LIVE]"), "paper lab lane keeps the paper header");
     } finally {
       cap.restore();
     }
