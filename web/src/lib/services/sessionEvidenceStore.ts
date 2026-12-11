@@ -48,6 +48,11 @@ export interface MarketSessionRecord {
   upstoxAuthStatus: string;
   collectionCycles: number;
   monitoringCycles: number;
+  // Cycles that made no Upstox call because the credential did not verify. One line per cycle instead of 100+
+  // identical API errors in sessionErrors.
+  skippedUnverified: number;
+  // Contracts rejected only because Upstox omitted lastTradeTime while depth was fresh.
+  rejectedMissingTradeTime: number;
   liveOpportunitiesGenerated: number;
   acceptedOpportunities: number;
   rejectedOpportunities: number;
@@ -132,6 +137,8 @@ export function recordCollectionCycle(
     upstoxAuthStatus: authStatus,
     collectionCycles: (existing?.collectionCycles ?? 0) + 1,
     monitoringCycles: existing?.monitoringCycles ?? 0,
+    skippedUnverified: (existing?.skippedUnverified ?? 0) + (result.skippedUnverified ?? 0),
+    rejectedMissingTradeTime: (existing?.rejectedMissingTradeTime ?? 0) + (result.rejectedMissingTradeTime ?? 0),
     liveOpportunitiesGenerated: (existing?.liveOpportunitiesGenerated ?? 0) + result.generated,
     acceptedOpportunities: (existing?.acceptedOpportunities ?? 0) + result.accepted,
     rejectedOpportunities: (existing?.rejectedOpportunities ?? 0) + result.rejected,
@@ -179,6 +186,8 @@ export function recordMonitoringCycle(
     liveOpportunitiesGenerated: existing?.liveOpportunitiesGenerated ?? 0,
     acceptedOpportunities: existing?.acceptedOpportunities ?? 0,
     rejectedOpportunities: existing?.rejectedOpportunities ?? 0,
+    skippedUnverified: existing?.skippedUnverified ?? 0,
+    rejectedMissingTradeTime: existing?.rejectedMissingTradeTime ?? 0,
     paperOpportunitiesCreated: existing?.paperOpportunitiesCreated ?? 0,
     duplicateOpportunitiesSkipped: existing?.duplicateOpportunitiesSkipped ?? 0,
     niftyCount: existing?.niftyCount ?? 0,

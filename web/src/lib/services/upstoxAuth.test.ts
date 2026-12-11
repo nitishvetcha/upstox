@@ -1,7 +1,7 @@
 // Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { authorizeUrl, exchangeCode, tokenExpiry, verifyConnection } from "./upstoxAuth.ts";
+import { authorizeUrl, exchangeCode, shouldSkipUnverified, tokenExpiry, verifyConnection } from "./upstoxAuth.ts";
 import { UpstoxNetworkBlockedError } from "./upstoxNetworkGate.ts";
 
 process.env.UPSTOX_CLIENT_ID = "cid";
@@ -113,4 +113,16 @@ test("verifyConnection: handles success and error status codes when network allo
     if (savedProvider === undefined) delete process.env.MARKET_DATA_PROVIDER;
     else process.env.MARKET_DATA_PROVIDER = savedProvider;
   }
+});
+
+// The collector's once-per-cycle auth gate. Only a verified credential lets the Upstox chain and quote calls run,
+// and only when the live provider is active — gating on local CONFIGURED_UNVERIFIED alone would blind the
+// collector every healthy day, because nothing on that path ever promotes a token to VERIFIED_CONNECTED.
+test("shouldSkipUnverified: skips only a live provider whose credential does not verify", () => {
+  assert.equal(shouldSkipUnverified("VERIFIED_CONNECTED", true), false, "a verified credential always runs");
+  for (const bad of ["CONFIGURED_UNVERIFIED", "VERIFICATION_FAILED", "EXPIRED", "MISSING", "INVALID", "UNKNOWN"] as const) {
+    assert.equal(shouldSkipUnverified(bad, true), true, `${bad} must skip the Upstox calls`);
+    assert.equal(shouldSkipUnverified(bad, false), false, `${bad} must not gate the mock provider`);
+  }
+  assert.equal(shouldSkipUnverified("VERIFIED_CONNECTED", false), false);
 });

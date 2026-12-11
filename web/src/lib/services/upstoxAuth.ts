@@ -231,6 +231,20 @@ export async function verifyCurrentCredential(now = new Date(), file = tokenFile
   return { status: stateAfterVerification(connection), source: cred.source, expiresAt: local.expiresAt, connection };
 }
 
+/**
+ * Whether a collect/monitor cycle should skip its Upstox option-chain and quote calls.
+ *
+ * Only the live Upstox provider is gated: under the mock provider there is no credential to protect and nothing
+ * to save, so the cycle runs as before. When the provider IS live, anything short of a verified credential means
+ * every chain call will 401, which is how one bad session turned into 108 failed cycles and 100+ repeated API
+ * errors in the session audit log. Pass the status from verifyCurrentCredentialCached(), not tokenStatus():
+ * local state alone reads CONFIGURED_UNVERIFIED for a token Upstox has already rejected, and gating on that
+ * would blind the collector on every healthy day as well.
+ */
+export function shouldSkipUnverified(status: TokenStatus, providerActive = upstoxProviderActive()): boolean {
+  return providerActive && status !== "VERIFIED_CONNECTED";
+}
+
 // Maps a local status to the evidence vocabulary. Token presence never maps to CONNECTED.
 export function evidenceAuthStatus(s: TokenStatus): EvidenceAuthStatus {
   switch (s) {

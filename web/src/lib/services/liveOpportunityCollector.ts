@@ -274,6 +274,12 @@ export interface CollectionResult {
   stockCount: number;
   errors: string[];
   reason?: string;
+  // 1 when the cycle short-circuited because the Upstox credential does not verify, so no chain or quote call
+  // was made. Counted in the session audit log instead of 100+ repeated API errors.
+  skippedUnverified?: number;
+  // Contracts rejected ONLY because Upstox omitted lastTradeTime while a fresh depth book was available. Shows
+  // whether missing trade timestamps alone are silencing Telegram alerts.
+  rejectedMissingTradeTime?: number;
   createdOpenableOpportunityIds?: string[];
   filterVersion?: string;
   executionBlocked?: Record<string, number>;
@@ -377,6 +383,31 @@ export async function runLiveOpportunityCollection(
     };
   }
   const equityEntryOpen = equityOpen && (isForced || istMin < ENTRY_CUTOFF_IST_MIN);
+
+  // Auth gate, checked ONCE per cycle before any Upstox call. A credential that does not verify makes every
+  // option-chain and quote call fail, so the cycle short-circuits and the audit log records one skip instead of
+  // a hundred identical API errors. verifyCurrentCredentialCached reuses a good result for 10 minutes and a
+  // failure for 1 minute, so this adds at most one read-only quote per cycle.
+  try {
+    const { verifyCurrentCredentialCached, shouldSkipUnverified, evidenceAuthStatus } = await import("./upstoxAuth.ts");
+    const verified = await verifyCurrentCredentialCached(now);
+    if (shouldSkipUnverified(verified.status)) {
+      const skipped: CollectionResult = {
+        market: mStatus, source: "AUTH_UNAVAILABLE", generated: 0, accepted: 0, created: 0, duplicates: 0,
+        rejected: 0, niftyCount: 0, bankNiftyCount: 0, finniftyCount: 0, sensexCount: 0, crudeOilCount: 0,
+        naturalGasCount: 0, goldmCount: 0, silvermCount: 0, stockCount: 0, errors: [],
+        reason: "AUTH_UNVERIFIED", skippedUnverified: 1, filterVersion: COLLECTOR_FILTER_VERSION,
+      };
+      logEvent("warn", "COLLECTOR_SKIPPED_UNVERIFIED", { authStatus: verified.status, filterVersion: ACTIVE_FILTER_VERSION });
+      const { recordCollectionCycle } = await import("./sessionEvidenceStore.ts");
+      recordCollectionCycle(skipped, evidenceAuthStatus(verified.status), now);
+      return skipped;
+    }
+  } catch (e) {
+    // The gate is an optimisation, not a safety control: a failure here lets the cycle proceed and the existing
+    // per-source AUTH_EXPIRED / AUTH_UNAVAILABLE handling decide, exactly as before this gate existed.
+    logEvent("warn", "COLLECTOR_AUTH_GATE_FAILED", { message: (e as Error).message });
+  }
 
   const existing = listPaperOpportunities();
   // Entry guard state for the simulated execution log, read once per cycle. If the paper book cannot be read, capital is 0,
@@ -524,6 +555,15 @@ export async function runLiveOpportunityCollection(
         if (c.lastTradeTime !== undefined) {
           const mktStat = isCommodity ? commodityMarketStatus(now) : marketStatus(now);
           if (!c.lastTradeTime || tradeFreshnessOf(c.lastTradeTime, now, 1, mktStat as never).freshness !== "LIVE") {
+            // Rejected solely because Upstox omitted lastTradeTime, while the depth book itself was fresh. The
+            // rejection stands (fail closed), but it is counted separately so Monday's session shows whether
+            // missing trade timestamps alone are silencing alerts.
+            if (!c.lastTradeTime) {
+              const keys = c.legs ? c.legs.map((l) => l.instrumentKey) : [c.instrumentKey];
+              if (candidateDepthStamp(keys, now).entryQuoteAgeMs !== null) {
+                result.rejectedMissingTradeTime = (result.rejectedMissingTradeTime ?? 0) + 1;
+              }
+            }
             rejectCandidate("STALE_CONTRACT_QUOTE", `${label} ${c.strike}${c.optionType}: unverified contract quote freshness`);
             continue;
           }
