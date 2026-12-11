@@ -28,7 +28,7 @@ export type FillPriceSource = "ASK" | "BID" | "LTP_FALLBACK" | "EXCHANGE_SETTLEM
 
 // BREAKEVEN_STOP: a lab trade whose stop trailed to its net breakeven (entry + charges) and was hit there. Status STOPPED_OUT.
 // PROFIT_LOCK_EXIT / MOMENTUM_FADE_EXIT: lab post-entry manager exits (lab/postEntryManager.ts). Status CLOSED.
-export type ExitReason = "TARGET" | "STOP_LOSS" | "BREAKEVEN_STOP" | "TRAILING_SL" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT" | "TIME_EXIT_45M" | "TIME_EXIT_25M" | "TIME_EXIT_8M" | "EOD_SQUARE_OFF" | "TIME_EXIT_EXPIRY" | "TIME_EXIT_3D" | "OVERNIGHT_GAP_EXIT" | "PROFIT_LOCK_EXIT" | "MOMENTUM_FADE_EXIT";
+export type ExitReason = "TARGET" | "STOP_LOSS" | "BREAKEVEN_STOP" | "TRAILING_SL" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT" | "TIME_EXIT_45M" | "TIME_EXIT_25M" | "TIME_EXIT_8M" | "EOD_SQUARE_OFF" | "EXPIRY_SQUAREOFF" | "TIME_EXIT_EXPIRY" | "TIME_EXIT_3D" | "OVERNIGHT_GAP_EXIT" | "PROFIT_LOCK_EXIT" | "MOMENTUM_FADE_EXIT";
 
 import type { SmartFillRecord } from "./execution/paperSmartFill.ts";
 
@@ -172,6 +172,8 @@ export interface PaperTrade {
   entryQuoteAgeMs?: number | null;   // worst leg: now − feed frame currentTs of the book, ms
   entrySpreadPct?: number | null;    // worst leg: (ask − bid) / mid of the book, percent
   entryFreshnessFlag?: "LOW_FRESHNESS" | null; // any leg's book aged past 5 s at entry (accepted up to 30 s)
+  // The filter version this trade was opened under. Its exit rules stay with that version; absent means exec-v1.1.
+  filterVersion?: string | null;
   // UPSTOX_LIVE only when the snapshot source was LIVE; MOCK_SIMULATION when it was MOCK.
   marketDataSource: string;
   executionMode: "PAPER";

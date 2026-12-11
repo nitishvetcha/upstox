@@ -42,6 +42,7 @@ const EXIT_TONE: Record<ExitReason, string> = {
   TIME_EXIT_25M: "border-amber-500/40 bg-amber-500/10 text-amber-300",
   TIME_EXIT_45M: "border-amber-500/40 bg-amber-500/10 text-amber-300",
   EOD_SQUARE_OFF: "border-sky-500/40 bg-sky-500/10 text-sky-300",
+  EXPIRY_SQUAREOFF: "border-sky-500/40 bg-sky-500/10 text-sky-300",
   EXPIRY: "border-zinc-600 bg-zinc-800 text-zinc-200",
   SETTLEMENT: "border-zinc-600 bg-zinc-800 text-zinc-200",
   MANUAL_CLOSE: "border-zinc-600 bg-zinc-800 text-zinc-200",

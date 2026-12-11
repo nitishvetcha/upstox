@@ -19,7 +19,10 @@ import { evaluateTradeRisk } from "./services/risk/riskService.ts";
 import { getRiskConfig, type RiskConfig } from "./services/risk/riskConfig.ts";
 import { configForAsset, costsFor, DEFAULT_TRANSACTION_COSTS, type TransactionCostConfig } from "./services/transactionCosts.ts";
 import { isCommodityId } from "./services/instrumentRegistry.ts";
-import { MAX_SPREAD_OF_MID, midSpreadPct } from "./services/executionFilters.ts";
+import {
+  ACTIVE_FILTER_VERSION, EXEC_V1_2_FILTER_VERSION, EXEC_V1_2_SQUARE_OFF_MIN, EXPIRY_FORCE_EXIT_MIN,
+  isExpiryToday, laneEntryWindow, MAX_SPREAD_OF_MID, midSpreadPct,
+} from "./services/executionFilters.ts";
 import { walkDepth } from "./depthFill.ts";
 import { simulateSmartFill, singleLegMaxEntry } from "./execution/paperSmartFill.ts";
 import { depthQuoteGate, type DepthSnapshot } from "./execution/depthQuote.ts";
@@ -120,12 +123,16 @@ export const THETA_TIME_EXIT_MS = 45 * 60_000;
 export function intradayTimeExit(
   trade: {
     index: string; entryTimestamp: string | null; strategyProfile?: StrategyProfile | null; expiry?: string | null;
+    filterVersion?: string | null;
     entryPrice?: number; peakPrice?: number | null; stopLoss?: number;
   },
   now: Date,
 ): ExitReason | null {
   if (!trade.entryTimestamp) return null;
   const entry = new Date(trade.entryTimestamp);
+  const v12 = trade.filterVersion === EXEC_V1_2_FILTER_VERSION;
+  // exec-v1.2: every open position on an expiry day is force-exited at 14:30 IST, whatever its lane.
+  if (v12 && isExpiryToday(trade.expiry, now) && istMinutes(now).minutes >= EXPIRY_FORCE_EXIT_MIN) return "EXPIRY_SQUAREOFF";
   // The options runner is held overnight into expiry: it has no 15:15 square-off and no intraday hold limit.
   if (isLabProfile(trade.strategyProfile) && LAB_RULES[trade.strategyProfile].runner) {
     const rules = LAB_RULES[trade.strategyProfile];
@@ -133,7 +140,9 @@ export function intradayTimeExit(
       runnerTrailingActive(trade.entryPrice, trade.peakPrice, trade.stopLoss, rules);
     return runnerTimeExit(entry, trade.expiry ?? null, now, rules.runner!, trailing);
   }
-  const squareOffMinute = isCommodityId(String(trade.index).toLowerCase()) ? 23 * 60 + 15 : 15 * 60 + 15;
+  // exec-v1.2 exec lane squares off at 15:10; lab lanes keep 15:15 and MCX keeps 23:15.
+  const squareOffMinute = isCommodityId(String(trade.index).toLowerCase()) ? 23 * 60 + 15
+    : v12 && !isLabProfile(trade.strategyProfile) ? EXEC_V1_2_SQUARE_OFF_MIN : 15 * 60 + 15;
   if (istToday(entry) !== istToday(now) || istMinutes(now).minutes >= squareOffMinute) return "EOD_SQUARE_OFF";
   // A lab lane keeps its own hold limit, or none when it is untimed. A trade with no profile is exec-v1: 45-minute theta exit.
   if (isLabProfile(trade.strategyProfile)) {
@@ -248,6 +257,8 @@ export interface PaperEngineOptions {
   blocked?: string | null;
   // Live feed books for the entry gate. Production sets it; without it, production entries are refused.
   depthSource?: DepthSource;
+  // Filter version that governs new entries and is stamped on each trade. Production uses the active version.
+  filterVersion?: string;
 }
 
 export interface DepthSource {
@@ -268,6 +279,7 @@ export class PaperTradingEngine {
   private onChange?: PaperEngineOptions["onChange"];
   private blocked: string | null;
   private depthSource: DepthSource | null;
+  private filterVersion: string;
   public lastPersistError: string | null = null;
 
   constructor(overrideConfig?: Partial<RiskConfig>, options: PaperEngineOptions = {}) {
@@ -277,6 +289,7 @@ export class PaperTradingEngine {
     this.onChange = options.onChange;
     this.blocked = options.blocked ?? null;
     this.depthSource = options.depthSource ?? null;
+    this.filterVersion = options.filterVersion ?? ACTIVE_FILTER_VERSION;
   }
 
   public getTrades(): PaperTrade[] {
@@ -415,6 +428,13 @@ export class PaperTradingEngine {
           return { created: false, trade: null, reason: `EXECUTION_QUALITY_REJECTED: ${leg.strike} ${leg.type} is missing verified IV or delta` };
         }
       }
+    }
+
+    // 2a. Entry window (exec-v1.2 lanes): new entries only inside the lane's scan window, before its last entry time,
+    //     and before the 11:30 cutoff on an expiry day. Open positions are not affected.
+    const entryWindow = laneEntryWindow({ lane, expiry: snapshot.expiry, now, filterVersion: this.filterVersion });
+    if (entryWindow) {
+      return { created: false, trade: null, reason: `${entryWindow.reason}: ${lane} ${entryWindow.message}` };
     }
 
     // 2b. Depth gate (production only): every leg's live feed book must carry its feed timestamp. No REST fallback:
@@ -662,6 +682,7 @@ export class PaperTradingEngine {
       entryQuoteAgeMs: depthTelemetry?.entryQuoteAgeMs ?? null,
       entrySpreadPct: depthTelemetry?.entrySpreadPct ?? null,
       entryFreshnessFlag: depthTelemetry?.entryFreshnessFlag ?? null,
+      filterVersion: this.filterVersion,
 // Truthful provenance: genuine UPSTOX provider and LIVE source required for UPSTOX_LIVE
       marketDataSource: determineMarketDataSource(snapshot),
       opportunityId: link.opportunityId ?? null,

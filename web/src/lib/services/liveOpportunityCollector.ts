@@ -4,7 +4,7 @@
 // Idempotent: duplicate identities are skipped, not re-created.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { COLLECTOR_FILTER_VERSION, executionBlockFor } from "./executionFilters.ts";
+import { ACTIVE_FILTER_VERSION, COLLECTOR_FILTER_VERSION, executionBlockFor, laneEntryWindow } from "./executionFilters.ts";
 import { marketStatus } from "./liveSessionController.ts";
 import { notifyOpportunitySignal } from "./notificationService.ts";
 import {
@@ -467,6 +467,11 @@ export async function runLiveOpportunityCollection(
         }
         if (c.spreadPct === null) {
           rejectCandidate("NO_QUOTE", `${label} ${c.strike}${c.optionType}: missing bid/ask quote`);
+          continue;
+        }
+        const entryWindow = laneEntryWindow({ lane: "exec-v1", expiry: c.expiry, now, filterVersion: ACTIVE_FILTER_VERSION });
+        if (entryWindow) {
+          rejectCandidate(entryWindow.reason, `${label} ${c.strike}${c.optionType}: ${entryWindow.message}`);
           continue;
         }
         const exec = executionBlockFor({
