@@ -61,3 +61,10 @@ The 2026-12-03 exit-change gate requires 100+ costed closed exec-v1 trades with 
 
 - v1.2 runs two Upstox WebSocket connections: Next and the bot. This uses the full 2-per-user budget. Any new component that needs a stream must share one of these or consolidate. Post-v1.2, evaluate whether Next's stream is needed: if every Next page reads from the DB, the stream can move to the bot alone, freeing the second socket.
 - Day-rollover socket close: reconnection is untested live. First failure triggers rollback to exec-v1.1 for the day. Debug offline; do not chase during market hours.
+
+## Decisions recorded for v1.2 (2026-12-11)
+
+- **Exit fill model (Q1):** v1.2 exit fills use `calculateExitFill`. Depth book when present; otherwise bid × (1 − 1%) (100 bps, static). `exit_slippage_bps` is recorded from that fill. The chase simulator is not used for P&L. Full depth-walk fills are v1.3 scope.
+- **Limitation, p75 breakeven floor:** with no real depth exits yet, the p75 falls back to the static 100 bps. This is a fill-realism limit, not a logic bug. The floor switches to p75 once at least 20 exec-v1.2 exits carry the field; the log line `BE_FLOOR_MODE` shows which mode is active.
+- **Opening-range trigger (Q2):** the Layer 1 trigger is the 5m opening-range high (CE) or low (PE) from `snapshot.technical`, stored at entry. If the range is null, the trigger falls back to spot and logs `LAYER1_TRIGGER_FALLBACK` for that trade. No silent fallback.
+- **Alert caller (Q3):** alerts are sent by the caller after the cycle or open attempt, not inside `processRecommendation`. The outcome is written onto the trade through the same save (`entryAlertStatus` / `exitAlertStatus`). A lane with a failed alert send refuses new entries (`ALERT_CHANNEL_DOWN`) until the channel recovers. Manual entry routes are covered by the next cycle's dispatch, not at the moment of entry.
