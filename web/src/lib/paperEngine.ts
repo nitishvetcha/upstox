@@ -419,13 +419,14 @@ export class PaperTradingEngine {
 
     // 2b. Depth gate (production only): every leg's live feed book must carry its feed timestamp. No REST fallback:
     //     a missing stamp, a missing book, or a stamp from the future rejects the entry. Ages and spreads are recorded.
-    let depthTelemetry: { entryQuoteAgeMs: number; entrySpreadPct: number } | null = null;
+    let depthTelemetry: { entryQuoteAgeMs: number; entrySpreadPct: number; entryFreshnessFlag: "LOW_FRESHNESS" | null } | null = null;
     if (!this.allowMock && plan?.legs) {
       const keyOf = (leg: { strike: number; type: "CE" | "PE" }) => quoteForLeg(rowForStrike(snapshot, leg.strike), leg.type)?.instrumentKey ?? null;
       const keys = plan.legs.map(keyOf).filter((k): k is string => k !== null);
       this.depthSource?.subscribe(keys);
       let worstAge = 0;
       let worstSpread = 0;
+      let lowFreshness = false;
       for (const leg of plan.legs) {
         const key = keyOf(leg);
         if (!this.depthSource) return { created: false, trade: null, reason: `DEPTH_QUOTE_REJECTED: depth source not configured for ${leg.strike} ${leg.type}` };
@@ -434,8 +435,9 @@ export class PaperTradingEngine {
         if (!gate.ok) return { created: false, trade: null, reason: `DEPTH_QUOTE_REJECTED: ${leg.strike} ${leg.type} ${gate.reason}` };
         worstAge = Math.max(worstAge, gate.quoteAgeMs);
         worstSpread = Math.max(worstSpread, gate.spreadPct);
+        if (gate.freshnessFlag) lowFreshness = true;
       }
-      depthTelemetry = { entryQuoteAgeMs: worstAge, entrySpreadPct: worstSpread };
+      depthTelemetry = { entryQuoteAgeMs: worstAge, entrySpreadPct: worstSpread, entryFreshnessFlag: lowFreshness ? "LOW_FRESHNESS" : null };
     }
 
     // 3. Duplicate check (idempotency): one active position per index + strategy, however old it is.
@@ -659,6 +661,7 @@ export class PaperTradingEngine {
       marketDataTimestamp: snapshot.sources.market.lastTradeTime ?? snapshot.sources.market.fetchedAt ?? now.toISOString(),
       entryQuoteAgeMs: depthTelemetry?.entryQuoteAgeMs ?? null,
       entrySpreadPct: depthTelemetry?.entrySpreadPct ?? null,
+      entryFreshnessFlag: depthTelemetry?.entryFreshnessFlag ?? null,
 // Truthful provenance: genuine UPSTOX provider and LIVE source required for UPSTOX_LIVE
       marketDataSource: determineMarketDataSource(snapshot),
       opportunityId: link.opportunityId ?? null,

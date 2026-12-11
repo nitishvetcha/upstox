@@ -61,6 +61,20 @@ describe("paper engine depth gate (production path)", () => {
     assert.ok(r.trade!.entrySpreadPct! >= 0);
   });
 
+  it("refuses an entry whose book is older than 30 seconds (STALE_QUOTE)", () => {
+    const analysis = liveTradeAnalysis();
+    const r = engine(liveDepthFor(analysis, M.getTime() - 31_000)).processRecommendation(analysis, M);
+    assert.equal(r.created, false);
+    assert.match(r.reason, /^DEPTH_QUOTE_REJECTED: .* STALE_QUOTE$/);
+  });
+
+  it("accepts a book aged 5 to 30 seconds and records LOW_FRESHNESS on the trade", () => {
+    const analysis = liveTradeAnalysis();
+    const r = engine(liveDepthFor(analysis, M.getTime() - 10_000)).processRecommendation(analysis, M);
+    assert.equal(r.created, true, r.reason);
+    assert.equal(r.trade!.entryFreshnessFlag, "LOW_FRESHNESS");
+  });
+
   it("the telemetry survives a JSON round trip, which is how the ledger writes trades", () => {
     const analysis = liveTradeAnalysis();
     const r = engine(liveDepthFor(analysis, M.getTime() - 1_200)).processRecommendation(analysis, M);

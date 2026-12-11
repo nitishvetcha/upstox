@@ -12,6 +12,7 @@ import type { Snapshot } from "../types.ts";
 import { closeSqliteDb } from "./sqliteLedger.ts";
 
 const DAY = "2099-01-05"; // a Monday, no exchange holiday in the calendar
+let depthMs = 0; // the feed's clock: set to each open's time, so every entry sees a book stamped at that moment
 const at = (hhmm: string) => new Date(`${DAY}T${hhmm.length === 5 ? `${hhmm}:00` : hhmm}+05:30`);
 
 let dir: string;
@@ -111,7 +112,7 @@ describe("a full intraday paper session survives a restart without duplicate pos
     if (PaperTradingEngine) installEngine();
   }
   function installEngine() {
-    g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false, depthSource: liveDepthAt(at("00:00").getTime()) });
+    g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false, depthSource: liveDepthAt(() => depthMs) });
   }
 
   it("runs the session end to end and restores it from the cloud copy each time", async () => {
@@ -161,6 +162,7 @@ describe("a full intraday paper session survives a restart without duplicate pos
       return opp;
     };
     const openFlow = async (id: string) => {
+      depthMs = clock.getTime();
       const res = await runOpenFlow(id);
       return { status: res.status, body: (await res.json()) as { code: string; tradeId?: string } };
     };

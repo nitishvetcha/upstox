@@ -41,7 +41,7 @@ describe("intraday deadline closes without a live quote", () => {
     const { getPaperTradingEngine } = await import("./paperStore.ts");
     const { PaperTradingEngine } = await import("../paperEngine.ts");
     const g = globalThis as unknown as { __upstoxPaperEngine?: unknown };
-    g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false, depthSource: liveDepthAt(Date.parse("2099-01-05T03:30:00Z")) });
+    g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false, depthSource: liveDepthAt(openedAt.getTime()) });
     const snapshot = liveSnapshot(openedAt);
     const newOpp = () => createPaperOpportunity({
       instrumentType: "OPTION", underlying: "NIFTY", symbol: null, instrumentKey: "NSE_FO|12345", optionType: "CE",
