@@ -44,12 +44,12 @@ export function entryAlertFor(t: PaperTrade): LabEntryAlert {
     quoteAgeS: t.entryQuoteAgeMs != null ? t.entryQuoteAgeMs / 1000 : null,
     premiumStop: finite(t.stopLoss),
     premiumStopPct: entry > 0 ? ((entry - t.stopLoss) / entry) * 100 : null,
-    underlyingLevel: null, // trigger level lands with the Layer 1 commit
+    underlyingLevel: null, // populate as v1.2.1 fills
     t1: finite(t.target1),
     t1R: rOf(t.target1, entry, t.stopLoss),
     t2: finite(t.target2),
     t2R: rOf(t.target2, entry, t.stopLoss),
-    beFloor: null, // net breakeven floor lands with the Layer 3 commit
+    beFloor: null, // populate as v1.2.1 fills
     setupReason: t.strategy ?? null,
     rvol: null,
   };
@@ -71,10 +71,10 @@ export function exitAlertFor(t: PaperTrade, ledger: AlertLedger, now: Date): Lab
     peakR,
     realizedR,
     givebackPct,
-    thresholdPct: null, // time-dependent giveback threshold lands with the Layer 3 commit
+    thresholdPct: null, // populate as v1.2.1 fills
     period: istMinutes(exitedOn).minutes < 14 * 60 ? "pre" : "post",
     minutes: t.entryTimestamp && t.exitTimestamp ? (new Date(t.exitTimestamp).getTime() - new Date(t.entryTimestamp).getTime()) / 60_000 : null,
-    entrySlipBps: null, // slippage fields land with the Layer 3 commit
+    entrySlipBps: null, // populate as v1.2.1 fills
     exitSlipBps: null,
     openBefore: null, // ledger open counts are not wired yet
     openAfter: null,
