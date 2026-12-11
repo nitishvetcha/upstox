@@ -61,7 +61,7 @@ function pick(id: string, overrides: Record<string, unknown> = {}) {
   return {
     id, underlying: "NIFTY", strike: 22100, optionType: "CE", strategyType: "LONG_CALL", expiry: "2099-12-31",
     direction: "BULLISH", grade: "A", confidence: 70, opportunityScore: 70, entry: 100, stop: 60,
-    target1: 160, target2: 200, rr: 1.6, reasons: ["test"],
+    target1: 160, target2: 200, rr: 1.6, reasons: ["test"], spread: 0.8,
     ...overrides,
   } as never;
 }
@@ -78,8 +78,8 @@ describe("Telegram pick alerts: instant, per-pick, guarded", () => {
 
   it("deduplicates strictly by pick id: the same pick is not sent twice", async () => {
     sent.length = 0;
-    await notify(pick("pick-dup-1"), { verifiedChain: true, underlying: "NIFTY", liveLtp: 110 });
-    const again = await notify(pick("pick-dup-1"), { verifiedChain: true, underlying: "NIFTY", liveLtp: 110 });
+    await notify(pick("pick-dup-1"), { verifiedChain: true, signalAt: new Date().toISOString(), underlying: "NIFTY", liveLtp: 110 });
+    const again = await notify(pick("pick-dup-1"), { verifiedChain: true, signalAt: new Date().toISOString(), underlying: "NIFTY", liveLtp: 110 });
     assert.equal(again.alerted, false);
     assert.match(again.reason ?? "", /Already alerted/);
     assert.equal(sent.length, 1);
@@ -87,8 +87,8 @@ describe("Telegram pick alerts: instant, per-pick, guarded", () => {
 
   it("sends back-to-back picks with the same strike and grade without a global throttle", async () => {
     sent.length = 0;
-    const a = await notify(pick("pick-b2b-a"), { verifiedChain: true, underlying: "NIFTY", liveLtp: 110 });
-    const b = await notify(pick("pick-b2b-b"), { verifiedChain: true, underlying: "NIFTY", liveLtp: 110 });
+    const a = await notify(pick("pick-b2b-a"), { verifiedChain: true, signalAt: new Date().toISOString(), underlying: "NIFTY", liveLtp: 110 });
+    const b = await notify(pick("pick-b2b-b"), { verifiedChain: true, signalAt: new Date().toISOString(), underlying: "NIFTY", liveLtp: 110 });
     assert.equal(a.telegram, true);
     assert.equal(b.telegram, true);
     assert.equal(sent.length, 2);
@@ -127,8 +127,8 @@ describe("Telegram alerts across segments", () => {
 
   it("dispatches back-to-back NIFTY and GOLDM picks without blocking each other", async () => {
     sent.length = 0;
-    const a = await notify(pick("pick-mix-nifty"), { verifiedChain: true, underlying: "NIFTY", liveLtp: 110 });
-    const b = await notify(pick("pick-mix-goldm", { underlying: "GOLDM" }), { verifiedChain: true, underlying: "GOLDM", liveLtp: 110 });
+    const a = await notify(pick("pick-mix-nifty"), { verifiedChain: true, signalAt: new Date().toISOString(), underlying: "NIFTY", liveLtp: 110 });
+    const b = await notify(pick("pick-mix-goldm", { underlying: "GOLDM" }), { verifiedChain: true, signalAt: new Date().toISOString(), underlying: "GOLDM", liveLtp: 110 });
     assert.equal(a.telegram, true);
     assert.equal(b.telegram, true);
   });

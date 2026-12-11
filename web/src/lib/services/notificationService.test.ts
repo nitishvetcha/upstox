@@ -143,21 +143,21 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
 
   it("notifyOpportunitySignal suppresses candidates failing the min grade threshold", async () => {
     const oppGradeB = createDummyOpportunity({ grade: "B" });
-    const res = await notifyOpportunitySignal(oppGradeB, { verifiedChain: true });
+    const res = await notifyOpportunitySignal(oppGradeB, { verifiedChain: true, signalAt: new Date().toISOString() });
     assert.equal(res.alerted, false);
     assert.ok(res.reason?.includes("below min"));
   });
 
   it("notifyOpportunitySignal dedupes strictly by pick id, with no global time throttle", async () => {
     const opp = createDummyOpportunity({ grade: "A+", id: "dedup-pick-1" });
-    await notifyOpportunitySignal(opp, { verifiedChain: true });
+    await notifyOpportunitySignal(opp, { verifiedChain: true, signalAt: new Date().toISOString() });
     // Same pick id: suppressed as already alerted
-    const res2 = await notifyOpportunitySignal(opp, { verifiedChain: true });
+    const res2 = await notifyOpportunitySignal(opp, { verifiedChain: true, signalAt: new Date().toISOString() });
     assert.equal(res2.alerted, false);
     assert.equal(res2.reason, "Already alerted for this pick");
     // A different pick on the same contract is not blocked by a time window
     const other = createDummyOpportunity({ grade: "A+", id: "dedup-pick-2" });
-    const res3 = await notifyOpportunitySignal(other, { verifiedChain: true });
+    const res3 = await notifyOpportunitySignal(other, { verifiedChain: true, signalAt: new Date().toISOString() });
     assert.notEqual(res3.reason, "Already alerted for this pick");
   });
 
@@ -205,7 +205,7 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
   it("suppresses BANKNIFTY alerts when only NIFTY is allowed", async () => {
     process.env.NOTIFICATION_ALLOWED_UNDERLYINGS = "NIFTY"; // explicit allowlist overrides the all-instrument default
     const bankOpp = createDummyOpportunity({ underlying: "BANKNIFTY", grade: "A" });
-    const res = await notifyOpportunitySignal(bankOpp, { verifiedChain: true });
+    const res = await notifyOpportunitySignal(bankOpp, { verifiedChain: true, signalAt: new Date().toISOString() });
     assert.equal(res.alerted, false);
     assert.ok(res.reason?.includes("not in allowed list"));
   });
@@ -365,7 +365,7 @@ describe("notificationService — formatting, delivery retries and restart dedup
   it("escapes HTML-significant characters in the reasons, so Telegram accepts the alert", async () => {
     const res = await notifyOpportunitySignal(
       createDummyOpportunity({ id: "fmt-1", grade: "A+", reasons: ["IV < 20th pct & OI rising", "RVOL > 2x"] }),
-      { verifiedChain: true },
+      { verifiedChain: true, signalAt: new Date().toISOString() },
     );
     assert.equal(res.telegram, true, res.error);
     const text = String(posts[0]!.text);
@@ -384,19 +384,19 @@ describe("notificationService — formatting, delivery retries and restart dedup
   it("a configured channel that fails releases the pick, so the next scan retries it", async () => {
     respond = () => new Response("{}", { status: 400 });
     const pick = createDummyOpportunity({ id: "retry-1", grade: "A+" });
-    const first = await notifyOpportunitySignal(pick, { verifiedChain: true });
+    const first = await notifyOpportunitySignal(pick, { verifiedChain: true, signalAt: new Date().toISOString() });
     assert.equal(first.alerted, false);
     assert.equal(wasAlertRemembered("PICK|retry-1"), false, "a failed send must not block the pick");
     respond = () => new Response("{}", { status: 200 });
-    const second = await notifyOpportunitySignal(pick, { verifiedChain: true });
+    const second = await notifyOpportunitySignal(pick, { verifiedChain: true, signalAt: new Date().toISOString() });
     assert.equal(second.alerted, true);
     assert.equal(wasAlertRemembered("PICK|retry-1"), true);
   });
 
   it("a delivered pick stays claimed, so a repeat scan sends nothing", async () => {
     const pick = createDummyOpportunity({ id: "claim-1", grade: "A+" });
-    assert.equal((await notifyOpportunitySignal(pick, { verifiedChain: true })).alerted, true);
-    const again = await notifyOpportunitySignal(pick, { verifiedChain: true });
+    assert.equal((await notifyOpportunitySignal(pick, { verifiedChain: true, signalAt: new Date().toISOString() })).alerted, true);
+    const again = await notifyOpportunitySignal(pick, { verifiedChain: true, signalAt: new Date().toISOString() });
     assert.equal(again.reason, "Already alerted for this pick");
     assert.equal(posts.length, 1);
   });
@@ -454,7 +454,7 @@ describe("notificationService — formatting, delivery retries and restart dedup
     clearAlertCache(); // the process restarts: the in-memory cache is empty
     assert.equal(wasAlertRemembered("PICK|restart-1"), false);
     assert.equal(await hydrateAlertKeys(memoryIo(store)), 1);
-    const res = await notifyOpportunitySignal(createDummyOpportunity({ id: "restart-1", grade: "A+" }), { verifiedChain: true });
+    const res = await notifyOpportunitySignal(createDummyOpportunity({ id: "restart-1", grade: "A+" }), { verifiedChain: true, signalAt: new Date().toISOString() });
     assert.equal(res.reason, "Already alerted for this pick");
     assert.equal(posts.length, 0, "nothing is resent after the restart");
   });
@@ -509,7 +509,7 @@ describe("Telegram formatters: gates, lanes and claim release", () => {
   it("never alerts a disabled lab lane", async () => {
     const cap = captureFetch();
     try {
-      const res = await notifyOpportunitySignal(createDummyOpportunity({ grade: "A+" }), { verifiedChain: true, labProfile: "lab-scalp-2m" });
+      const res = await notifyOpportunitySignal(createDummyOpportunity({ grade: "A+" }), { verifiedChain: true, signalAt: new Date().toISOString(), labProfile: "lab-scalp-2m" });
       assert.equal(res.alerted, false);
       assert.match(res.reason ?? "", /disabled or unknown/);
       assert.equal(cap.bodies.length, 0);
@@ -521,7 +521,7 @@ describe("Telegram formatters: gates, lanes and claim release", () => {
   it("names a live lab lane in the alert", async () => {
     const cap = captureFetch();
     try {
-      await notifyOpportunitySignal(createDummyOpportunity({ grade: "A+" }), { verifiedChain: true, labProfile: "lab-candle-5m", lotSize: 75 });
+      await notifyOpportunitySignal(createDummyOpportunity({ grade: "A+" }), { verifiedChain: true, signalAt: new Date().toISOString(), labProfile: "lab-candle-5m", lotSize: 75 });
       assert.ok(cap.bodies[0].includes("<b>Lane:</b> lab-candle-5m"));
     } finally {
       cap.restore();

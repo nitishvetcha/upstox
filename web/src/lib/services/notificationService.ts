@@ -501,7 +501,7 @@ export async function notifyOpportunitySignal(
     lockedOut: await dailyLockedOutNow(new Date(now)),
   });
   const tgHtml = [
-    `<b>${verdict.telegram}</b>`,
+    `<b>${verdict.headline}</b>`,
     `🧪 <b>[PAPER VALIDATION — DO NOT TRADE LIVE]</b>`,
     `<b>${emoji} ${gradeBadge} SIGNAL · ${tgUnderlying}</b>`,
     `<b>Lane:</b> ${escapeTelegramHtml(context?.labProfile ?? "Exec-V1")} (<code>${tgStrategy}</code>)`,
@@ -575,9 +575,11 @@ export async function notifyOpportunitySignal(
     ],
   };
 
-  // Dispatch in parallel
+  // Dispatch in parallel. Real-money lanes reach Telegram only on a green or blue verdict; paper-only lanes keep alerting
+  // under their paper headline. A held-back send carries no error, so the claim stays set.
+  const tgAllowed = verdict.sendTelegram || verdict.state === "PAPER_ONLY";
   const [tgRes, dcRes] = await Promise.all([
-    sendTelegramMessage(tgHtml, cfg, inlineKeyboard),
+    tgAllowed ? sendTelegramMessage(tgHtml, cfg, inlineKeyboard) : Promise.resolve({ success: false, error: undefined }),
     sendDiscordWebhook(discordEmbed, cfg),
   ]);
   const delivered = tgRes.success || dcRes.success;
