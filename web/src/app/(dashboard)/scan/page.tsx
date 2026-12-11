@@ -2,6 +2,8 @@
 // is the existing operator analysis section. See navigation.ts.
 import Link from "next/link";
 import { CandidateCard, CandidateRow, MarketWindowPanel } from "@/components/recommendations/CandidateViews";
+import { LiveDiagnosticsCard } from "@/components/recommendations/LiveDiagnosticsCard";
+import { loadDepthHealth } from "@/lib/overview/depthHealth";
 import { buildOverviewSummary } from "@/lib/overview/summary";
 import { filterCandidates, PROVISIONAL_PRIME_NOTE, toGraded } from "@/lib/recommendations/candidates";
 import { loadLiveCandidates } from "@/lib/recommendations/liveCandidates";
@@ -19,6 +21,8 @@ export default async function RecommendationsPage({ searchParams }: { searchPara
   const rejected = all.filter((c) => c.fillGrade === "Rejected");
   // Lane timing needs no store reads, so this stays on the config.
   const lanes = buildOverviewSummary({ now: new Date(), openPositions: 0, readiness: null }).lanes;
+  // Debug only: the operator's E2E check reads depth flow from this card.
+  const depth = debug ? loadDepthHealth() : null;
 
   return (
     <div className="space-y-6">
@@ -29,6 +33,8 @@ export default async function RecommendationsPage({ searchParams }: { searchPara
       <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">Live Scan</h1>
 
       <MarketWindowPanel lanes={lanes} />
+
+      {depth && <LiveDiagnosticsCard initial={depth} />}
 
       <nav className="flex flex-wrap gap-4 text-sm">
         <Link className="text-sky-300 hover:underline" href={perfect ? "/scan" : "/scan?perfect=1"}>

@@ -4,8 +4,12 @@ import { currentPaperReadiness, PAPER_READINESS_REQUIREMENTS } from "../services
 import { getPaperTradingEngine } from "../services/paperStore.ts";
 import { execV1Records } from "../lab/comparison.ts";
 import { buildOverviewSummary, readinessMetrics, type OverviewSummary } from "./summary.ts";
+import { loadDepthHealth } from "./depthHealth.ts";
+import type { DepthHealth } from "./depthHealthCore.ts";
 
-export function loadOverviewSummary(now = new Date()): OverviewSummary {
+export type OverviewPayload = OverviewSummary & { depthHealth: DepthHealth };
+
+export function loadOverviewSummary(now = new Date()): OverviewPayload {
   const exec = execV1Records(listPaperOpportunities(), getPaperTradingEngine().getTrades());
   const { strategies } = currentPaperReadiness(exec.opportunities, exec.trades);
   // The 250-trade bar applies to the strategy with the most completed trades.
@@ -20,5 +24,6 @@ export function loadOverviewSummary(now = new Date()): OverviewSummary {
       }
     : null;
   const openPositions = getPaperTradingEngine().getTrades().filter((t) => t.status === "OPEN").length;
-  return buildOverviewSummary({ now, openPositions, readiness });
+  // Sampled at response time, so serverClockMs is the moment the reading was taken.
+  return { ...buildOverviewSummary({ now, openPositions, readiness }), depthHealth: loadDepthHealth(Date.now()) };
 }
