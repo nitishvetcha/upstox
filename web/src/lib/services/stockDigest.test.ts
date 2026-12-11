@@ -44,13 +44,13 @@ describe("inStockDigestWindow", () => {
 describe("buildStockDigest", () => {
   const picks = [screenStock(breakoutStock("TATASTEEL"))];
 
-  it("carries the research badge, the horizon tag, the stop and the net return", () => {
+  it("carries the research badge, the 30-day horizon tag and the rebalance exit rule", () => {
     const text = buildStockDigest({ day: "2026-12-14", picks, heldActions: [], scanned: 30, universe: 258 });
     assert.ok(text.includes(RESEARCH_BADGE), "the research-only badge is on the message");
-    assert.match(text, /Horizon: 15–30 Days \(Positional Swing\)/);
-    assert.match(text, /SL ₹[\d.]+ \(2\.5× ATR\)/);
-    assert.match(text, /15–30d target ₹[\d.]+/);
-    assert.match(text, /Net after 2026 delivery charges:/);
+    assert.match(text, /Horizon: 30 Calendar Days \(20 Sessions\)/);
+    assert.match(text, /Exit: 30-Day Rebalance \(20 Sessions\) or NIFTY &lt; 200-DMA Regime Exit/);
+    // The 2.5x ATR trail is refuted In-Sample, so no price stop may appear in the digest.
+    assert.ok(!/2\.5× ATR/.test(text), "no 2.5x ATR stop may be published");
     assert.match(text, /Screened 30 of 258 NSE universe names/);
   });
 
@@ -124,23 +124,23 @@ describe("the positional swing section of the digest", () => {
 
   it("uses the VALIDATING header and names the lane while unpromoted", () => {
     const text = buildStockDigest({ ...base, picks: rows, allRows: rows, regime: "ACTIVE", status: "VALIDATING" });
-    assert.match(text, /⚪ POSITIONAL SWING · VALIDATING \(15–30 DAYS\)/);
-    assert.match(text, /Positional-Momentum-V1 \(15–30 Days\)/);
+    assert.match(text, /⚪ POSITIONAL SWING · VALIDATING \(30 DAYS\)/);
+    assert.match(text, /Positional-Momentum-V1 \(30 Days\)/);
     assert.match(text, /Paper only: this lane has not been promoted/);
   });
 
   it("uses the BUY header once promoted, and drops the paper-only note", () => {
     const text = buildStockDigest({ ...base, picks: rows, allRows: rows, regime: "ACTIVE", status: "ACTIVE" });
-    assert.match(text, /🟢 POSITIONAL SWING · BUY \(15–30 DAYS\)/);
+    assert.match(text, /🟢 POSITIONAL SWING · BUY \(30 DAYS\)/);
     assert.ok(!/Paper only: this lane has not been promoted/.test(text));
   });
 
-  it("carries the horizon, entry zone, 2.5x ATR stop, target and net after STT and DP", () => {
+  it("carries the 30-day horizon, the entry zone and the rebalance exit, with no price stop", () => {
     const text = buildStockDigest({ ...base, picks: rows, allRows: rows, regime: "ACTIVE", status: "ACTIVE" });
-    assert.match(text, /Horizon: 15–30 Calendar Days/);
-    assert.match(text, /2\.5× ATR SL ₹[\d.]+/);
-    assert.match(text, /15–30d target ₹[\d.]+/);
-    assert.match(text, /Net after 2026 delivery STT \+ DP:/);
+    assert.match(text, /Horizon: 30 Calendar Days \(20 Sessions\)/);
+    assert.match(text, /Entry ₹[\d.]+–₹[\d.]+/);
+    assert.match(text, /Exit: 30-Day Rebalance \(20 Sessions\) or NIFTY &lt; 200-DMA Regime Exit/);
+    assert.ok(!/2\.5× ATR/.test(text), "no 2.5x ATR stop may be published");
   });
 
   it("opens nothing when NIFTY is below its 200-DMA", () => {

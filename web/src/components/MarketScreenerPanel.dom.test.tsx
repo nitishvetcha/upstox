@@ -11,9 +11,9 @@ const row = (over: Partial<ScreenerApiRow> = {}): ScreenerApiRow => ({
   badge: "BUY",
   rationale: "QVM 82/100 · vol-adj momentum 1.84 · valuation at or below sector · above EMA200",
   swing: {
-    horizonLabel: "Horizon: 15–30 Days (Positional Swing)",
-    entryLow: 149.75, entryHigh: 151.25, stop: 143, target: 161.75,
-    grossReturnPct: 7.47, netReturnPct: 7.12,
+    horizonLabel: "Horizon: 30 Calendar Days (20 Sessions)",
+    entryLow: 149.75, entryHigh: 151.25,
+    exitRule: "Exit: 30-Day Rebalance (20 Sessions) or NIFTY < 200-DMA Regime Exit",
   },
   presets: { ALL: true, DAILY_BREAKOUT: true, MOMENTUM_LEADERS: true, OVERSOLD: false },
   digestWorthy: true,
@@ -51,12 +51,13 @@ describe("MarketScreenerView", () => {
     assert.match(html, /aria-pressed="true"[^>]*>All</);
   });
 
-  it("shows the 15-30 day horizon, the 2.5x ATR stop, the target and the net return", () => {
+  it("shows the 30-day horizon and the rebalance exit rule, with no price stop", () => {
     const html = renderToStaticMarkup(<MarketScreenerView data={data()} />);
-    assert.match(html, /Horizon: 15–30 Days \(Positional Swing\)/);
-    assert.match(html, /SL ₹143\.00 \(2\.5× ATR\)/);
-    assert.match(html, /15–30d target ₹161\.75/);
-    assert.match(html, /Net after 2026 delivery charges: \+7\.12%/);
+    assert.match(html, /Horizon: 30 Calendar Days \(20 Sessions\)/);
+    assert.match(html, /Entry ₹149\.75–₹151\.25/);
+    assert.match(html, /Exit: 30-Day Rebalance \(20 Sessions\) or NIFTY &lt; 200-DMA Regime Exit/);
+    // The 2.5x ATR trail is refuted In-Sample, so no price stop may reach the screener row.
+    assert.ok(!/2\.5× ATR SL/.test(html), "no 2.5x ATR stop may be published");
   });
 
   it("shows the QVM badge and score on each row", () => {

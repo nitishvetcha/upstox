@@ -11,10 +11,7 @@ export interface ScreenerSwing {
   horizonLabel: string;
   entryLow: number;
   entryHigh: number;
-  stop: number;
-  target: number;
-  grossReturnPct: number;
-  netReturnPct: number;
+  exitRule: string;
 }
 
 export interface ScreenerApiRow {
@@ -105,13 +102,9 @@ export function MarketScreenerView({ data }: { data: ScreenerApiResponse }) {
                 <div className="mt-2 text-xs text-slate-300">
                   <p className="font-semibold text-sky-300">{r.swing.horizonLabel}</p>
                   <p>
-                    Entry {money(r.swing.entryLow)}–{money(r.swing.entryHigh)} · SL {money(r.swing.stop)} (2.5× ATR) ·
-                    15–30d target {money(r.swing.target)}
+                    Entry {money(r.swing.entryLow)}–{money(r.swing.entryHigh)}
                   </p>
-                  <p>
-                    Net after 2026 delivery charges: {r.swing.netReturnPct >= 0 ? "+" : ""}
-                    {r.swing.netReturnPct.toFixed(2)}%
-                  </p>
+                  <p className="text-amber-300">{r.swing.exitRule}</p>
                 </div>
               ) : null}
               <p className="mt-2 text-xs text-slate-400">{r.rationale}</p>

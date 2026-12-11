@@ -1,9 +1,9 @@
-// QVM score: the momentum maths, the 0-100 composite, the badge gates and the 15-30 day swing plan.
+// QVM score: the momentum maths, the 0-100 composite, the badge gates and the 30-day positional plan.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   qvmScore, volAdjustedMomentum, swingPlan, MOM_SKIP_SESSIONS, MOM_12M_SESSIONS,
-  PLEDGE_LIMIT_PCT, QVM_BADGE_LABEL, SWING_STOP_ATR,
+  PLEDGE_LIMIT_PCT, QVM_BADGE_LABEL, SWING_EXIT_RULE, SWING_HORIZON_LABEL,
 } from "./qvmScore.ts";
 
 // A rising series long enough to score: 400 sessions of drift plus deterministic noise. The noise matters —
@@ -81,12 +81,14 @@ describe("qvmScore", () => {
 });
 
 describe("swingPlan", () => {
-  it("puts the stop at 2.5x ATR and the target at 1.5R, and nets below gross", () => {
+  it("carries the 30-day rebalance exit and no price stop or target", () => {
     const p = swingPlan(200, 4);
-    assert.equal(p.stop, 200 - SWING_STOP_ATR * 4);
-    assert.equal(p.target, 200 + 1.5 * SWING_STOP_ATR * 4);
-    assert.ok(p.netReturnPct < p.grossReturnPct, "charges must reduce the return");
-    assert.equal(p.horizonLabel, "Horizon: 15–30 Days (Positional Swing)");
+    assert.equal(p.horizonLabel, "Horizon: 30 Calendar Days (20 Sessions)");
+    assert.equal(p.exitRule, "Exit: 30-Day Rebalance (20 Sessions) or NIFTY < 200-DMA Regime Exit");
+    assert.equal(SWING_HORIZON_LABEL, p.horizonLabel);
+    assert.equal(SWING_EXIT_RULE, p.exitRule);
+    // The 2.5x ATR trail cut In-Sample Net PF from 1.59 to 0.99, so no price stop is published at all.
+    assert.ok(!("stop" in p) && !("target" in p), "no price stop or target may be surfaced");
   });
 
   it("brackets the entry zone around the live price", () => {

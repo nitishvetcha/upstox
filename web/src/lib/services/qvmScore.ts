@@ -7,7 +7,6 @@
 //
 // RESEARCH ONLY. The Positional-Momentum-V1 In-Sample test of this ranking was refuted (net PF below 1.0 against a
 // NIFTY 50 benchmark of +10.5% CAGR), so these cards are research output and never an automated trading signal.
-import { roundTripDeliveryCharges } from "../stockV2/risk.ts";
 
 export const MOM_SKIP_SESSIONS = 5;
 export const MOM_6M_SESSIONS = 126;
@@ -17,8 +16,12 @@ export const PLEDGE_LIMIT_PCT = 15;
 export const QVM_BUY_MIN = 70; // badge threshold
 export const QVM_DIGEST_MIN = 75; // the 15:40 digest is stricter than the badge
 export const QVM_AVOID_MAX = 40;
-export const SWING_STOP_ATR = 2.5; // the calibrated 15-30 day positional stop
-export const SWING_TARGET_R = 1.5;
+// The IS-validated 30-day rule. There is no price stop and no price target: In-Sample 2022-2024, a 2.5x ATR
+// chandelier trail cut Net PF from 1.59 to 0.99 and a wide -15% catastrophe stop cut CAGR from 19.7% to 13.3%
+// for no drawdown gain. The basket is held to the 20-session rebalance and the index regime is the only exit.
+export const SWING_REBALANCE_SESSIONS = 20;
+export const SWING_HORIZON_LABEL = "Horizon: 30 Calendar Days (20 Sessions)";
+export const SWING_EXIT_RULE = "Exit: 30-Day Rebalance (20 Sessions) or NIFTY < 200-DMA Regime Exit";
 export const MAX_DAILY_JUMP = 0.35; // a bigger one-day move reads as an unadjusted corporate action
 
 export type QvmBadge = "BUY" | "HOLD" | "AVOID";
@@ -68,10 +71,7 @@ export interface SwingPlan {
   horizonLabel: string;
   entryLow: number;
   entryHigh: number;
-  stop: number;
-  target: number;
-  grossReturnPct: number;
-  netReturnPct: number; // after 2026 delivery charges on a one-lakh position
+  exitRule: string;
 }
 
 export interface QvmResult {
@@ -103,25 +103,14 @@ function qualityScore(i: QvmInput): number | null {
   return parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : null;
 }
 
-// The 15-30 calendar day positional plan. Geometry only: the stop is the calibrated 2.5x ATR and the target is 1.5R
+// The 30 calendar day positional plan. Entry zone only: the exit is the rebalance and the index regime, not a price.
 // from it. The In-Sample test of this model was refuted, so the target is a level, not an expected outcome.
 export function swingPlan(ltp: number, atr: number): SwingPlan {
-  const stopDist = SWING_STOP_ATR * atr;
-  const stop = ltp - stopDist;
-  const target = ltp + SWING_TARGET_R * stopDist;
-  const qty = Math.max(1, Math.floor(100_000 / ltp));
-  const entryFill = ltp;
-  const gross = (target - entryFill) * qty;
-  const charges = roundTripDeliveryCharges("LONG", entryFill, target, qty).total;
-  const invested = entryFill * qty;
   return {
-    horizonLabel: "Horizon: 15–30 Days (Positional Swing)",
+    horizonLabel: SWING_HORIZON_LABEL,
     entryLow: ltp - 0.25 * atr,
     entryHigh: ltp + 0.25 * atr,
-    stop,
-    target,
-    grossReturnPct: (gross / invested) * 100,
-    netReturnPct: ((gross - charges) / invested) * 100,
+    exitRule: SWING_EXIT_RULE,
   };
 }
 

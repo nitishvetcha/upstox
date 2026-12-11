@@ -1,4 +1,4 @@
-// Positional Swing (15-30 Days) on /overview. Its own lane, named Positional-Momentum-V1, deliberately kept apart
+// Positional Swing (30 Days) on /overview. Its own lane, named Positional-Momentum-V1, deliberately kept apart
 // from the retired Swing-V1 3-5 day lane so the two records are never mixed.
 //
 // Reads the snapshot the 15:40 digest writes. The home page never runs a universe scan of its own.
@@ -41,7 +41,7 @@ export function PositionalSwingCard({ snapshot, tradingDay }: { snapshot: Positi
           {snapshot.picks.length === 0 ? (
             <p className="mt-3 text-sm text-zinc-400">
               {snapshot.regime === "ACTIVE"
-                ? "No stock cleared QVM 75 with a 15–30 day setup in the last scan."
+                ? "No stock cleared QVM 75 with a 30-day setup in the last scan."
                 : "Lane opens nothing while the regime is not active."}
             </p>
           ) : (
@@ -51,13 +51,14 @@ export function PositionalSwingCard({ snapshot, tradingDay }: { snapshot: Positi
                   <div className="flex flex-wrap items-baseline gap-2">
                     <span className="font-semibold text-zinc-100">{p.symbol}</span>
                     <span className="text-xs text-zinc-400">QVM {p.score}/100</span>
-                    <span className="text-xs font-semibold text-sky-300">Horizon: 15–30 Calendar Days</span>
+                    <span className="text-xs font-semibold text-sky-300">Horizon: 30 Calendar Days (20 Sessions)</span>
                   </div>
                   <p className="mt-1 text-xs text-zinc-300">
-                    Entry {money(p.entryLow)}–{money(p.entryHigh)} · 2.5× ATR SL {money(p.stop)} · 15–30d target {money(p.target)}
+                    Entry {money(p.entryLow)}–{money(p.entryHigh)}
                   </p>
-                  <p className="text-xs text-zinc-400">
-                    Net after 2026 delivery tax: {p.netReturnPct >= 0 ? "+" : ""}{p.netReturnPct.toFixed(2)}%
+                  <p className="text-xs text-amber-300">{p.exitRule}</p>
+                  <p className="text-xs text-zinc-500">
+                    No price stop and no price target: In-Sample, a 2.5× ATR trail cut Net PF from 1.59 to 0.99.
                   </p>
                 </li>
               ))}
@@ -71,8 +72,9 @@ export function PositionalSwingCard({ snapshot, tradingDay }: { snapshot: Positi
       </p>
       {(snapshot?.status ?? "VALIDATING") === "VALIDATING" ? (
         <p className="mt-2 text-xs text-zinc-500">
-          Paper only. The In-Sample test returned 19.9% CAGR against NIFTY 50&apos;s 10.5%, but with a 34% drawdown
-          against the index&apos;s 16.5%, so it loses per unit of risk. No out-of-sample read has been taken.
+          Paper only. The best In-Sample 2022–2024 configuration (20-session rebalance, no price stop, entries
+          gated on NIFTY 50 above both its 200-DMA and 50-DMA) returned 19.7% CAGR against a 20.3% drawdown, so
+          0.97 CAGR per unit of drawdown against NIFTY 50&apos;s 0.64. No out-of-sample read has been taken.
         </p>
       ) : null}
       <p className="mt-1 text-xs text-zinc-600">{RETIRED_SWING_LANE}: retired, not shown here.</p>

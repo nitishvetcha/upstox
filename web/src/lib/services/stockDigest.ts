@@ -55,15 +55,15 @@ export function buildStockDigest(i: StockDigestInput): string {
       const s = p.qvm.swing;
       if (s) {
         L.push(`  ${escapeTelegramHtml(s.horizonLabel)}`);
-        L.push(`  Entry ${rs(s.entryLow)}–${rs(s.entryHigh)} | SL ${rs(s.stop)} (2.5× ATR) | 15–30d target ${rs(s.target)}`);
-        L.push(`  Net after 2026 delivery charges: ${s.netReturnPct >= 0 ? "+" : ""}${s.netReturnPct.toFixed(2)}%`);
+        L.push(`  Entry ${rs(s.entryLow)}–${rs(s.entryHigh)}`);
+        L.push(`  ${escapeTelegramHtml(s.exitRule)}`);
       }
       L.push(`  <i>${escapeTelegramHtml(p.qvm.rationale)}</i>`);
     }
   }
   L.push("");
 
-  // The 15-30 day positional lane, named and headed separately from the intraday and short-swing lanes.
+  // The 30-day positional lane, named and headed separately from the intraday and short-swing lanes.
   const status = i.status ?? laneStatus();
   const regime = i.regime ?? "UNKNOWN";
   const swingPicks = positionalPicks(i.allRows ?? i.picks, regime);
@@ -76,14 +76,14 @@ export function buildStockDigest(i: StockDigestInput): string {
       : "lane opens nothing while the regime is not active");
   } else {
     for (const p of swingPicks) {
-      L.push(`\u2022 <b>${escapeTelegramHtml(p.symbol)}</b> \u00b7 QVM ${p.score}/100 \u00b7 Horizon: 15\u201330 Calendar Days`);
-      L.push(`  Entry ${rs(p.entryLow)}\u2013${rs(p.entryHigh)} | 2.5\u00d7 ATR SL ${rs(p.stop)} | 15\u201330d target ${rs(p.target)}`);
-      L.push(`  Net after 2026 delivery STT + DP: ${p.netReturnPct >= 0 ? "+" : ""}${p.netReturnPct.toFixed(2)}%`);
+      L.push(`\u2022 <b>${escapeTelegramHtml(p.symbol)}</b> \u00b7 QVM ${p.score}/100 \u00b7 Horizon: 30 Calendar Days (20 Sessions)`);
+      L.push(`  Entry ${rs(p.entryLow)}\u2013${rs(p.entryHigh)}`);
+      L.push(`  ${escapeTelegramHtml(p.exitRule)}`);
       L.push(`  <i>${escapeTelegramHtml(p.rationale)}</i>`);
     }
   }
   if (status === "VALIDATING") {
-    L.push("<i>Paper only: this lane has not been promoted. Its In-Sample test did not beat NIFTY 50 per unit of drawdown.</i>");
+    L.push("<i>Paper only: this lane has not been promoted. In-Sample 2022-2024 it returned 0.97 CAGR per unit of drawdown against NIFTY 50's 0.64, but no out-of-sample read has been taken.</i>");
   }
   L.push("");
 

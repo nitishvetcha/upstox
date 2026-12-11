@@ -7,7 +7,7 @@ import type { PositionalSnapshot } from "@/lib/services/positionalSwingLane";
 
 const pick = {
   symbol: "TATASTEEL", score: 82, entryLow: 149.75, entryHigh: 151.25,
-  stop: 143, target: 161.75, netReturnPct: 7.12,
+  exitRule: "Exit: 30-Day Rebalance (20 Sessions) or NIFTY < 200-DMA Regime Exit",
   rationale: "QVM 82/100 · vol-adj momentum 1.84 · above EMA200",
 };
 
@@ -25,27 +25,28 @@ const snap = (over: Partial<PositionalSnapshot> = {}): PositionalSnapshot => ({
 describe("PositionalSwingCard", () => {
   it("names the lane and keeps the retired Swing-V1 out of the numbers", () => {
     const html = renderToStaticMarkup(<PositionalSwingCard snapshot={snap()} tradingDay="2026-12-11" />);
-    assert.match(html, /Positional Swing \(15–30 Days\)/);
-    assert.match(html, /Positional-Momentum-V1 \(15–30 Days\)/);
+    assert.match(html, /Positional Swing \(30 Days\)/);
+    assert.match(html, /Positional-Momentum-V1 \(30 Days\)/);
     assert.match(html, /Swing-V1 \(3–5 day, retired\): retired, not shown here/);
   });
 
   it("shows the validating badge and the honest In-Sample note while unpromoted", () => {
     const html = renderToStaticMarkup(<PositionalSwingCard snapshot={snap()} tradingDay="2026-12-11" />);
     assert.match(html, /⚪ VALIDATING — PAPER ONLY/);
-    assert.match(html, /19\.9% CAGR against NIFTY 50/);
-    assert.match(html, /loses per unit of risk/);
+    assert.match(html, /19\.7% CAGR against a 20\.3% drawdown/);
+    assert.match(html, /0\.97 CAGR per unit of drawdown against NIFTY 50/);
+    assert.match(html, /No out-of-sample read has been taken/);
   });
 
   it("shows the active badge and drops the note once promoted", () => {
     const html = renderToStaticMarkup(<PositionalSwingCard snapshot={snap({ status: "ACTIVE" })} tradingDay="2026-12-11" />);
-    assert.match(html, /🟢 ACTIVE · 15–30 DAY SWING/);
-    assert.ok(!/loses per unit of risk/.test(html));
+    assert.match(html, /🟢 ACTIVE · 30 DAY SWING/);
+    assert.ok(!/No out-of-sample read has been taken/.test(html));
   });
 
   it("states the regime for each of the three states", () => {
     const active = renderToStaticMarkup(<PositionalSwingCard snapshot={snap()} tradingDay="2026-12-11" />);
-    assert.match(active, /NIFTY 50 above its 200-DMA/);
+    assert.match(active, /NIFTY 50 above its 200-DMA and its 50-DMA/);
     const cash = renderToStaticMarkup(<PositionalSwingCard snapshot={snap({ regime: "CASH_PROTECTION", picks: [] })} tradingDay="2026-12-11" />);
     assert.match(cash, /cash protection, no new positional longs/);
     assert.match(cash, /Lane opens nothing while the regime is not active/);
@@ -53,13 +54,13 @@ describe("PositionalSwingCard", () => {
     assert.match(unknown, /regime unknown — fail closed/);
   });
 
-  it("shows the horizon, entry zone, 2.5x ATR stop, target and net return per pick", () => {
+  it("shows the 30-day horizon, the entry zone and the rebalance exit, with no price stop", () => {
     const html = renderToStaticMarkup(<PositionalSwingCard snapshot={snap()} tradingDay="2026-12-11" />);
-    assert.match(html, /Horizon: 15–30 Calendar Days/);
+    assert.match(html, /Horizon: 30 Calendar Days \(20 Sessions\)/);
     assert.match(html, /Entry ₹149\.75–₹151\.25/);
-    assert.match(html, /2\.5× ATR SL ₹143\.00/);
-    assert.match(html, /15–30d target ₹161\.75/);
-    assert.match(html, /Net after 2026 delivery tax: \+7\.12%/);
+    assert.match(html, /Exit: 30-Day Rebalance \(20 Sessions\) or NIFTY &lt; 200-DMA Regime Exit/);
+    // The 2.5x ATR trail is refuted In-Sample, so the card must publish no price stop at all.
+    assert.ok(!/ATR SL/.test(html), "no ATR stop may reach the card");
     assert.match(html, /QVM 82\/100/);
   });
 

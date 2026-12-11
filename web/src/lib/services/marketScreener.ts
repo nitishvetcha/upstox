@@ -2,7 +2,7 @@
 // bars and fundamentals it has already fetched, this module ranks and badges them.
 //
 // RESEARCH ONLY. Both equity models behind this screen were tested In-Sample and neither graduated:
-// Intraday-SIP-V1 was refuted outright, and Positional-Momentum-V1 beat NIFTY 50 on CAGR but not per unit of
+// Intraday-SIP-V1 is REFUTED / CLOSED (₹0) and gets no live alerts, and Positional-Momentum-V1 beat NIFTY 50 per unit of
 // drawdown. These rows are research output, never an automated trading signal.
 import { matchesPreset, SCREENER_PRESETS, type PresetId } from "./screenerPresets.ts";
 import { qvmScore, QVM_DIGEST_MIN, type QvmBadge, type QvmResult } from "./qvmScore.ts";
