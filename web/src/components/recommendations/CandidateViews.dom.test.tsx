@@ -1,0 +1,60 @@
+// Verdict line on the /scan candidate cards and on the shared VerdictLine used by /opportunities. Run with: npm run test:dom
+import test from "node:test";
+import assert from "node:assert/strict";
+import { renderToStaticMarkup } from "react-dom/server";
+import { CandidateCard, CandidateRow, VerdictLine } from "./CandidateViews.tsx";
+import { toGraded, type RawCandidate } from "../../lib/recommendations/candidates.ts";
+import { actionVerdict, type VerdictInput } from "../../lib/recommendations/actionVerdict.ts";
+
+const raw = (over: Partial<RawCandidate> = {}): RawCandidate => ({
+  id: "c1", symbol: "NIFTY", strike: 24500, optionType: "CE", lane: "exec-v1.2", entry: 120, stop: 104, t1: 140,
+  grade: "A+", entry_spread_pct: 0.8, entry_quote_age_ms: 1_200, ...over,
+});
+
+test("a Prime A+ card on /scan waits for a live price, because the scan view carries none", () => {
+  const html = renderToStaticMarkup(<CandidateCard c={toGraded(raw())} lockedOut={false} />);
+  assert.match(html, /data-verdict="NO_LIVE_PRICE"/);
+  assert.match(html, /NOT ACTIONABLE · WAIT \(NO LIVE PRICE\)/);
+  assert.doesNotMatch(html, /BUY \(1 LOT\)/);
+});
+
+test("the verdict line is the first element of the card, above the grades", () => {
+  const html = renderToStaticMarkup(<CandidateCard c={toGraded(raw())} lockedOut={false} />);
+  assert.ok(html.indexOf("data-verdict") < html.indexOf("NIFTY 24500 CE"), "verdict before the header");
+});
+
+test("a Rejected fill blocks the card at any conviction", () => {
+  const html = renderToStaticMarkup(<CandidateCard c={toGraded(raw({ grade: "A+", entry_spread_pct: 4 }))} lockedOut={false} />);
+  assert.match(html, /DO NOT BUY · BLOCKED/);
+});
+
+test("a tripped daily lockout blocks even a Prime A+ card", () => {
+  const html = renderToStaticMarkup(<CandidateCard c={toGraded(raw())} lockedOut={true} />);
+  assert.match(html, /DO NOT BUY · BLOCKED/);
+});
+
+test("a Standard fill waits for spread and quote freshness", () => {
+  const html = renderToStaticMarkup(<CandidateRow c={toGraded(raw({ entry_spread_pct: 2.0 }))} lockedOut={false} />);
+  assert.match(html, /NOT ACTIONABLE · WAIT \(SPREAD \/ QUOTE\)/);
+});
+
+test("a B conviction with a Prime fill is skipped", () => {
+  const html = renderToStaticMarkup(<CandidateCard c={toGraded(raw({ grade: "B" }))} lockedOut={false} />);
+  assert.match(html, /NOT ACTIONABLE · SKIP \(LOW CONVICTION\)/);
+});
+
+test("VerdictLine renders all six states the verdict can produce", () => {
+  const base: VerdictInput = { lane: "EXEC_V1", underlying: "NIFTY", conviction: "A+", fill: "Prime", ltp: 100, maxEntry: 110, lockedOut: false };
+  const cases: Array<[Partial<VerdictInput>, string]> = [
+    [{}, "ACTIONABLE · BUY (1 LOT)"],
+    [{ ltp: 120 }, "WAIT (ABOVE MAX ENTRY)"],
+    [{ fill: "Standard" }, "WAIT (SPREAD / QUOTE)"],
+    [{ conviction: "C" }, "SKIP (LOW CONVICTION)"],
+    [{ fill: "Rejected" }, "DO NOT BUY · BLOCKED"],
+    [{ lane: "CANDLE_5M" }, "PAPER / RESEARCH ONLY · DO NOT BUY REAL MONEY"],
+  ];
+  for (const [over, expected] of cases) {
+    const html = renderToStaticMarkup(<VerdictLine verdict={actionVerdict({ ...base, ...over })} />);
+    assert.ok(html.includes(expected), `expected "${expected}" in ${html}`);
+  }
+});

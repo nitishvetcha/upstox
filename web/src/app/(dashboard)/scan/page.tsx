@@ -7,6 +7,8 @@ import { loadDepthHealth } from "@/lib/overview/depthHealth";
 import { buildOverviewSummary } from "@/lib/overview/summary";
 import { filterCandidates, PROVISIONAL_PRIME_NOTE, toGraded } from "@/lib/recommendations/candidates";
 import { loadLiveCandidates } from "@/lib/recommendations/liveCandidates";
+import { getPaperTradingEngine } from "@/lib/services/paperStore";
+import { dailyRisk } from "@/lib/execution/guardState";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +16,9 @@ export default async function RecommendationsPage({ searchParams }: { searchPara
   const sp = await searchParams;
   const perfect = sp.perfect === "1";
   const debug = sp.debug === "1";
-  const all = loadLiveCandidates(new Date()).map(toGraded);
+  const now = new Date();
+  const all = loadLiveCandidates(now).map(toGraded);
+  const lockedOut = dailyRisk(getPaperTradingEngine().getTrades(), now)?.lockedOut ?? null;
   const shown = filterCandidates(all, { perfect });
   const prime = shown.filter((c) => c.fillGrade === "Prime");
   const standard = shown.filter((c) => c.fillGrade === "Standard");
@@ -54,12 +58,12 @@ export default async function RecommendationsPage({ searchParams }: { searchPara
       <details open className="space-y-3">
         <summary className="cursor-pointer text-sm font-semibold text-zinc-100">Prime ({prime.length})</summary>
         <p className="text-xs text-zinc-500">{PROVISIONAL_PRIME_NOTE}</p>
-        {prime.map((c) => <CandidateCard key={c.id} c={c} />)}
+        {prime.map((c) => <CandidateCard key={c.id} c={c} lockedOut={lockedOut} />)}
       </details>
 
       <details open>
         <summary className="cursor-pointer text-sm font-semibold text-zinc-100">Standard ({standard.length})</summary>
-        <div className="mt-2">{standard.map((c) => <CandidateRow key={c.id} c={c} />)}</div>
+        <div className="mt-2">{standard.map((c) => <CandidateRow key={c.id} c={c} lockedOut={lockedOut} />)}</div>
       </details>
 
       {debug && (

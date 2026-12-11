@@ -1,11 +1,29 @@
 import type { GradedCandidate } from "@/lib/recommendations/candidates";
 import type { FillGrade } from "@/lib/recommendations/grade";
+import { actionVerdict, type ActionVerdict } from "@/lib/recommendations/actionVerdict";
 import type { LaneCard } from "@/lib/overview/summary";
 import { formatCountdown } from "@/lib/countdown";
 
 // Three grade colours only: green, blue, amber. Neutral zinc for anything that is not a grade.
 const CONVICTION_TONE: Record<string, string> = { "A+": "bg-emerald-500/15 text-emerald-300", A: "bg-sky-500/15 text-sky-300" };
 const FILL_TONE: Record<FillGrade, string> = { Prime: "bg-emerald-500/15 text-emerald-300", Standard: "bg-sky-500/15 text-sky-300", Rejected: "bg-zinc-700/40 text-zinc-300" };
+const VERDICT_TONE: Record<ActionVerdict["tone"], string> = {
+  green: "border-emerald-600/60 bg-emerald-500/15 text-emerald-100",
+  blue: "border-sky-600/60 bg-sky-500/15 text-sky-100",
+  yellow: "border-amber-600/60 bg-amber-500/15 text-amber-100",
+  red: "border-red-600/60 bg-red-500/15 text-red-100",
+  grey: "border-zinc-600 bg-zinc-700/40 text-zinc-100",
+};
+
+// Full-width verdict line: the first thing a card shows. The state comes from actionVerdict (pure, shared with Telegram).
+export function VerdictLine({ verdict }: { verdict: ActionVerdict }) {
+  return (
+    <div role="status" data-verdict={verdict.state} className={`rounded-md border px-3 py-2 text-sm font-semibold ${VERDICT_TONE[verdict.tone]}`}>
+      <span>{verdict.headline}</span>
+      <span className="block text-xs font-normal opacity-80">{verdict.reason}</span>
+    </div>
+  );
+}
 
 export function GradeBadges({ grade, fillGrade }: { grade: string; fillGrade: FillGrade }) {
   const conviction = CONVICTION_TONE[grade] ?? "bg-amber-500/15 text-amber-300";
@@ -18,10 +36,22 @@ export function GradeBadges({ grade, fillGrade }: { grade: string; fillGrade: Fi
   );
 }
 
-export function CandidateCard({ c }: { c: GradedCandidate }) {
+// lockedOut: the daily loss lockout from the ledger (null when unknown). The scan view carries no live LTP or Max Entry,
+// so a Prime A+/A card waits with NO LIVE PRICE rather than guessing a buy.
+export function CandidateCard({ c, lockedOut = null }: { c: GradedCandidate; lockedOut?: boolean | null }) {
+  const verdict = actionVerdict({
+    lane: "EXEC_V1",
+    underlying: c.symbol,
+    conviction: c.grade,
+    fill: c.fillGrade,
+    ltp: null,
+    maxEntry: null,
+    lockedOut,
+  });
   return (
     <article className="rounded-lg border border-zinc-800 p-4">
-      <header className="flex flex-wrap items-center justify-between gap-2">
+      <VerdictLine verdict={verdict} />
+      <header className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-base font-semibold text-zinc-50">{c.symbol} {c.strike} {c.optionType}</h3>
         <GradeBadges grade={c.grade} fillGrade={c.fillGrade} />
       </header>
@@ -36,12 +66,14 @@ export function CandidateCard({ c }: { c: GradedCandidate }) {
   );
 }
 
-export function CandidateRow({ c }: { c: GradedCandidate }) {
+export function CandidateRow({ c, lockedOut = null }: { c: GradedCandidate; lockedOut?: boolean | null }) {
+  const verdict = actionVerdict({ lane: "EXEC_V1", underlying: c.symbol, conviction: c.grade, fill: c.fillGrade, ltp: null, maxEntry: null, lockedOut });
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 py-2 text-sm">
       <span className="font-medium text-zinc-100">{c.symbol} {c.strike} {c.optionType}</span>
       <span className="font-mono text-zinc-300">{c.entry} / {c.stop} / {c.t1}</span>
       <GradeBadges grade={c.grade} fillGrade={c.fillGrade} />
+      <span data-verdict={verdict.state} className={`rounded border px-2 py-0.5 text-xs font-semibold ${VERDICT_TONE[verdict.tone]}`}>{verdict.headline}</span>
     </div>
   );
 }
