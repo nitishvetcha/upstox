@@ -1,7 +1,7 @@
 // Live inputs for the 15:40 stock digest: the NSE universe screen, the held-stock downgrades, and the Telegram send.
 // Only runStockDigestLive is called from the bot loop, and it does nothing outside the 15:40-15:55 window, so the
 // universe scan runs at most once a day.
-import { getFundamentals, tokenFor } from "./longTermProduction.ts";
+import { fetchDailyBars, getFundamentals, tokenFor } from "./longTermProduction.ts";
 import { loadScreenerSlice, loadScreenerStock, SCREENER_UNIVERSE_SIZE } from "./screenerLoad.ts";
 import { screenUniverse } from "./marketScreener.ts";
 import { loadStockHoldings } from "./portfolioHoldings.ts";
@@ -11,6 +11,16 @@ import { loadQuarterly } from "./longTermQuarterly.ts";
 import { sendTelegramMessage } from "./notificationService.ts";
 import { inStockDigestWindow, runStockDigest, type HeldAction } from "./stockDigest.ts";
 import { istToday } from "../time.ts";
+import { laneStatus, positionalPicks, swingRegime, type SwingRegime } from "./positionalSwingLane.ts";
+import { savePositionalSnapshot } from "./positionalSwingStore.ts";
+
+const NIFTY_KEY = "NSE_INDEX|Nifty 50";
+
+// NIFTY 50 against its 200-DMA. A failed fetch is UNKNOWN, which closes the positional lane rather than opening it.
+export async function niftyRegime(token: string, now: Date): Promise<SwingRegime> {
+  const bars = await fetchDailyBars(token, NIFTY_KEY, now).catch(() => []);
+  return swingRegime(bars.map((b) => b.close));
+}
 
 const DIGEST_SCAN_LIMIT = 60; // one post-market pass: wider than a page view, still inside the rate limit
 const MAX_HELD = 25;
@@ -51,14 +61,33 @@ export async function runStockDigestLive(now: Date = new Date()): Promise<boolea
   const token = await tokenFor().catch(() => null);
   if (!token) return false;
   let scanned = 0;
-  return runStockDigest(now, {
+  let rows: Awaited<ReturnType<typeof screenUniverse>> = [];
+  const regime = await niftyRegime(token, now);
+  const status = laneStatus();
+  const sent = await runStockDigest(now, {
     rows: async () => {
       const { stocks } = await loadScreenerSlice(token, now, DIGEST_SCAN_LIMIT);
       scanned = stocks.length;
-      return screenUniverse(stocks);
+      rows = screenUniverse(stocks);
+      return rows;
     },
     heldActions: () => heldActionsNow(token, now),
     coverage: () => ({ scanned, universe: SCREENER_UNIVERSE_SIZE }),
     send: async (text) => (await sendTelegramMessage(text)).success,
+    regime,
+    status,
   });
+  // /overview reads this snapshot, so the home page never runs a universe scan on page load.
+  if (rows.length > 0) {
+    savePositionalSnapshot({
+      generatedAt: now.toISOString(),
+      tradingDay: istToday(now),
+      regime,
+      status,
+      picks: positionalPicks(rows, regime),
+      scanned,
+      universe: SCREENER_UNIVERSE_SIZE,
+    });
+  }
+  return sent;
 }

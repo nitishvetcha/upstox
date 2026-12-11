@@ -117,3 +117,46 @@ describe("runStockDigest", () => {
     assert.match(sent[0]!, /none today/, "an AVOID row never reaches the digest");
   });
 });
+
+describe("the positional swing section of the digest", () => {
+  const rows = [screenStock(breakoutStock("TATASTEEL"))];
+  const base = { day: "2026-12-14", heldActions: [], scanned: 60, universe: 258 };
+
+  it("uses the VALIDATING header and names the lane while unpromoted", () => {
+    const text = buildStockDigest({ ...base, picks: rows, allRows: rows, regime: "ACTIVE", status: "VALIDATING" });
+    assert.match(text, /⚪ POSITIONAL SWING · VALIDATING \(15–30 DAYS\)/);
+    assert.match(text, /Positional-Momentum-V1 \(15–30 Days\)/);
+    assert.match(text, /Paper only: this lane has not been promoted/);
+  });
+
+  it("uses the BUY header once promoted, and drops the paper-only note", () => {
+    const text = buildStockDigest({ ...base, picks: rows, allRows: rows, regime: "ACTIVE", status: "ACTIVE" });
+    assert.match(text, /🟢 POSITIONAL SWING · BUY \(15–30 DAYS\)/);
+    assert.ok(!/Paper only: this lane has not been promoted/.test(text));
+  });
+
+  it("carries the horizon, entry zone, 2.5x ATR stop, target and net after STT and DP", () => {
+    const text = buildStockDigest({ ...base, picks: rows, allRows: rows, regime: "ACTIVE", status: "ACTIVE" });
+    assert.match(text, /Horizon: 15–30 Calendar Days/);
+    assert.match(text, /2\.5× ATR SL ₹[\d.]+/);
+    assert.match(text, /15–30d target ₹[\d.]+/);
+    assert.match(text, /Net after 2026 delivery STT \+ DP:/);
+  });
+
+  it("opens nothing when NIFTY is below its 200-DMA", () => {
+    const text = buildStockDigest({ ...base, picks: rows, allRows: rows, regime: "CASH_PROTECTION", status: "ACTIVE" });
+    assert.match(text, /cash protection, no new positional longs/);
+    assert.match(text, /lane opens nothing while the regime is not active/);
+  });
+
+  it("fails closed when the regime is unknown", () => {
+    const text = buildStockDigest({ ...base, picks: rows, allRows: rows, status: "ACTIVE" });
+    assert.match(text, /regime unknown — fail closed/);
+    assert.match(text, /lane opens nothing/);
+  });
+
+  it("keeps the held-stock section after the positional one", () => {
+    const text = buildStockDigest({ ...base, picks: rows, allRows: rows, regime: "ACTIVE", status: "ACTIVE" });
+    assert.match(text, /<b>3\) Held stocks needing a look:<\/b>/);
+  });
+});
