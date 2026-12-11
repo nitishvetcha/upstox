@@ -32,7 +32,7 @@ describe("PositionalSwingCard", () => {
 
   it("shows the validating badge and the honest In-Sample note while unpromoted", () => {
     const html = renderToStaticMarkup(<PositionalSwingCard snapshot={snap()} tradingDay="2026-12-11" />);
-    assert.match(html, /⚪ VALIDATING — PAPER ONLY/);
+    assert.match(html, /⚪ OOS FAILED — RESEARCH ONLY \(₹0\)/);
     assert.match(html, /19\.7% CAGR for a 20\.3% drawdown/);
     // The card must state that the out-of-sample read is spent and failed, not just the flattering IS number.
     assert.match(html, /out-of-sample read is spent and the edge did not hold/);
@@ -74,7 +74,7 @@ describe("PositionalSwingCard", () => {
     const html = renderToStaticMarkup(<PositionalSwingCard snapshot={null} tradingDay="2026-12-11" />);
     assert.match(html, /No screen yet/);
     assert.match(html, /15:40 IST post-market scan/);
-    assert.match(html, /⚪ VALIDATING — PAPER ONLY/, "an absent snapshot is never shown as active");
+    assert.match(html, /⚪ OOS FAILED — RESEARCH ONLY \(₹0\)/, "an absent snapshot is never shown as active");
   });
 
   it("dates a snapshot from an earlier day rather than passing it off as today", () => {

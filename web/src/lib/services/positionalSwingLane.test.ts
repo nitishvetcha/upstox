@@ -33,9 +33,9 @@ describe("laneStatus", () => {
   it("names the lane separately from the retired short swing", () => {
     assert.equal(POSITIONAL_LANE_NAME, "Positional-Momentum-V1 (30 Days)");
     assert.match(RETIRED_SWING_LANE, /retired/);
-    assert.equal(LANE_STATUS_BADGE.VALIDATING, "⚪ VALIDATING — PAPER ONLY");
+    assert.equal(LANE_STATUS_BADGE.VALIDATING, "⚪ OOS FAILED — RESEARCH ONLY (₹0)");
     assert.equal(LANE_STATUS_BADGE.ACTIVE, "🟢 ACTIVE · 30 DAY SWING");
-    assert.equal(TELEGRAM_HEADER.VALIDATING, "⚪ POSITIONAL SWING · VALIDATING (30 DAYS)");
+    assert.equal(TELEGRAM_HEADER.VALIDATING, "⚪ POSITIONAL SWING · OOS FAILED — RESEARCH ONLY (₹0)");
     assert.equal(TELEGRAM_HEADER.ACTIVE, "🟢 POSITIONAL SWING · BUY (30 DAYS)");
   });
 });

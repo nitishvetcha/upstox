@@ -20,16 +20,19 @@ export const POSITIONAL_MAX_PICKS = 5;
 export const REGIME_SMA = 200;
 export const REGIME_FAST_SMA = 50; // Variant B: the faster trend gate that won In-Sample
 
+// VALIDATING is the unpromoted state. Its label says OOS FAILED because validation is finished, not pending:
+// the single-shot 2025-2026 read was spent on 2026-12-11 and the edge did not hold. The key is kept so the
+// snapshot files and the POSITIONAL_SWING_ACTIVE flag keep their meaning.
 export type LaneStatus = "VALIDATING" | "ACTIVE";
 export type SwingRegime = "ACTIVE" | "CASH_PROTECTION" | "UNKNOWN";
 
 export const LANE_STATUS_BADGE: Record<LaneStatus, string> = {
-  VALIDATING: "⚪ VALIDATING — PAPER ONLY",
+  VALIDATING: "⚪ OOS FAILED — RESEARCH ONLY (₹0)",
   ACTIVE: "🟢 ACTIVE · 30 DAY SWING",
 };
 
 export const TELEGRAM_HEADER: Record<LaneStatus, string> = {
-  VALIDATING: "⚪ POSITIONAL SWING · VALIDATING (30 DAYS)",
+  VALIDATING: "⚪ POSITIONAL SWING · OOS FAILED — RESEARCH ONLY (₹0)",
   ACTIVE: "🟢 POSITIONAL SWING · BUY (30 DAYS)",
 };
 

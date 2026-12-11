@@ -72,10 +72,10 @@ export function PositionalSwingCard({ snapshot, tradingDay }: { snapshot: Positi
       </p>
       {(snapshot?.status ?? "VALIDATING") === "VALIDATING" ? (
         <p className="mt-2 text-xs text-zinc-500">
-          Paper only. In-Sample 2022–2024 this rule returned 19.7% CAGR for a 20.3% drawdown, but the single-shot
-          2025–2026 out-of-sample read is spent and the edge did not hold: 70 trades, net PF 1.10, 1.54% CAGR
-          against NIFTY 50&apos;s own 1.83%, with charges taking 42% of gross profit. Research only — these picks
-          are not a validated signal.
+          Closed, ₹0 real capital. In-Sample 2022–2024 this rule returned 19.7% CAGR for a 20.3% drawdown, but the
+          single-shot 2025–2026 out-of-sample read is spent and the edge did not hold: 70 trades, net PF 1.10,
+          1.54% CAGR against NIFTY 50&apos;s own 1.83%, with charges taking 42% of gross profit. Validation is
+          finished, not pending — these picks are research only and are not a validated signal.
         </p>
       ) : null}
       <p className="mt-1 text-xs text-zinc-600">{RETIRED_SWING_LANE}: retired, not shown here.</p>

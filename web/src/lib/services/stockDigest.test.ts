@@ -122,17 +122,18 @@ describe("the positional swing section of the digest", () => {
   const rows = [screenStock(breakoutStock("TATASTEEL"))];
   const base = { day: "2026-12-14", heldActions: [], scanned: 60, universe: 258 };
 
-  it("uses the VALIDATING header and names the lane while unpromoted", () => {
+  it("uses the OOS-FAILED header and names the lane while unpromoted", () => {
     const text = buildStockDigest({ ...base, picks: rows, allRows: rows, regime: "ACTIVE", status: "VALIDATING" });
-    assert.match(text, /⚪ POSITIONAL SWING · VALIDATING \(30 DAYS\)/);
+    assert.match(text, /⚪ POSITIONAL SWING · OOS FAILED — RESEARCH ONLY \(₹0\)/);
     assert.match(text, /Positional-Momentum-V1 \(30 Days\)/);
-    assert.match(text, /Paper only: this lane has not been promoted/);
+    assert.match(text, /Closed, ₹0 real capital: this lane was never promoted/);
+    assert.match(text, /FAILED its single-shot 2025-2026 out-of-sample read/);
   });
 
   it("uses the BUY header once promoted, and drops the paper-only note", () => {
     const text = buildStockDigest({ ...base, picks: rows, allRows: rows, regime: "ACTIVE", status: "ACTIVE" });
     assert.match(text, /🟢 POSITIONAL SWING · BUY \(30 DAYS\)/);
-    assert.ok(!/Paper only: this lane has not been promoted/.test(text));
+    assert.ok(!/Closed, ₹0 real capital/.test(text));
   });
 
   it("carries the 30-day horizon, the entry zone and the rebalance exit, with no price stop", () => {
