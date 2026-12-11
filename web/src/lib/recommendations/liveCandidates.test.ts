@@ -80,7 +80,7 @@ describe("candidateFromRow", () => {
     assert.equal(candidateFromRow({ ...base, underlying: "NIFTY", raw_json: JSON.stringify({ lotSize: 40 }) }).lotSize, 40, "the provider's lot on the record wins over the fallback");
     assert.equal(candidateFromRow({ ...base, underlying: "NIFTY", raw_json: JSON.stringify({ lotSize: 0 }) }).lotSize, 65, "a non-positive stored lot falls back");
     const sensex = candidateFromRow({ ...base, underlying: "SENSEX", raw_json: "{}" });
-    assert.equal(sensex.lotSize, null, "no lot for an underlying outside the calibration set: no BUY");
+    assert.equal(sensex.lotSize, 20, "a record without a provider lot takes the shared table: SENSEX 20");
     assert.equal(sensex.instrumentKey, null);
     assert.equal(candidateFromRow({ ...base, underlying: "NIFTY", raw_json: "{not json" }).instrumentKey, null);
   });

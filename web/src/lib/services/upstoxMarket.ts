@@ -18,6 +18,7 @@ import { assertUpstoxNetworkAllowed } from "./upstoxNetworkGate.ts";
 import { fetchFuturesContracts, futuresVwapFrom, selectFuturesContract, unavailableVwap, type FuturesContract } from "./futures.ts";
 import { INDEX_CONSTITUENTS } from "./breadthConfig.ts";
 import { calculateBreadth, unavailableBreadth } from "./breadthService.ts";
+import { indexLotSizeFromName } from "./indexLotSizes.ts";
 import { verifyEvaluationOptionPrices } from "./optionPriceVerification.ts";
 
 const HOST = UPSTOX_API_BASE;
@@ -232,9 +233,12 @@ export function validateCanonicalOptionRows(
 // (delta 1 or 0, gamma/theta/vega 0), so without a real IV every Greek is reported as unavailable.
 // Lot size used for sizing. Two independent sources must agree when both are present: a disagreement makes the lot size
 // UNKNOWN (null), which the risk layer blocks. It is never resolved by silently preferring one source.
-export function resolveLotSize(chainLot: number | null, contractLot: number | null): number | null {
+// Only when neither provider source supplies a lot does the shared index table apply (indexLotSizes.ts).
+export function resolveLotSize(chainLot: number | null, contractLot: number | null, underlying?: string): number | null {
   if (chainLot !== null && contractLot !== null && chainLot !== contractLot) return null;
-  return chainLot ?? contractLot ?? null;
+  const provider = chainLot ?? contractLot;
+  if (provider !== null) return provider;
+  return underlying ? indexLotSizeFromName(underlying) : null;
 }
 
 function normalizeSide(side: Raw): Quote {
@@ -791,7 +795,7 @@ export function upstoxProvider(token: string, now = () => new Date()): MarketDat
           7,
           chosen,
         );
-        const resolvedLotSize = resolveLotSize(norm.lotSize ?? null, contractLotSize ?? null);
+        const resolvedLotSize = resolveLotSize(norm.lotSize ?? null, contractLotSize ?? null, index);
         const maxVerifiedLtt = (() => {
           const verifiedLtts = verified.rows
             .flatMap((r) => [r.call.lastTradeTime, r.put.lastTradeTime])

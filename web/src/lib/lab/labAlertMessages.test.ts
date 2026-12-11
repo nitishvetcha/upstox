@@ -127,3 +127,16 @@ describe("exec entry alert rationale line", () => {
     assert.ok(text.includes("Rationale: A+ setup · trend n/a · RVOL n/a · DTE 3 · spread 0.84% · quote 1.2s (Prime fill) · post-tax R:R 1.94"), text);
   });
 });
+
+describe("entry alert quantity for SENSEX", () => {
+  it("shows the trade's 20-unit lot", async () => {
+    const { renderEntryAlert } = await import("./labAlertMessages.ts");
+    const text = renderEntryAlert({
+      tradeId: "sx2", lane: "exec-v1.2", symbol: "SENSEX", strike: 84000, optionType: "CE", expiry: "2026-12-18", side: "BUY",
+      qty: 20, lots: 1, entryPrice: 100, fillSide: "ask", spreadPct: 0.8, quoteAgeS: 1, premiumStop: 80, premiumStopPct: 20,
+      underlyingLevel: null, t1: 140, t1R: 2, t2: 160, t2R: 3, beFloor: null, setupReason: null, rvol: null,
+      grade: "A+", fillGrade: "Prime", maxEntry: 110, ltp: 100, capital1Lot: 2000, netT1: 800,
+    } as Parameters<typeof renderEntryAlert>[0]);
+    assert.ok(text.includes("Qty: 20 (1 lot)"), text);
+  });
+});

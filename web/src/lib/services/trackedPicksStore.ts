@@ -11,6 +11,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fetchById, mirrorById } from "./durableState.ts";
 import { istMinutes, istToday } from "../time.ts";
+import { resolveIndexLot } from "./indexLotSizes.ts";
 
 // Session ends per asset. MCX picks run to the evening close; NSE index options close intraday at 15:15.
 const MCX_UNDERLYINGS = new Set(["GOLDM", "GOLD", "GOLDMINI", "GOLDPETAL", "SILVERM", "SILVER", "SILVERMIC", "CRUDEOIL", "CRUDEOILM", "NATURALGAS", "NATGASMINI"]);
@@ -23,17 +24,14 @@ export const isMcxUnderlying = (underlying: string) => MCX_UNDERLYINGS.has(under
 export const isPositionalStrategy = (strategyType?: string) => /runner|swing|positional/i.test(strategyType ?? "");
 
 // Contract multiplier when the alert carries no lot size. MCX values are quote units per contract (GOLDM 100g quoted per 10g).
+// Shared index table (services/indexLotSizes.ts). Only a dated revision in the table itself changes these values.
 export function defaultLotSize(underlying: string, now: Date = new Date()): number {
   const u = underlying.trim().toUpperCase();
   if (u === "GOLDM") return 10;
   if (u === "SILVERM") return 5;
   if (u === "CRUDEOIL") return 100;
   if (u === "NATURALGAS") return 1250;
-  if (u === "BANKNIFTY") return 30;
-  if (u === "FINNIFTY") return 60;
-  if (u === "MIDCPNIFTY") return 120;
-  if (u === "SENSEX") return istToday(now) >= "2027-01-01" ? 25 : 20;
-  return 65; // NIFTY and any other underlying without a listed multiplier
+  return resolveIndexLot(null, u, now) ?? 65; // NIFTY and any other underlying without a listed multiplier
 }
 
 export type RiskAdvice = "HOLD" | "TRAIL_STOP" | "WARNING" | "CUT" | "SQUARE_OFF";

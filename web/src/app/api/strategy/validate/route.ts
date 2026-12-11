@@ -11,6 +11,7 @@ import { normalizeCandles, mergeCandles } from "@/lib/services/candles";
 import { getTradingViewSymbol, getTradingViewChartUrl } from "@/lib/tradingView";
 import { dataRoot } from "@/lib/dataRoot";
 import type { Candle } from "@/lib/types";
+import { indexLotSizeFromName } from "../../../../lib/services/indexLotSizes.ts";
 
 // Standard instruments lookup
 const INSTRUMENT_MAP: Record<string, { key: string; name: string }> = {
@@ -162,7 +163,7 @@ export async function GET(req: Request) {
   // Stage 3: Run Empirical Options & Walk-Forward Validation
   const empiricalReport = runEmpiricalOptionsValidation(candles, {
     symbol: matched.name,
-    lotSize: matched.name.toLowerCase().includes("bank") ? 30 : 75,
+    lotSize: indexLotSizeFromName(matched.name) ?? 65,
     optionDelta: 0.5,
     slippagePct: 0.005,
     executionMode,

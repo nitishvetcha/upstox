@@ -6,6 +6,7 @@
 import { actionVerdict, realMoneyEligibility, type VerdictLane } from "../recommendations/actionVerdict.ts";
 import { gradeCandidate } from "../recommendations/grade.ts";
 import { rationaleLine, tradingDaysUntil } from "../recommendations/rationale.ts";
+import { resolveIndexLot } from "./indexLotSizes.ts";
 import type { PaperOpportunity } from "./paperOpportunityStore.ts";
 import type { ContractOpportunity, OpportunityGrade } from "../engine/opportunityEngine.ts";
 import { getTradingViewChartUrl } from "../tradingView.ts";
@@ -463,7 +464,7 @@ export async function notifyOpportunitySignal(
   const t1 = item.target1;
   const t2 = item.target2;
   const rr = "rr" in item ? item.rr : ("rrTarget1" in item ? item.rrTarget1 : 1.5);
-  const lotSize = context?.lotSize || 65;
+  const lotSize = resolveIndexLot(context?.lotSize, underlying) ?? 65;
   const riskPerUnit = Math.max(Math.abs(entry - stop), 0.01);
   const riskPerLot = Math.round(riskPerUnit * lotSize);
   const capitalPerLot = Math.round(entry * lotSize);
@@ -478,7 +479,7 @@ export async function notifyOpportunitySignal(
   const tgChartUrl = escapeTelegramHtml(getTradingViewChartUrl(underlying, "15"));
 
   // 1. Telegram HTML format. Money is per 1 lot after the charge schedule. An unknown lot size shows a dash, never a guess.
-  const knownLot = context?.lotSize && context.lotSize > 0 ? context.lotSize : null;
+  const knownLot = resolveIndexLot(context?.lotSize, underlying);
   const money = labCardMoney({ entry, stop, target1: t1, lotSize: knownLot });
   const fmtRs = (n: number | null) => (n === null ? "—" : signedRupees(n));
   const maxEntryText = money.maxEntry === null ? "—" : `₹${money.maxEntry.toFixed(1)}`;

@@ -294,7 +294,25 @@ These rules apply only to a green or blue real-money verdict, which carries the 
 - **You place it.** The app places no broker orders. Every order is your manual action on Upstox.
 - **Blocked by the daily breaker.** A daily loss lockout (₹5,000 or −2R on the day) or an unknown breaker status turns the verdict red. Do not place an order then.
 - **Alert channel down.** While the app reports `ALERT_CHANNEL_DOWN`, its manual entry routes refuse new entries. Hold your own orders too until it recovers.
-- **Lot size check.** Max entry uses the lot the provider supplied on the contract when the app has it. Otherwise it uses the NSE 2026 lot sizes: NIFTY 65, BANKNIFTY 30, FINNIFTY 60. Check the contract size on Upstox before a calibration day (section 7, gap 14).
+- **Lot size check.** Max entry uses the lot the provider supplied on the contract whenever it is present and positive. Only when the provider omits it does the app use the table in section 3.2. Check the contract size on Upstox before a calibration day (section 7, gap 14).
+
+### 3.2 Index lot sizes (active 2026 table)
+
+One table drives every live fallback: `src/lib/services/indexLotSizes.ts`. Scan, opportunities, the collector, the tracked-picks calculator and every Telegram builder read it.
+
+| Index | Lot (units) | Used when the provider omits the lot |
+|---|---|---|
+| NIFTY | 65 | yes |
+| BANKNIFTY | 30 | yes |
+| FINNIFTY | 60 | yes |
+| MIDCPNIFTY | 120 | yes |
+| SENSEX | 20 | yes (25 from 2027-01-01, dated in the same file) |
+| BANKEX | 30 | yes |
+
+- The provider's lot always wins when it is positive, so a SENSEX alert shows the lot Upstox sends.
+- If the provider's two sources disagree, the lot is unknown and nothing is sized. The table never overrides a disagreement.
+- An index that is not in the table has no lot: no Max entry, no BUY.
+- The historical lot schedule used for backtests (`research/indexCalendars.ts`) is not used for live sizing.
 
 ---
 
@@ -413,7 +431,7 @@ These are differences between the design notes and the code as of `89c5dbcc`. Ea
 11. **The VIX gate fails open** when the quote is unavailable (section 6). This conflicts with the project's fail-closed rule and needs a decision.
 12. **Manual entries respect the exec-v1.2 pause gate** (commit `7d184ed8`). While the alert channel is down, the manual entry routes refuse new entries.
 13. **Monday E2E checks still open:** `TIME_STOP` fires on fresh ATR; `TIME_EXIT_45M` appears only on real feed gaps; `entry_quote_age_ms` is non-null in the ledger; the Telegram pause guard works; the bot depth file is written when the bot runs; a live LTP and a Max entry show on a `/scan` card during market hours.
-14. **Fallback lot sizes can be stale.** Max entry on `/scan` prefers the provider's lot stored on each opportunity. Records made before that was stored fall back to the constants NIFTY 65, BANKNIFTY 30 and FINNIFTY 60 (`CALIBRATION_LOT_SIZE`, from NSE circular NSE/FAOP/70616). Verify the contract size on Upstox before relying on a Max entry from an older record.
+14. **Fallback lot sizes can be stale.** Max entry on `/scan` prefers the provider's lot stored on each opportunity. Records made before that was stored fall back to the shared table in section 3.2 (`indexLotSizes.ts`, from NSE circular NSE/FAOP/70616 for NIFTY, BANKNIFTY and FINNIFTY). Verify the contract size on Upstox before relying on a Max entry from an older record.
 15. **No connected Upstox session, no live LTP.** Every `/scan` card then waits, and a notice says why.
 16. **Discord is not filtered by the verdict.** Grade B and C signals still go to Discord.
 17. **Signals with no quote time or spread grade Rejected, and are not sent to Telegram.** Some live chains carry no last-trade time, so their signal alerts are held back. Check how often this happens before the calibration week.

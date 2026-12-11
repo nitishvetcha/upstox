@@ -166,3 +166,17 @@ describe("exec-v1.2 entry verdict", () => {
     assert.equal(a.capital1Lot, 10687.5);
   });
 });
+
+describe("entry alert sizing uses the trade's own lot (SENSEX 20)", () => {
+  it("Qty and 1-lot capital follow the trade's quantity", async () => {
+    const { entryAlertFor } = await import("./execTradeAlerts.ts");
+    const trade = {
+      id: "sx1", status: "OPEN", index: "SENSEX", instrumentType: "OPTION", expiry: "2026-12-18", quantity: 20, lots: 1, lotSize: 20,
+      entryPrice: 100, stopLoss: 80, target1: 140, target2: 160, entrySpreadPct: 0.8, entryQuoteAgeMs: 1000,
+      legs: [{ side: "BUY", type: "CE", strike: 84000, entryLtp: 100, entryFillPrice: 100 }],
+    } as unknown as Parameters<typeof entryAlertFor>[0];
+    const alert = entryAlertFor(trade, { grade: "A+" });
+    assert.equal(alert.qty, 20);
+    assert.equal(alert.capital1Lot, 2000, "entry 100 × 20 units");
+  });
+});

@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { defaultLotSize } from "./savedPickUtils.ts";
 
 test("defaultLotSize correctly identifies exchange standard multipliers", () => {
-  assert.equal(defaultLotSize("NIFTY 2026-11-23 25650 CE", "INDEX_OPTION"), 75);
-  assert.equal(defaultLotSize("BANKNIFTY 2026-11-27 52000 PE", "INDEX_OPTION"), 15);
-  assert.equal(defaultLotSize("FINNIFTY 2026-11-25 24000 CE", "INDEX_OPTION"), 25);
-  assert.equal(defaultLotSize("MIDCPNIFTY 2026-11-24 13000 CE", "INDEX_OPTION"), 50);
-  assert.equal(defaultLotSize("SENSEX 2026-11-28 84000 CE", "INDEX_OPTION"), 10);
-  assert.equal(defaultLotSize("BANKEX 2026-11-28 58000 CE", "INDEX_OPTION"), 15);
+  assert.equal(defaultLotSize("NIFTY 2026-11-23 25650 CE", "INDEX_OPTION"), 65);
+  assert.equal(defaultLotSize("BANKNIFTY 2026-11-27 52000 PE", "INDEX_OPTION"), 30);
+  assert.equal(defaultLotSize("FINNIFTY 2026-11-25 24000 CE", "INDEX_OPTION"), 60);
+  assert.equal(defaultLotSize("MIDCPNIFTY 2026-11-24 13000 CE", "INDEX_OPTION"), 120);
+  assert.equal(defaultLotSize("SENSEX 2026-11-28 84000 CE", "INDEX_OPTION"), 20);
+  assert.equal(defaultLotSize("BANKEX 2026-11-28 58000 CE", "INDEX_OPTION"), 30);
   assert.equal(defaultLotSize("EICHERMOT", "STOCK"), 1);
 });
 

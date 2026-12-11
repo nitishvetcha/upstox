@@ -245,6 +245,37 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
     }
   });
 
+  it("the Telegram signal sizes SENSEX at 20 with no provider lot, and at the provider's lot when given", async () => {
+    clearAlertCache();
+    process.env.NOTIFICATION_ENABLED = "true";
+    process.env.NOTIFICATION_MIN_GRADE = "A";
+    process.env.NOTIFICATION_ALLOWED_UNDERLYINGS = "NIFTY,SENSEX";
+    process.env.TELEGRAM_BOT_TOKEN = "mock_bot_token";
+    process.env.TELEGRAM_CHAT_ID = "123456";
+    let sentBody = "";
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      sentBody = String(init?.body ?? "");
+      return { ok: true, status: 200, json: async () => ({ ok: true }), text: async () => "" } as Response;
+    }) as typeof fetch;
+    try {
+      const opp = createDummyOpportunity({ id: "sensex-lot-1", grade: "A", underlying: "SENSEX" });
+      await notifyOpportunitySignal(opp, { verifiedChain: true, signalAt: new Date().toISOString() });
+      assert.ok(sentBody.includes("1 lot = 20 qty"), "no provider lot: the shared table's SENSEX 20");
+      assert.ok(!sentBody.includes("1 lot = 25 qty"), "never the 25 that the table no longer uses in 2026");
+      clearAlertCache();
+      await notifyOpportunitySignal(createDummyOpportunity({ id: "sensex-lot-2", grade: "A", underlying: "SENSEX" }), { verifiedChain: true, lotSize: 25, signalAt: new Date().toISOString() });
+      assert.ok(sentBody.includes("1 lot = 25 qty"), "a positive provider lot wins");
+    } finally {
+      globalThis.fetch = originalFetch;
+      delete process.env.NOTIFICATION_ENABLED;
+      delete process.env.NOTIFICATION_MIN_GRADE;
+      delete process.env.NOTIFICATION_ALLOWED_UNDERLYINGS;
+      delete process.env.TELEGRAM_BOT_TOKEN;
+      delete process.env.TELEGRAM_CHAT_ID;
+    }
+  });
+
   it("prefixes sendSwingPickAlert as research only, with post-tax nets, quote status and the gap guard", async () => {
     process.env.TELEGRAM_BOT_TOKEN = "mock_bot_token";
     process.env.TELEGRAM_CHAT_ID = "123456";
@@ -474,6 +505,7 @@ describe("Telegram formatters: gates, lanes and claim release", () => {
     clearAlertCache();
     process.env.NOTIFICATION_ENABLED = "true";
     process.env.NOTIFICATION_MIN_GRADE = "A";
+    process.env.NOTIFICATION_ALLOWED_UNDERLYINGS = "NIFTY,SENSEX";
     process.env.TELEGRAM_BOT_TOKEN = "mock_bot_token";
     process.env.TELEGRAM_CHAT_ID = "123456";
   });

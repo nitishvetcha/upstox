@@ -5,14 +5,11 @@ import { EXEC_V1_2_FILTER_VERSION } from "../services/executionFilters.ts";
 import type { LiveQuote } from "../services/liveOptionLtp.ts";
 import { istDay } from "../paperMath.ts";
 import type { RawCandidate } from "./candidates.ts";
+import { resolveIndexLot } from "../services/indexLotSizes.ts";
 
 // TODO: after Commit 3g lands, live DB rows will populate entry_spread_pct and entry_quote_age_ms.
 // Until then, all rows grade Rejected/MISSING_TELEMETRY.
 
-// Fallback lot sizes for records stored before the provider's lot was kept. NSE circular NSE/FAOP/70616 (2026 contracts):
-// NIFTY 65, BANKNIFTY 30, FINNIFTY 60. The provider's lot on the stored opportunity wins whenever it is present.
-// Real-money indexes only: any other underlying has no lot, so no Max Entry and no BUY.
-export const CALIBRATION_LOT_SIZE: Readonly<Record<string, number>> = { NIFTY: 65, BANKNIFTY: 30, FINNIFTY: 60 };
 
 export interface CandidateRow {
   id: string;
@@ -47,7 +44,8 @@ function storedOf(raw: string | null | undefined): { instrumentKey: string | nul
 // Pure: maps a row to the candidate shape. Null telemetry stays null so the grader fails closed.
 export function candidateFromRow(row: CandidateRow): RawCandidate {
   const stored = storedOf(row.raw_json);
-  const lotSize = stored.lotSize ?? CALIBRATION_LOT_SIZE[row.underlying.toUpperCase()] ?? null;
+  // The provider's lot on the stored opportunity wins; the shared table only fills a record stored without one.
+  const lotSize = resolveIndexLot(stored.lotSize, row.underlying);
   return {
     id: row.id,
     symbol: row.underlying,

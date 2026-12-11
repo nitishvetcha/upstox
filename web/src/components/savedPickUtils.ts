@@ -1,3 +1,5 @@
+import { indexLotSizeFromName } from "../lib/services/indexLotSizes.ts";
+
 export interface CalculatorPick {
   id: string;
   instrument: string;
@@ -11,14 +13,8 @@ export interface CalculatorPick {
   livePrice?: number | null;
 }
 
+// Shared index table (services/indexLotSizes.ts). Non-index instruments keep 1.
 export function defaultLotSize(instrument: string, instrumentType: string): number {
   if (instrumentType === "STOCK") return 1;
-  const upper = instrument.toUpperCase();
-  if (upper.includes("BANKNIFTY") || upper.includes("BANK NIFTY")) return 15;
-  if (upper.includes("FINNIFTY") || upper.includes("FIN NIFTY")) return 25;
-  if (upper.includes("MIDCPNIFTY") || upper.includes("MIDCAP")) return 50;
-  if (upper.includes("SENSEX")) return 10;
-  if (upper.includes("BANKEX")) return 15;
-  if (upper.includes("NIFTY")) return 75;
-  return 1;
+  return indexLotSizeFromName(instrument) ?? 1;
 }

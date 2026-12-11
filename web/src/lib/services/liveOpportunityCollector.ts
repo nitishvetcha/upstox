@@ -27,7 +27,7 @@ import {
   type OptionsOpportunityResult,
 } from "../engine/opportunityEngine.ts";
 import { COMMODITIES, isCommodityId } from "./instrumentRegistry.ts";
-import { CALIBRATION_LOT_SIZE } from "../recommendations/liveCandidates.ts";
+import { resolveIndexLot } from "./indexLotSizes.ts";
 import type { StockOpportunityResult } from "../engine/stockOpportunityEngine.ts";
 import { commodityMarketStatus, tradeFreshnessOf } from "../time.ts";
 import { pruneRunFiles } from "./runLogRetention.ts";
@@ -146,13 +146,11 @@ export function hasRequiredLiveQuality(dq: Record<string, string>): boolean {
   return true;
 }
 
-function lotSizeForLabel(label: string, rLotSize?: number | null): number {
-  if (typeof rLotSize === "number" && Number.isFinite(rLotSize) && rLotSize > 0) return rLotSize;
+// Provider lot first, then commodity table, then the shared index table. Unknown non-index labels keep the legacy 65.
+export function lotSizeForLabel(label: string, rLotSize?: number | null): number {
   const id = label.trim().toLowerCase();
-  if (isCommodityId(id)) return COMMODITIES[id].lotSize;
-  if (label === "SENSEX") return 20;
-  // Same fallback table as /scan (CALIBRATION_LOT_SIZE): NIFTY 65, BANKNIFTY 30, FINNIFTY 60. Anything else: 65.
-  return CALIBRATION_LOT_SIZE[label.toUpperCase()] ?? 65;
+  if (!(typeof rLotSize === "number" && Number.isFinite(rLotSize) && rLotSize > 0) && isCommodityId(id)) return COMMODITIES[id].lotSize;
+  return resolveIndexLot(rLotSize, label) ?? 65;
 }
 
 function isMultiLegCandidate(c: ContractOpportunity): boolean {

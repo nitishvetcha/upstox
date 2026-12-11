@@ -47,3 +47,21 @@ test("a valid positive lot size on the contract is carried through", () => {
   assert.equal(r.lotSize, 75);
   assert.equal(r.contracts[0]?.lotSize, 75);
 });
+
+// Index fallback: the shared table fills only when neither provider source supplies a lot.
+test("neither provider lot, SENSEX → the table's 20", () => {
+  assert.equal(resolveLotSize(null, null, "SENSEX"), 20);
+});
+
+test("neither provider lot, NIFTY 50 / BANKNIFTY → 65 / 30", () => {
+  assert.equal(resolveLotSize(null, null, "NIFTY 50"), 65);
+  assert.equal(resolveLotSize(null, null, "BANKNIFTY"), 30);
+});
+
+test("a provider lot (25 for SENSEX) wins over the table", () => {
+  assert.equal(resolveLotSize(25, null, "SENSEX"), 25);
+});
+
+test("the sources disagree → still null, the table never masks a conflict", () => {
+  assert.equal(resolveLotSize(50, 25, "SENSEX"), null);
+});

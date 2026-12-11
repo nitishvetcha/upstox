@@ -224,3 +224,9 @@ describe("trackedPicksStore", () => {
     assert.equal(listTrackedPicks(true).length, 2);
   });
 });
+
+describe("defaultLotSize: BANKEX and the shared table", () => {
+  it("BANKEX is 30 (was 65 through the NIFTY default)", () => {
+    assert.equal(defaultLotSize("BANKEX", new Date("2026-12-11T05:00:00.000Z")), 30);
+  });
+});
