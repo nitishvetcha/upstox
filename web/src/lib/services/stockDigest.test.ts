@@ -1,0 +1,119 @@
+// The 15:40 stock digest: the window, the once-a-day claim, the message body and the failed-send retry.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildStockDigest, inStockDigestWindow, runStockDigest, MAX_PICKS, RESEARCH_BADGE,
+  DIGEST_START_MIN, type HeldAction,
+} from "./stockDigest.ts";
+import { clearAlertCache } from "./notificationService.ts";
+import { screenStock, type ScreenerStock } from "./marketScreener.ts";
+
+const series = (perDay: number, n = 400, start = 100) =>
+  Array.from({ length: n }, (_, i) => start * (1 + perDay) ** i * (1 + 0.012 * Math.sin(i * 1.7)));
+
+function breakoutStock(symbol: string): ScreenerStock {
+  const closes = series(0.001);
+  closes[closes.length - 1] = Math.max(...closes) * 1.05;
+  return {
+    symbol, closes, volumes: closes.map(() => 100_000),
+    ltp: closes[closes.length - 1]!, ema200: 90, atr: 3,
+    pe: 18, sectorPe: 25, pb: 2, sectorPb: 3, roePct: 22, debtToEquity: 0.2, pledgePct: 0,
+  };
+}
+
+// 2026-12-14 is a Monday. 15:40 IST is 10:10 UTC.
+const at = (hhmmUtc: string) => new Date(`2026-12-14T${hhmmUtc}:00.000Z`);
+
+describe("inStockDigestWindow", () => {
+  it("is open from 15:40 to 15:55 IST on a trading day", () => {
+    assert.equal(inStockDigestWindow(at("10:10")), true, "15:40 IST");
+    assert.equal(inStockDigestWindow(at("10:24")), true, "15:54 IST");
+  });
+
+  it("is shut before 15:40, at 15:55 and on a Sunday", () => {
+    assert.equal(inStockDigestWindow(at("10:09")), false, "15:39 IST");
+    assert.equal(inStockDigestWindow(at("10:25")), false, "15:55 IST");
+    assert.equal(inStockDigestWindow(new Date("2026-12-13T10:10:00.000Z")), false, "Sunday");
+  });
+
+  it("starts at 15:40 IST", () => {
+    assert.equal(DIGEST_START_MIN, 15 * 60 + 40);
+  });
+});
+
+describe("buildStockDigest", () => {
+  const picks = [screenStock(breakoutStock("TATASTEEL"))];
+
+  it("carries the research badge, the horizon tag, the stop and the net return", () => {
+    const text = buildStockDigest({ day: "2026-12-14", picks, heldActions: [], scanned: 30, universe: 258 });
+    assert.ok(text.includes(RESEARCH_BADGE), "the research-only badge is on the message");
+    assert.match(text, /Horizon: 15–30 Days \(Positional Swing\)/);
+    assert.match(text, /SL ₹[\d.]+ \(2\.5× ATR\)/);
+    assert.match(text, /15–30d target ₹[\d.]+/);
+    assert.match(text, /Net after 2026 delivery charges:/);
+    assert.match(text, /Screened 30 of 258 NSE universe names/);
+  });
+
+  it("says so plainly when nothing triggered and nothing is held", () => {
+    const text = buildStockDigest({ day: "2026-12-14", picks: [], heldActions: [], scanned: 30, universe: 258 });
+    assert.match(text, /none today/);
+    assert.match(text, /none — no holding downgraded/);
+  });
+
+  it("lists held downgrades and earnings cautions", () => {
+    const held: HeldAction[] = [
+      { symbol: "ITC", rating: "TRIM", reason: "below EMA200 with valuation above the sector median" },
+      { symbol: "INFY", rating: "WATCH", reason: "corporate event within 3 trading sessions" },
+    ];
+    const text = buildStockDigest({ day: "2026-12-14", picks: [], heldActions: held, scanned: 30, universe: 258 });
+    assert.match(text, /ITC<\/b> → 🔴 AVOID \/ EXIT/);
+    assert.match(text, /INFY<\/b> → 🟡 HOLD \/ WATCH/);
+  });
+
+  it("never lists more than the pick cap", () => {
+    const many = Array.from({ length: MAX_PICKS + 3 }, (_, i) => screenStock(breakoutStock(`S${i}`)));
+    const text = buildStockDigest({ day: "2026-12-14", picks: many, heldActions: [], scanned: 30, universe: 258 });
+    // Count the pick header lines; "QVM n/100" also appears inside each rationale.
+    assert.equal([...text.matchAll(/• <b>S\d+<\/b> · QVM/g)].length, MAX_PICKS);
+  });
+});
+
+describe("runStockDigest", () => {
+  const deps = (sent: string[], ok = true) => ({
+    rows: async () => [screenStock(breakoutStock("TATASTEEL"))],
+    heldActions: async () => [],
+    coverage: () => ({ scanned: 30, universe: 258 }),
+    send: async (t: string) => { if (ok) sent.push(t); return ok; },
+  });
+
+  it("sends once per trading day and never twice", async () => {
+    clearAlertCache();
+    const sent: string[] = [];
+    assert.equal(await runStockDigest(at("10:10"), deps(sent)), true);
+    assert.equal(await runStockDigest(at("10:12"), deps(sent)), false, "the day is already claimed");
+    assert.equal(sent.length, 1);
+  });
+
+  it("sends nothing outside the window", async () => {
+    clearAlertCache();
+    const sent: string[] = [];
+    assert.equal(await runStockDigest(at("09:00"), deps(sent)), false);
+    assert.equal(sent.length, 0);
+  });
+
+  it("releases the claim when the send fails, so the next tick retries", async () => {
+    clearAlertCache();
+    const sent: string[] = [];
+    assert.equal(await runStockDigest(at("10:10"), deps(sent, false)), false);
+    assert.equal(await runStockDigest(at("10:11"), deps(sent)), true, "the retry goes through");
+    assert.equal(sent.length, 1);
+  });
+
+  it("only promotes digest-worthy rows", async () => {
+    clearAlertCache();
+    const sent: string[] = [];
+    const weak: ScreenerStock = { ...breakoutStock("WEAK"), closes: series(-0.0015), pledgePct: 40 };
+    await runStockDigest(at("10:10"), { ...deps(sent), rows: async () => [screenStock(weak)] });
+    assert.match(sent[0]!, /none today/, "an AVOID row never reaches the digest");
+  });
+});
