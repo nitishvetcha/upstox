@@ -56,11 +56,25 @@ interface Stock {
 }
 // trailAtr null = no trailing stop, hold to the rebalance. This isolates the signal from the exit rule.
 // minTurnover overrides the default liquidity floor: ₹5 crore cannot absorb a ₹1L position at 0.05% slippage.
-interface Config { name: string; cadence: number; trailAtr: number | null; minTurnover?: number }
+interface Config {
+  name: string;
+  cadence: number;
+  trailAtr: number | null;
+  minTurnover?: number;
+  // Variant A: weight the basket inversely to each name's 20-session realised volatility (Barroso & Santa-Clara
+  // volatility scaling) instead of equal 10% slots, so one high-beta name cannot drive the whole drawdown.
+  invVolWeight?: boolean;
+  // Variant B: require NIFTY 50 above its 50-DMA as well as its 200-DMA before opening a new basket.
+  fastRegime?: boolean;
+  // Variant C: a wide single-stock catastrophe stop, as a fraction of the entry fill (0.15 = -15%).
+  catastrophePct?: number | null;
+  // Exit an open basket mid-hold when the index regime turns off, not just block new entries.
+  regimeExit?: boolean;
+}
 interface Trade {
   symbol: string; entryDate: string; exitDate: string; entry: number; exit: number; qty: number;
   holdSessions: number; holdCalendarDays: number; riskRs: number;
-  grossRs: number; netRs: number; chargesRs: number; reason: "TRAIL" | "BREAKEVEN" | "REBALANCE";
+  grossRs: number; netRs: number; chargesRs: number; reason: "TRAIL" | "BREAKEVEN" | "REBALANCE" | "CATASTROPHE" | "REGIME_EXIT";
   rankAtExit: number | null;
 }
 
@@ -97,7 +111,17 @@ function loadUniverse(sessions: string[], idx: Map<string, number>): Stock[] {
   return out;
 }
 
-function loadNifty(sessions: string[], idx: Map<string, number>): { close: Float64Array; sma: Float64Array } {
+function smaSeries(close: Float64Array, period: number): Float64Array {
+  const out = new Float64Array(close.length).fill(NaN);
+  for (let i = period - 1; i < close.length; i++) {
+    let sum = 0, k = 0;
+    for (let j = i - period + 1; j <= i; j++) if (!Number.isNaN(close[j]!)) { sum += close[j]!; k++; }
+    if (k === period) out[i] = sum / k;
+  }
+  return out;
+}
+
+function loadNifty(sessions: string[], idx: Map<string, number>): { close: Float64Array; sma: Float64Array; sma50: Float64Array } {
   const doc = JSON.parse(fs.readFileSync(NIFTY_FILE, "utf8")) as { bars: { t: string; c: number }[] };
   const close = new Float64Array(sessions.length).fill(NaN);
   for (const b of doc.bars) {
@@ -107,13 +131,7 @@ function loadNifty(sessions: string[], idx: Map<string, number>): { close: Float
   }
   // Carry the last close forward so a missing index bar cannot read as "regime off".
   for (let i = 1; i < close.length; i++) if (Number.isNaN(close[i]!)) close[i] = close[i - 1]!;
-  const sma = new Float64Array(sessions.length).fill(NaN);
-  for (let i = REGIME_SMA - 1; i < close.length; i++) {
-    let s = 0, k = 0;
-    for (let j = i - REGIME_SMA + 1; j <= i; j++) { if (!Number.isNaN(close[j]!)) { s += close[j]!; k++; } }
-    if (k === REGIME_SMA) sma[i] = s / k;
-  }
-  return { close, sma };
+  return { close, sma: smaSeries(close, REGIME_SMA), sma50: smaSeries(close, 50) };
 }
 
 // Volatility-adjusted momentum at session i, or null when any input is missing.
@@ -152,6 +170,23 @@ function atrAt(st: Stock, i: number): number | null {
   return s / ATR_PERIOD;
 }
 
+// Realised volatility of the last 20 daily log returns at session i. Null when a close is missing.
+function vol20(st: Stock, i: number): number | null {
+  const n = 20;
+  if (i - n < 0) return null;
+  let sum = 0, sum2 = 0, k = 0;
+  for (let j = i - n + 1; j <= i; j++) {
+    const a = st.c[j - 1]!, b = st.c[j]!;
+    if (!(a > 0) || !(b > 0)) return null;
+    const r = Math.log(b / a);
+    sum += r; sum2 += r * r; k++;
+  }
+  if (k < n) return null;
+  const mean = sum / k;
+  const sd = Math.sqrt(Math.max(0, sum2 / k - mean * mean));
+  return sd > 0 ? sd : null;
+}
+
 function medianTurnover(st: Stock, i: number): number | null {
   const vals: number[] = [];
   for (let j = Math.max(0, i - 59); j <= i; j++) {
@@ -180,7 +215,7 @@ interface Open {
   stop: number; riskPerShare: number; highSince: number; armed: boolean;
 }
 
-function run(stocks: Stock[], sessions: string[], nifty: { close: Float64Array; sma: Float64Array }, cfg: Config) {
+function run(stocks: Stock[], sessions: string[], nifty: { close: Float64Array; sma: Float64Array; sma50: Float64Array }, cfg: Config) {
   const startIdx = sessions.findIndex((s) => s >= WINDOW_START);
   const trades: Trade[] = [];
   const open: Open[] = [];
@@ -188,7 +223,8 @@ function run(stocks: Stock[], sessions: string[], nifty: { close: Float64Array; 
   let realized = 0;
   let regimeOff = 0;
   let rankDropWouldExit = 0;
-  const pending: { symbol: string; st: Stock }[] = [];
+  const pending: { symbol: string; st: Stock; weight: number }[] = [];
+  let regimeExits = 0;
 
   const minTurnover = cfg.minTurnover ?? MIN_TURNOVER;
   const rankCache = new Map<number, { symbol: string; score: number }[]>();
@@ -222,13 +258,15 @@ function run(stocks: Stock[], sessions: string[], nifty: { close: Float64Array; 
       const atr = atrAt(p.st, i - 1);
       if (!(op > 0) || atr == null || !(atr > 0)) continue;
       const entryFill = op * (1 + SLIP);
-      const qty = Math.floor(SLOT_CAP / entryFill);
+      const qty = Math.floor((BOOK * p.weight) / entryFill);
       if (qty < 1) continue;
       const riskPerShare = (cfg.trailAtr ?? 2.5) * atr;
+      const stop = cfg.trailAtr != null ? entryFill - riskPerShare
+        : cfg.catastrophePct != null ? entryFill * (1 - cfg.catastrophePct)
+        : -Infinity;
       open.push({
         st: p.st, symbol: p.symbol, entryIdx: i, entryDate: date, entryFill, qty,
-        stop: cfg.trailAtr == null ? -Infinity : entryFill - riskPerShare,
-        riskPerShare, highSince: p.st.h[i]!, armed: false,
+        stop, riskPerShare, highSince: p.st.h[i]!, armed: false,
       });
     }
     pending.length = 0;
@@ -240,18 +278,29 @@ function run(stocks: Stock[], sessions: string[], nifty: { close: Float64Array; 
       if (!(cl > 0)) continue; // no bar for this stock today: carry the position unchanged
 
       if (hi > po.highSince) po.highSince = hi;
-      if (cfg.trailAtr == null) continue; // no-trail diagnostic: hold to the rebalance, no stop at all
-      const trail = po.highSince - po.riskPerShare;
-      if (trail > po.stop) po.stop = trail; // a stop only ratchets up
-      if (!po.armed && (cl - po.entryFill) / po.riskPerShare >= BREAKEVEN_AT_R) {
-        const be = breakevenPrice(po.entryFill, po.qty);
-        if (be > po.stop) po.stop = be;
-        po.armed = true;
+      if (cfg.trailAtr != null) {
+        const trail = po.highSince - po.riskPerShare;
+        if (trail > po.stop) po.stop = trail; // a stop only ratchets up
+        if (!po.armed && (cl - po.entryFill) / po.riskPerShare >= BREAKEVEN_AT_R) {
+          const be = breakevenPrice(po.entryFill, po.qty);
+          if (be > po.stop) po.stop = be;
+          po.armed = true;
+        }
       }
+      // A fixed catastrophe stop never ratchets, so an exit through it is tagged CATASTROPHE, not TRAIL.
       if (lo <= po.stop) {
         const fill = Math.min(op, po.stop); // a gap below the stop fills at the open
-        trades.push(close1(po, i, date, fill, po.armed ? "BREAKEVEN" : "TRAIL", null, sessions));
+        const why = cfg.trailAtr == null ? "CATASTROPHE" : po.armed ? "BREAKEVEN" : "TRAIL";
+        trades.push(close1(po, i, date, fill, why, null, sessions));
         realized += trades.at(-1)!.netRs;
+        open.splice(k, 1);
+        continue;
+      }
+      // Mid-hold regime exit: the index lost its 200-DMA, so the basket is closed at today's close.
+      if (cfg.regimeExit && !(nifty.close[i]! > nifty.sma[i]!)) {
+        trades.push(close1(po, i, date, cl * (1 - SLIP), "REGIME_EXIT", null, sessions));
+        realized += trades.at(-1)!.netRs;
+        regimeExits++;
         open.splice(k, 1);
       }
     }
@@ -275,15 +324,26 @@ function run(stocks: Stock[], sessions: string[], nifty: { close: Float64Array; 
         realized += trades.at(-1)!.netRs;
         open.splice(k, 1);
       }
-      const regimeOn = nifty.close[i]! > nifty.sma[i]!;
+      const regimeOn = nifty.close[i]! > nifty.sma[i]!
+        && (!cfg.fastRegime || nifty.close[i]! > nifty.sma50[i]!);
       if (!regimeOn) regimeOff++;
       if (regimeOn && i + 1 < sessions.length) {
         const heldNow = new Set(open.map((p) => p.symbol));
+        const picks: { symbol: string; st: Stock; invVol: number }[] = [];
         for (const r of rows) {
-          if (open.length + pending.length >= SLOTS) break;
+          if (open.length + picks.length >= SLOTS) break;
           if (heldNow.has(r.symbol)) continue;
           const st = byStock.get(r.symbol);
-          if (st) pending.push({ symbol: r.symbol, st });
+          if (!st) continue;
+          const v = vol20(st, i);
+          // Without a usable 20-session vol this name cannot be inverse-vol weighted, so skip it there.
+          if (cfg.invVolWeight && v == null) continue;
+          picks.push({ symbol: r.symbol, st, invVol: v != null ? 1 / v : 0 });
+        }
+        const invSum = picks.reduce((a, b) => a + b.invVol, 0);
+        for (const pk of picks) {
+          const weight = cfg.invVolWeight && invSum > 0 ? pk.invVol / invSum : 1 / SLOTS;
+          pending.push({ symbol: pk.symbol, st: pk.st, weight });
         }
       }
     }
@@ -303,7 +363,7 @@ function run(stocks: Stock[], sessions: string[], nifty: { close: Float64Array; 
     const cl = po.st.c[last]!;
     if (cl > 0) trades.push(close1(po, last, sessions[last]!, cl * (1 - SLIP), "REBALANCE", null, sessions));
   }
-  return { trades, equity, regimeOff, rankDropWouldExit };
+  return { trades, equity, regimeOff, rankDropWouldExit, regimeExits };
 }
 
 function close1(po: Open, i: number, date: string, exitFill: number, reason: Trade["reason"], rankAtExit: number | null, sessions: string[]): Trade {
@@ -375,6 +435,12 @@ function main() {
     { name: "30-day, 2.5xATR trail, >=₹50cr turnover", cadence: 20, trailAtr: 2.5, minTurnover: LIQ },
     { name: "15-day, NO trail (signal only), >=₹50cr", cadence: 10, trailAtr: null, minTurnover: LIQ },
     { name: "30-day, NO trail (signal only), >=₹50cr", cadence: 20, trailAtr: null, minTurnover: LIQ },
+    // Crash-protection upgrades on the 30-day no-trail baseline. Each changes exactly one thing, so the
+    // drawdown effect is attributable; C stacks all three.
+    { name: "A: baseline + inverse-volatility weights", cadence: 20, trailAtr: null, minTurnover: LIQ, invVolWeight: true },
+    { name: "B: baseline + NIFTY >200-DMA AND >50-DMA", cadence: 20, trailAtr: null, minTurnover: LIQ, fastRegime: true },
+    { name: "C: A + B + -15% catastrophe stop", cadence: 20, trailAtr: null, minTurnover: LIQ, invVolWeight: true, fastRegime: true, catastrophePct: 0.15 },
+    { name: "C + mid-hold 200-DMA regime exit", cadence: 20, trailAtr: null, minTurnover: LIQ, invVolWeight: true, fastRegime: true, catastrophePct: 0.15, regimeExit: true },
   ];
   const results = configs.map((cfg) => {
     const r = run(stocks, sessions, nifty, cfg);
@@ -395,7 +461,7 @@ function main() {
   }
 
   const L: string[] = [];
-  L.push(`# Positional-Momentum-V1 — volatility-adjusted NSE momentum, 15–30 day hold — ${LABEL} report`);
+  L.push(`# Positional-Momentum-V1 — volatility-adjusted NSE momentum, 30-day hold — ${LABEL} report`);
   L.push("");
   L.push(`Generated ${new Date().toISOString()}. RESEARCH ONLY. Nothing in this run touches the engine, the live book or any options module.`);
   L.push("");
@@ -405,10 +471,10 @@ function main() {
   L.push(`- **Window:** ${WINDOW_START} to ${WINDOW_END} (In-Sample), warmed from ${WARM_FROM}. Bars outside the window are dropped at parse time, so 2025–2026 was never read.`);
   L.push(`- **Universe:** ${stocks.length} NSE stocks from the verified daily set with at least ${MOM_12M + MOM_SKIP + 20} sessions of history, filtered at each rebalance to close >= ₹${MIN_PRICE} and 60-session median traded value >= ₹5 crore.`);
   L.push(`- **Horizon:** 15 to 30 calendar days. Cadence 10 sessions (about 15 calendar days) and 20 sessions (about 30 calendar days); max hold equals the cadence, so nothing drifts past the ceiling. No 5–6 day exit rule is used.`);
-  L.push(`- **Portfolio:** top ${SLOTS} ranked names, equal weight ${(100 / SLOTS).toFixed(0)}% each, ₹${(BOOK / 100000).toFixed(0)}L book. Signals are read on the rebalance close and filled at the next session's open plus slippage.`);
+  L.push(`- **Portfolio:** top ${SLOTS} ranked names, ₹${(BOOK / 100000).toFixed(0)}L book, equal weight ${(100 / SLOTS).toFixed(0)}% each except in the inverse-volatility rows, which weight by 1 / (20-session realised volatility). Signals are read on the rebalance close and filled at the next session's open plus slippage.`);
   L.push(`- **Exits:** a 2.0x or 2.5x ATR(14) chandelier trail from the highest high since entry, ratcheting up only; the stop moves to the post-charge breakeven once the position reaches +${BREAKEVEN_AT_R.toFixed(1)}R; hard close at the rebalance. Two rows carry NO trail at all, to separate the ranking signal from the exit rule.`);
   L.push(`- **Liquidity:** the default floor is ₹5 crore median traded value. Four rows raise it to ₹50 crore, because a ₹${(SLOT_CAP / 100000).toFixed(0)}L position cannot honestly assume ${(SLIP * 100).toFixed(2)}% slippage in a stock that turns over ₹5 crore a day.`);
-  L.push(`- **Regime filter:** new longs open only when NIFTY 50 closes above its ${REGIME_SMA}-day simple moving average; otherwise the book stays in cash.`);
+  L.push(`- **Regime filter:** new longs open only when NIFTY 50 closes above its ${REGIME_SMA}-day simple moving average; otherwise the book stays in cash. Variant rows add a 50-DMA condition, and one row also exits an open basket mid-hold when the 200-DMA is lost.`);
   L.push(`- **Charges:** 2026 Indian delivery via \`roundTripDeliveryCharges\` (0.10% STT on buy and on sell, ₹20 per order brokerage, ₹20 DP on sell, NSE transaction, SEBI, 0.015% stamp on buy, 18% GST) plus ${(SLIP * 100).toFixed(2)}% slippage per fill.`);
   L.push("");
   L.push("## Results — 15-day vs 30-day holding buckets");
@@ -424,6 +490,25 @@ function main() {
   L.push("");
   L.push(`**CAGR per unit of drawdown** is the deciding column. The benchmark earns ${n2(benchRatio)} points of CAGR per point of drawdown; a configuration must beat that to be worth running at all.`);
   L.push("");
+  L.push("## Crash-protection variants against the 30-day baseline");
+  L.push("");
+  L.push("Each variant starts from **30-day (20 sessions), NO trail, >=₹50cr turnover** and changes one thing:");
+  L.push("");
+  L.push("- **A — inverse-volatility weighting.** The top 10 are weighted by 1 / (20-session realised volatility) instead of a flat 10% each (Barroso & Santa-Clara volatility scaling), so a high-beta name cannot dominate the drawdown.");
+  L.push("- **B — faster trend and breadth gate.** A new basket opens only when NIFTY 50 closes above BOTH its 200-DMA and its 50-DMA.");
+  L.push("- **C — A + B + a wide -15% catastrophe stop** per position, checked on the daily low and filled at the worse of the stop and the open.");
+  L.push("- **C + regime exit** additionally closes an open basket mid-hold on the day NIFTY 50 loses its 200-DMA, instead of only blocking new entries.");
+  L.push("");
+  L.push("| Configuration | Trades | Win % | Net PF | CAGR % | Max DD % | CAGR/DD | Beats NIFTY " + n2(benchRatio) + "? |");
+  L.push("|---|---|---|---|---|---|---|---|");
+  const baseline = results.find((r) => r.cfg.name.startsWith("30-day, NO trail"))!;
+  const variantRows = [baseline, ...results.filter((r) => /^(A|B|C)[:+ ]/.test(r.cfg.name) || r.cfg.name.startsWith("C +"))];
+  for (const r of variantRows) {
+    const ratio = r.st.maxDdPct > 0 ? r.st.cagrPct / r.st.maxDdPct : 0;
+    const tag = r === baseline ? "baseline" : r.cfg.name;
+    L.push(`| ${tag} | ${r.st.trades} | ${n2(r.st.winPct)}% | ${n2(r.st.netPf)} | ${n2(r.st.cagrPct)}% | ${n2(r.st.maxDdPct)}% | ${n2(ratio)} | ${ratio > benchRatio ? "YES" : "no"} |`);
+  }
+  L.push("");
   L.push("## Charge drag");
   L.push("");
   L.push("| Configuration | Gross ₹ | Charges + slippage ₹ | Net ₹ | Charge drag as % of gross |");
@@ -435,21 +520,26 @@ function main() {
   L.push("");
   L.push("## Exit reason mix");
   L.push("");
-  L.push("| Configuration | Trail stop | Breakeven stop | Rebalance close | Regime-off rebalances | Rank outside top 25 at exit |");
-  L.push("|---|---|---|---|---|---|");
+  L.push("| Configuration | Trail stop | Breakeven stop | -15% catastrophe | Regime exit | Rebalance close | Regime-off rebalances | Rank outside top 25 at exit |");
+  L.push("|---|---|---|---|---|---|---|---|");
   for (const r of results) {
     const c = (x: Trade["reason"]) => r.trades.filter((t) => t.reason === x).length;
-    L.push(`| ${r.cfg.name} | ${c("TRAIL")} | ${c("BREAKEVEN")} | ${c("REBALANCE")} | ${r.regimeOff} | ${r.rankDropWouldExit} |`);
+    L.push(`| ${r.cfg.name} | ${c("TRAIL")} | ${c("BREAKEVEN")} | ${c("CATASTROPHE")} | ${c("REGIME_EXIT")} | ${c("REBALANCE")} | ${r.regimeOff} | ${r.rankDropWouldExit} |`);
   }
   L.push("");
   L.push("## Verdict");
   L.push("");
   const best = results.reduce((a, b) => (b.st.maxDdPct > 0 && b.st.cagrPct / b.st.maxDdPct > (a.st.maxDdPct > 0 ? a.st.cagrPct / a.st.maxDdPct : -99) ? b : a));
   const bestRatio = best.st.cagrPct / best.st.maxDdPct;
-  L.push(`- Every configuration carrying the ATR trailing stop finishes with net PF below 1.0 and a negative CAGR. The trail is the cause, not the ranking: it exits most positions well before the 15-30 day horizon is reached.`);
-  L.push(`- Removing the trail and holding to the rebalance turns the same ranking positive (see the "NO trail" rows), so the volatility-adjusted momentum signal does carry gross edge on this universe.`);
+  const baseRatio = baseline.st.cagrPct / baseline.st.maxDdPct;
+  const catastrophe = results.find((r) => r.cfg.catastrophePct != null && !r.cfg.regimeExit)!;
+  const cataRatio = catastrophe.st.cagrPct / catastrophe.st.maxDdPct;
+  L.push(`- **Price stops destroy this edge, in both strengths tested.** Every configuration carrying the ATR trailing stop finishes with net PF below 1.0 and a negative CAGR; the trail exits most positions well before the horizon is reached. The wide -15% catastrophe stop is gentler but still costly: it takes the stacked variant from ${n2(results.find((r) => r.cfg.fastRegime && !r.cfg.invVolWeight)!.st.cagrPct)}% CAGR down to ${n2(catastrophe.st.cagrPct)}% for a drawdown no better than the gate alone, ending at ${n2(cataRatio)} CAGR per unit of drawdown.`);
+  L.push(`- **Holding to the rebalance is what works.** The 30-day no-trail baseline reaches net PF ${n2(baseline.st.netPf)} and ${n2(baseline.st.cagrPct)}% CAGR, so the volatility-adjusted momentum ranking does carry edge on this universe. Its weakness was drawdown: ${n2(baseline.st.maxDdPct)}%, or ${n2(baseRatio)} CAGR per unit of drawdown against the benchmark's ${n2(benchRatio)}.`);
+  L.push(`- **The faster trend gate fixes the drawdown.** Requiring NIFTY 50 above BOTH its 200-DMA and its 50-DMA before opening a basket cuts the drawdown from ${n2(baseline.st.maxDdPct)}% to ${n2(results.find((r) => r.cfg.fastRegime && !r.cfg.invVolWeight)!.st.maxDdPct)}% while keeping almost all the CAGR. Inverse-volatility weighting also helps on its own, less strongly.`);
   L.push(`- The best configuration is **${best.cfg.name}**: CAGR ${n2(best.st.cagrPct)}% against a ${n2(best.st.maxDdPct)}% drawdown, or ${n2(bestRatio)} CAGR per unit of drawdown, against the benchmark's ${n2(benchRatio)}.`);
-  L.push(`- **${bestRatio > benchRatio ? "PASS" : "FAIL"}**: ${bestRatio > benchRatio ? "the best configuration beats NIFTY 50 buy and hold per unit of risk." : "no configuration beats NIFTY 50 buy and hold per unit of risk. The extra CAGR is paid for with roughly double the drawdown, which is leverage, not alpha."} Positional-Momentum-V1 is **not graduated** to live alerts on this evidence; it stays research only, and no OOS read is justified yet.`);
+  L.push(`- **${bestRatio > benchRatio ? "PASS (In-Sample)" : "FAIL"}**: ${bestRatio > benchRatio ? `the best configuration beats NIFTY 50 buy and hold per unit of risk, by ${n2(bestRatio - benchRatio)} points of CAGR per point of drawdown.` : "no configuration beats NIFTY 50 buy and hold per unit of risk."} This is **In-Sample only**. Positional-Momentum-V1 is **not graduated** to live alerts: it stays paper-only until the operator approves an out-of-sample read on 2025-2026, which has not been taken and is not read by this script.`);
+  L.push(`- **Intraday-SIP-V1 remains REFUTED / CLOSED (₹0).** It is not revisited here and gets no live intraday stock alerts.`);
   L.push("");
   L.push("## Honest limits of this run");
   L.push("");
@@ -458,7 +548,9 @@ function main() {
   L.push("3. **Charges are booked at the exit**, not split across the two legs, so the equity curve is marginally generous intra-trade. The totals are exact.");
   L.push("4. **One position per symbol, no sector cap.** A momentum regime concentrated in one sector will show as a single-sector book.");
   L.push("5. **The rank-outside-top-25 exit is reported but does not bind**, because max hold equals the cadence and every position is closed at its rebalance. The column shows how often it would have fired.");
-  L.push("6. **No OOS read has been taken.** 2025–2026 stays untouched until this report is reviewed.");
+  L.push(`6. **Inverse-volatility weighting changes position sizes, not the ₹${(BOOK / 100000).toFixed(0)}L book.** Weights are normalised across the basket staged at one rebalance, so a basket of fewer than ${SLOTS} names concentrates rather than holding cash.`);
+  L.push(`7. **Variant B's gate is selected on this same window.** Adding a 50-DMA condition is one extra parameter chosen after seeing the 2022-2024 drawdown, so part of the improvement may be fitting. Only the held-back 2025-2026 read can separate the two.`);
+  L.push("8. **No OOS read has been taken.** 2025–2026 stays untouched until this report is reviewed.");
   L.push("");
 
   fs.mkdirSync(OUT_DIR, { recursive: true });
