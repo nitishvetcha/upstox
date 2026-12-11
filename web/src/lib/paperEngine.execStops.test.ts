@@ -117,3 +117,38 @@ describe("exec-v1.2 TIME_STOP through evaluateOpenTrades", () => {
     assert.equal(t.exitReason, null);
   });
 });
+
+// ATR fail-safe (commit 3h-d). The clock is 12:00 IST; the trade was entered `entryAgoMin` minutes earlier, below +0.3R.
+describe("exec-v1.2 ATR fail-safe for TIME_STOP", () => {
+  function runAged(bid: number, atr: number | null, entryAgoMin: number) {
+    _clearMomentumForTesting();
+    if (atr !== null) {
+      recordMomentum("nifty", { at: new Date(NOW.getTime() - 5 * 60_000).toISOString(), close: 24500, vwap: 24480, ema9: 24490, ema21: 24480, atr });
+    }
+    const { snap, strike } = snapshotWithBid(bid, "2099-12-31");
+    const engine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false });
+    const trade = openTrade(strike, 100, "2099-12-31");
+    trade.entryTimestamp = new Date(NOW.getTime() - entryAgoMin * 60_000).toISOString();
+    engine.setTrades([trade]);
+    assert.equal(engine.evaluateOpenTrades(snap, NOW).ok, true);
+    return engine.getTrade(trade.id)!;
+  }
+
+  it("ATR null -> TIME_EXIT_45M fires at 45 min unconditionally", () => {
+    const at46 = runAged(100, null, 46);
+    assert.equal(at46.status, "CLOSED");
+    assert.equal(at46.exitReason, "TIME_EXIT_45M");
+    const at44 = runAged(100, null, 44);
+    assert.equal(at44.status, "OPEN", "no exit before 45 minutes");
+  });
+
+  it("ATR fresh -> conditional TIME_STOP, not unconditional", () => {
+    // Reachable T1 (ATR 300): the trade holds at 46 minutes, and no 45-minute exit fires.
+    const reachable = runAged(100, 300, 46);
+    assert.equal(reachable.status, "OPEN");
+    assert.equal(reachable.exitReason, null);
+    // Unreachable T1 (ATR 3): the same trade closes as TIME_STOP, not as TIME_EXIT_45M.
+    const unreachable = runAged(100, 3, 46);
+    assert.equal(unreachable.exitReason, "TIME_STOP");
+  });
+});

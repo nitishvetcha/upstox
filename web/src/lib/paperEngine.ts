@@ -27,7 +27,8 @@ import { walkDepth } from "./depthFill.ts";
 import { simulateSmartFill, singleLegMaxEntry } from "./execution/paperSmartFill.ts";
 import { depthQuoteGate, type DepthSnapshot } from "./execution/depthQuote.ts";
 import {
-  beFloorArmed, BE_SLIPPAGE_WINDOW, breakevenSlippage, entryTrigger, hardPremiumStopHit, profitLockHit, t1Reachability, timeStopHit,
+  atrNullTimeExitHit, beFloorArmed, BE_SLIPPAGE_WINDOW, breakevenSlippage, entryTrigger, hardPremiumStopHit, profitLockHit,
+  t1Reachability, timeStopHit,
 } from "./execution/execPostEntry.ts";
 import { calculateNetValue, calculateTradePnL, deliveryCostsAsTradeCosts, expiryInstant, istDay, r2, tradeCostsFor } from "./paperMath.ts";
 import { buildPaperLedgerReport, CLOSED_STATUSES } from "./paperReport.ts";
@@ -1633,12 +1634,20 @@ export class PaperTradingEngine {
           updated.push(trade);
           continue;
         }
+        const atr = momentumFor(String(trade.index), now)?.atr ?? null;
+        const elapsedMs = trade.entryTimestamp ? now.getTime() - new Date(trade.entryTimestamp).getTime() : -1;
+        // Fail-safe: no usable ATR means TIME_STOP cannot be measured, so the pre-D1 45-minute exit applies unconditionally.
+        if (atrNullTimeExitHit({ elapsedMs, atr })) {
+          logEvent("warn", "EXIT_REASON", { tradeId: trade.id, index: trade.index, exit_reason: "TIME_STOP_ATR_NULL", elapsedMin: Math.round(elapsedMs / 60_000) });
+          this.closeTrade(trade, "CLOSED", snapshot, now, riskConfig, false, "TIME_EXIT_45M");
+          updated.push(trade);
+          continue;
+        }
         const reachability = t1Reachability({
-          atr: momentumFor(String(trade.index), now)?.atr ?? null,
+          atr,
           minutesLeft: EXEC_V1_2_SQUARE_OFF_MIN - istMinute,
           target1: trade.target1, currentPrice: trade.currentPrice, delta: legQuotes[0]?.delta ?? null,
         });
-        const elapsedMs = trade.entryTimestamp ? now.getTime() - new Date(trade.entryTimestamp).getTime() : -1;
         if (timeStopHit({ elapsedMs, netR: execNetR, reachability, beFloorActive: beFloorArmed(trade.peakNetR) })) {
           this.closeTrade(trade, "CLOSED", snapshot, now, riskConfig, false, "TIME_STOP");
           updated.push(trade);

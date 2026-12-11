@@ -104,3 +104,10 @@ export function timeStopHit(i: { elapsedMs: number; netR: number | null; reachab
 
 // The breakeven floor arms at +0.6R peak net R. Once armed, TIME_STOP is off.
 export const beFloorArmed = (peakNetR: number | null | undefined): boolean => typeof peakNetR === "number" && peakNetR >= NET_BREAKEVEN_ARM_R;
+
+// Fail-safe for TIME_STOP: without a usable ATR the reachability cannot be measured, so the pre-D1 45-minute exit applies
+// unconditionally. A feed gap must not hold a trade to the 15:10 square-off.
+export const atrAvailable = (atr: number | null | undefined): atr is number => finitePositive(atr);
+export function atrNullTimeExitHit(i: { elapsedMs: number; atr: number | null | undefined }): boolean {
+  return !atrAvailable(i.atr) && i.elapsedMs >= TIME_STOP_MIN_ELAPSED_MS;
+}
