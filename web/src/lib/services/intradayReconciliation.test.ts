@@ -1,3 +1,4 @@
+import { seedLiveBooks } from "../testFixtures/liveDepth.ts";
 // End-to-end: runOpenFlow -> deadline sweep -> sync -> reconcile -> reload from disk -> /readiness evaluation.
 // Opportunities use the flat-file store (PAPER_OPPORTUNITY_DIR is set, so the production SQLite index is not used).
 import { describe, it, before, after } from "node:test";
@@ -79,6 +80,7 @@ describe("open -> sweep -> sync -> reconcile -> reload -> readiness", () => {
     setOpenSnapshotProviderForTests(async () => snapshot, () => OPEN_AT);
     let tradeId = "";
     try {
+      seedLiveBooks(snapshot, OPEN_AT.getTime());
       const res = await runOpenFlow(a.id);
       const body = (await res.json()) as { code: string; tradeId?: string };
       assert.equal(body.code, "OPENED", JSON.stringify(body));

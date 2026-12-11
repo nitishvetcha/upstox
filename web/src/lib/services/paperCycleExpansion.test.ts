@@ -1,3 +1,4 @@
+import { liveDepthAt } from "../testFixtures/liveDepth.ts";
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -42,7 +43,7 @@ beforeEach(() => {
   }
   fs.rmSync(path.join(tmpDir, "swing-state.json"), { force: true });
   const g = globalThis as unknown as { __upstoxPaperEngine?: PaperTradingEngine };
-  g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 500_000 }, { allowMock: false });
+  g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 500_000 }, { allowMock: false, depthSource: liveDepthAt(Date.parse("2026-11-30T00:00:00Z")) });
 });
 
 function emptyStocks(): StockOpportunityResult {
@@ -520,7 +521,7 @@ describe("Expanded PAPER_CYCLE multi-index, MCX, multi-leg & Swing-V1 EOD paper 
     const r1 = liveSpreadSnap.chain[Math.floor(liveSpreadSnap.chain.length / 2) + 1]!;
     const debit = (r0.call.ask ?? r0.call.ltp) - (r1.call.bid ?? r1.call.ltp);
     assert.ok(debit > 0);
-    const engine = new PaperTradingEngine({ accountCapital: 1_000_000 }, { allowMock: false });
+    const engine = new PaperTradingEngine({ accountCapital: 1_000_000 }, { allowMock: false, depthSource: liveDepthAt(midSession.getTime()) });
     const spreadRes = engine.processRecommendation(
       {
         snapshot: liveSpreadSnap,

@@ -1,3 +1,4 @@
+import { procRec, seedLiveBooks } from "../testFixtures/liveDepth.ts";
 // Strategy Lab end to end on a simulated market session. Deterministic: a fixed IST clock, synthetic 1-minute index and
 // futures bars, and the mock option chain. Everything after the bars is production code: the collector, runOpenFlow, the
 // paper engine's exit rules in cycle order (evaluate, then sweep deadlines), the opportunity status sync and the readiness
@@ -166,6 +167,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     assert.equal(opp.labMeta?.volumeSource, "FUTURES");
 
     m.openDeps.setOpenSnapshotProviderForTests(async () => snapshot, () => now);
+    seedLiveBooks(snapshot, now.getTime());
     const response = await m.flow.runOpenFlow(opp.id);
     const body = (await response.json()) as { code: string; tradeId?: string };
     assert.equal(response.status, 201, JSON.stringify(body));
@@ -234,7 +236,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
 
       const engine = m.paperStore.getPaperTradingEngine();
       // Close or keep clear: open a fresh 1-lot lab trade with ACCOUNT_CAPITAL unset
-      const labRes = engine.processRecommendation(labAnalysis, now, undefined, { strategyProfile: "lab-candle-5m" });
+      const labRes = procRec(engine, labAnalysis, now, undefined, { strategyProfile: "lab-candle-5m" });
       assert.equal(labRes.created, true, labRes.reason);
       assert.equal(labRes.trade?.lots, 1, "1 lot of NIFTY (65 qty) fits within ₹5,00,000 / 1% (₹5,000) risk cap");
       assert.equal(labRes.trade?.quantity, 65);
@@ -260,7 +262,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
           legs: [{ side: "BUY" as const, type: "CE" as const, strike: atmStrike, ltp: 150 }],
         },
       };
-      const execRejected = engine.processRecommendation(execPlan, now);
+      const execRejected = procRec(engine, execPlan, now);
       assert.equal(execRejected.created, false, "exec-v1 rejects the identical 1-lot NIFTY ATM risk under ₹1,00,000 / 1%");
       assert.match(execRejected.reason, /RISK_REJECTED/);
     } finally {
@@ -286,7 +288,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     const { buildLabAnalysis } = await import("./premium.ts");
     const analysis = buildLabAnalysis(snapshot, { profile: "lab-candle-5m", direction: "LONG", strike: atmStrike, optionType: "CE" }, now);
     assert.ok(analysis.plan, "the contract is tradeable, so the refusal comes from sizing");
-    const res = m.paperStore.getPaperTradingEngine().processRecommendation(analysis, now, undefined, { strategyProfile: "lab-candle-5m" });
+    const res = procRec(m.paperStore.getPaperTradingEngine(), analysis, now, undefined, { strategyProfile: "lab-candle-5m" });
     assert.equal(res.created, false);
     assert.match(res.reason, /^RISK_REJECTED: one lot risks ₹\d+, above the ₹7500 one-lot limit$/);
   });

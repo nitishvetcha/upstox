@@ -7,6 +7,7 @@ import { mockSnapshotVerifiedTradeInputs as mockSnapshot } from "./testFixtures/
 import { analyze } from "./engine/strategy.ts";
 import { diagnose } from "./recommendationDiagnostic.ts";
 import { PaperTradingEngine } from "./paperEngine.ts";
+import { liveDepthFor } from "./testFixtures/liveDepth.ts";
 import { buildPaperLedgerReport, reconcileLedger } from "./paperReport.ts";
 import { tradeFreshnessOf } from "./time.ts";
 import type { Snapshot } from "./types.ts";
@@ -45,7 +46,7 @@ test("E2E-2. labelled-LIVE inputs: diagnostic and paper engine agree, the positi
   assert.equal(d.finalDecision, "TRADE", "no blocker stands between a TRADE and an executable diagnostic");
   assert.equal(d.freshness.overall, "LIVE");
 
-  const engine = new PaperTradingEngine({ accountCapital: CAPITAL }, { allowMock: false });
+  const engine = new PaperTradingEngine({ accountCapital: CAPITAL }, { allowMock: false, depthSource: liveDepthFor(a, NOW.getTime()) });
   const r = engine.processRecommendation(a, NOW);
   assert.equal(r.created, true, r.reason);
   const t = r.trade!;

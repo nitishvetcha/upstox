@@ -1,3 +1,4 @@
+import { procRec } from "../testFixtures/liveDepth.ts";
 // Phase 2.3.16 Stage 2 — deterministic 12-scenario multi-session paper-evaluation harness.
 //
 // OFFLINE · SYNTHETIC · TEST-ONLY. Drives the existing options paper ledger across simulated trading sessions,
@@ -227,7 +228,7 @@ function syntheticApproval(a: Analysis, strategy: StrategyName): Analysis {
 }
 
 function open(engine: PaperTradingEngine, a: Analysis, now: Date): PaperTrade {
-  const r = engine.processRecommendation(a, now);
+  const r = procRec(engine, a, now);
   assert.equal(r.created, true, `expected a position, got: ${r.reason}`);
   return r.trade!;
 }
@@ -473,7 +474,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       const bytes = ledgerBytes();
 
       const engine = startSession();
-      const r = engine.processRecommendation(strategyApproval("nifty", T.s1Open), T.s1Open);
+      const r = procRec(engine, strategyApproval("nifty", T.s1Open), T.s1Open);
       assert.equal(r.created, false);
       assert.match(r.reason, /^LEDGER_UNAVAILABLE: events\.jsonl exists but trades\.json is missing/);
       assert.deepEqual(engine.getTrades(), []);
@@ -513,7 +514,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       const bytes = ledgerBytes();
       const writes = guard.writes.length;
       for (const replay of [a, syntheticApproval(a, "Bull Call Spread")]) {
-        const r = engine.processRecommendation(replay, T.s1Mid);
+        const r = procRec(engine, replay, T.s1Mid);
         assert.equal(r.created, false);
         assert.match(r.reason, /^DUPLICATE_TRADE_PREVENTED: nifty /);
       }
@@ -557,7 +558,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       // Known limit: the 10:30 mark is lost (the backup holds entry-time marks); identity and reservation are not.
       assert.equal(engine.getPortfolioSummary().openRisk, lc.riskAmount + bcs.riskAmount);
       assert.equal(readIf("trades.json"), "{ torn write", "startup does not overwrite the unreadable file");
-      assert.match(engine.processRecommendation(a, T.s1Mid).reason, /^DUPLICATE_TRADE_PREVENTED/);
+      assert.match(procRec(engine, a, T.s1Mid).reason, /^DUPLICATE_TRADE_PREVENTED/);
     });
 
     it("a backup that lags the event log blocks the ledger instead of dropping a position", () => {
@@ -570,7 +571,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
 
       assert.equal(loadPaperLedger(h.ledgerDir).error, `event references trade ${bcs.id} absent from trades.json`);
       const restarted = startSession();
-      const r = restarted.processRecommendation(a, T.s1Mid);
+      const r = procRec(restarted, a, T.s1Mid);
       assert.equal(r.created, false);
       assert.match(r.reason, /^LEDGER_UNAVAILABLE: event references trade/);
       assert.deepEqual(ledgerBytes(), bytes);
@@ -592,12 +593,12 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
         [strategyApproval("nifty", at(T.s1Open, 360)), at(T.s1Open, 360)], // the same signal six minutes later
       ];
       for (const [x, when] of attempts) {
-        const r = engine.processRecommendation(x, when);
+        const r = procRec(engine, x, when);
         assert.equal(r.created, false);
         assert.equal(r.reason, `DUPLICATE_TRADE_PREVENTED: nifty Long Call position ${t.id} is already active`);
       }
       engine = startSession();
-      assert.equal(engine.processRecommendation(a, T.s1Mid).created, false, "a restart does not reset the guard");
+      assert.equal(procRec(engine, a, T.s1Mid).created, false, "a restart does not reset the guard");
 
       assert.equal(engine.getTrades().length, 1);
       assert.deepEqual(seq(engine, t.id), ["PAPER_TRADE_OPENED"]);
@@ -634,7 +635,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       const dup = ledgerBytes();
       assert.equal(loadPaperLedger(h.ledgerDir).error, `trade ${t.id} does not have exactly one open event`);
       const restarted = startSession();
-      assert.match(restarted.processRecommendation(strategyApproval("nifty", T.s1Mid), T.s1Mid).reason, /^LEDGER_UNAVAILABLE: trade .* does not have exactly one open event$/);
+      assert.match(procRec(restarted, strategyApproval("nifty", T.s1Mid), T.s1Mid).reason, /^LEDGER_UNAVAILABLE: trade .* does not have exactly one open event$/);
       assert.deepEqual(ledgerBytes(), dup);
     });
   });
@@ -681,7 +682,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       assert.equal(net.calls.length, 1);
 
       // Fallback data cannot open a position, even presented as an approved recommendation.
-      const entry = engine.processRecommendation(syntheticApproval(analyze(legacyBreadth(fb), t1105), "Bull Call Spread"), t1105);
+      const entry = procRec(engine, syntheticApproval(analyze(legacyBreadth(fb), t1105), "Bull Call Spread"), t1105);
       assert.deepEqual(entry, { created: false, trade: null, reason: "FRESHNESS_BLOCKED: Market data source is MOCK" });
 
       // Fallback prices are set far through the stop. They must not revalue or price an exit. The position is 65 minutes
@@ -731,7 +732,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
         [ago(o, 5), at(o, 10).toISOString(), `Contract ${sell.strike} CE quote is STALE`], // >5 s in the future
       ];
       for (const [b, s, reason] of entryCases) {
-        assert.deepEqual(engine.processRecommendation(variant(b, s), o), { created: false, trade: null, reason: `FRESHNESS_BLOCKED: ${reason}` });
+        assert.deepEqual(procRec(engine, variant(b, s), o), { created: false, trade: null, reason: `FRESHNESS_BLOCKED: ${reason}` });
       }
       assert.deepEqual(engine.getTrades(), []);
       assert.equal(fs.existsSync(h.ledgerDir), false, "refused entries write nothing");
@@ -793,7 +794,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       assert.equal(marketStatus(T.s1Eod), "CLOSED");
       const eod = snapshotAt("nifty", T.s1Eod, T.s1Last);
       assert.equal(eod.sources.market.source, "END_OF_DAY");
-      const lateEntry = engine.processRecommendation({ ...syntheticApproval(approval, "Bull Call Spread"), snapshot: eod }, T.s1Eod);
+      const lateEntry = procRec(engine, { ...syntheticApproval(approval, "Bull Call Spread"), snapshot: eod }, T.s1Eod);
       assert.deepEqual(lateEntry, { created: false, trade: null, reason: "FRESHNESS_BLOCKED: Market data source is END_OF_DAY" });
       // The 15:15 square-off is mandatory. The position closes at its last verified mark, not at the END_OF_DAY quote.
       engine.evaluateOpenTrades(eod, T.s1Eod);
@@ -853,7 +854,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       assert.deepEqual([rep.counts.settlementUnverified, rep.counts.closed, rep.unrealizedPnL, rep.netPnL], [1, 0, 0, 0]);
 
       // The reservation still blocks a duplicate of the same position.
-      assert.match(engine.processRecommendation(syntheticApproval(strategyApproval("nifty", T.s3Open), "Bull Call Spread"), T.s3Open).reason, /^DUPLICATE_TRADE_PREVENTED/);
+      assert.match(procRec(engine, syntheticApproval(strategyApproval("nifty", T.s3Open), "Bull Call Spread"), T.s3Open).reason, /^DUPLICATE_TRADE_PREVENTED/);
 
       // Retrying without data, and after a quarantined (self-contradicting) archive, changes nothing.
       const events = json(engine.getEvents());
@@ -1079,7 +1080,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       delete onDisk.find((t) => t.id === id)!.settlement;
       fs.writeFileSync(ledgerFile("trades.json"), JSON.stringify(onDisk, null, 2));
       assert.equal(loadPaperLedger(h.ledgerDir).error, `settled verified trade ${id} missing settlement provenance metadata`);
-      assert.match(startSession().processRecommendation(strategyApproval("nifty", T.s4Open), T.s4Open).reason, /^LEDGER_UNAVAILABLE: settled verified trade/);
+      assert.match(procRec(startSession(), strategyApproval("nifty", T.s4Open), T.s4Open).reason, /^LEDGER_UNAVAILABLE: settled verified trade/);
     });
   });
 
@@ -1113,7 +1114,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
       assert.ok(ra.totalRisk > s3.availableRisk, "available risk capital is insufficient for the fourth position");
       const bytes = ledgerBytes();
       const writes = guard.writes.length;
-      const r = engine.processRecommendation(fourth, T.s1Open);
+      const r = procRec(engine, fourth, T.s1Open);
       assert.deepEqual(r, { created: false, trade: null, reason: `RISK_REJECTED: ${ra.portfolioHumanReasons?.[0]}` });
       assert.match(r.reason, /^RISK_REJECTED: Combined open risk ₹[\d,]+ exceeds portfolio open risk limit ₹15,000$/);
       assert.equal(guard.writes.length, writes, "a refused entry writes nothing (and is not logged as an event)");
@@ -1169,7 +1170,7 @@ describe("Phase 2.3.16 Stage 2 — deterministic multi-session paper evaluation 
         ...baseLp,
         plan: baseLp.plan ? { ...baseLp.plan, rr: 0.8 } : null,
       };
-      const lpRefused = engine.processRecommendation(lowRRLp, T.s3Open);
+      const lpRefused = procRec(engine, lowRRLp, T.s3Open);
       assert.equal(lpRefused.created, false, "NO TRADE: fails the gross reward-to-risk gate");
       assert.equal(lpRefused.trade, null);
       assert.match(lpRefused.reason, /^RISK_REJECTED: Risk\/reward 1:0\.8 is below minimum 1:1\.2 for debit strategy$/);

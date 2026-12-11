@@ -22,6 +22,7 @@ import { isCommodityId } from "./services/instrumentRegistry.ts";
 import { MAX_SPREAD_OF_MID, midSpreadPct } from "./services/executionFilters.ts";
 import { walkDepth } from "./depthFill.ts";
 import { simulateSmartFill, singleLegMaxEntry } from "./execution/paperSmartFill.ts";
+import { depthQuoteGate, type DepthSnapshot } from "./execution/depthQuote.ts";
 import { calculateNetValue, calculateTradePnL, deliveryCostsAsTradeCosts, expiryInstant, istDay, r2, tradeCostsFor } from "./paperMath.ts";
 import { buildPaperLedgerReport, CLOSED_STATUSES } from "./paperReport.ts";
 import { istMinutes, istToday, isTradingDay, tradeFreshnessOf } from "./time.ts";
@@ -245,6 +246,13 @@ export interface PaperEngineOptions {
   onChange?: (trades: PaperTrade[], events: PaperTradeEvent[]) => void;
   // When set, new trades are refused (e.g. the persisted ledger was unreadable and must not be overwritten).
   blocked?: string | null;
+  // Live feed books for the entry gate. Production sets it; without it, production entries are refused.
+  depthSource?: DepthSource;
+}
+
+export interface DepthSource {
+  subscribe(instrumentKeys: string[]): void;
+  get(instrumentKey: string): DepthSnapshot | null;
 }
 
 export type EvaluateOpenTradesResult =
@@ -259,6 +267,7 @@ export class PaperTradingEngine {
   private costs: TransactionCostConfig;
   private onChange?: PaperEngineOptions["onChange"];
   private blocked: string | null;
+  private depthSource: DepthSource | null;
   public lastPersistError: string | null = null;
 
   constructor(overrideConfig?: Partial<RiskConfig>, options: PaperEngineOptions = {}) {
@@ -267,6 +276,7 @@ export class PaperTradingEngine {
     this.costs = options.costs ?? DEFAULT_TRANSACTION_COSTS;
     this.onChange = options.onChange;
     this.blocked = options.blocked ?? null;
+    this.depthSource = options.depthSource ?? null;
   }
 
   public getTrades(): PaperTrade[] {
@@ -405,6 +415,27 @@ export class PaperTradingEngine {
           return { created: false, trade: null, reason: `EXECUTION_QUALITY_REJECTED: ${leg.strike} ${leg.type} is missing verified IV or delta` };
         }
       }
+    }
+
+    // 2b. Depth gate (production only): every leg's live feed book must carry its feed timestamp. No REST fallback:
+    //     a missing stamp, a missing book, or a stamp from the future rejects the entry. Ages and spreads are recorded.
+    let depthTelemetry: { entryQuoteAgeMs: number; entrySpreadPct: number } | null = null;
+    if (!this.allowMock && plan?.legs) {
+      const keyOf = (leg: { strike: number; type: "CE" | "PE" }) => quoteForLeg(rowForStrike(snapshot, leg.strike), leg.type)?.instrumentKey ?? null;
+      const keys = plan.legs.map(keyOf).filter((k): k is string => k !== null);
+      this.depthSource?.subscribe(keys);
+      let worstAge = 0;
+      let worstSpread = 0;
+      for (const leg of plan.legs) {
+        const key = keyOf(leg);
+        if (!this.depthSource) return { created: false, trade: null, reason: `DEPTH_QUOTE_REJECTED: depth source not configured for ${leg.strike} ${leg.type}` };
+        if (!key) return { created: false, trade: null, reason: `DEPTH_QUOTE_REJECTED: ${leg.strike} ${leg.type} has no instrument key` };
+        const gate = depthQuoteGate(this.depthSource.get(key), now.getTime());
+        if (!gate.ok) return { created: false, trade: null, reason: `DEPTH_QUOTE_REJECTED: ${leg.strike} ${leg.type} ${gate.reason}` };
+        worstAge = Math.max(worstAge, gate.quoteAgeMs);
+        worstSpread = Math.max(worstSpread, gate.spreadPct);
+      }
+      depthTelemetry = { entryQuoteAgeMs: worstAge, entrySpreadPct: worstSpread };
     }
 
     // 3. Duplicate check (idempotency): one active position per index + strategy, however old it is.
@@ -626,7 +657,9 @@ export class PaperTradingEngine {
       riskAmount,
       riskReward: plan.rr,
       marketDataTimestamp: snapshot.sources.market.lastTradeTime ?? snapshot.sources.market.fetchedAt ?? now.toISOString(),
-      // Truthful provenance: genuine UPSTOX provider and LIVE source required for UPSTOX_LIVE
+      entryQuoteAgeMs: depthTelemetry?.entryQuoteAgeMs ?? null,
+      entrySpreadPct: depthTelemetry?.entrySpreadPct ?? null,
+// Truthful provenance: genuine UPSTOX provider and LIVE source required for UPSTOX_LIVE
       marketDataSource: determineMarketDataSource(snapshot),
       opportunityId: link.opportunityId ?? null,
       // Absent for exec-v1 so existing trade records keep their exact shape.

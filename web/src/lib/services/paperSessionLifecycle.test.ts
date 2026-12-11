@@ -1,3 +1,4 @@
+import { liveDepthAt } from "../testFixtures/liveDepth.ts";
 // Full intraday paper session on the real ledger, with a restart in the middle:
 //   09:15 IST gate -> open (fail-closed open flow) -> stop hit -> target hit -> open -> restart (cloud restore, empty local disk)
 //   -> no duplicate of the open position -> 15:15 IST square-off -> restart again -> no duplicate, nothing left open.
@@ -110,7 +111,7 @@ describe("a full intraday paper session survives a restart without duplicate pos
     if (PaperTradingEngine) installEngine();
   }
   function installEngine() {
-    g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false });
+    g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false, depthSource: liveDepthAt(at("00:00").getTime()) });
   }
 
   it("runs the session end to end and restores it from the cloud copy each time", async () => {

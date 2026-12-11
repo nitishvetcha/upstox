@@ -1,3 +1,4 @@
+import { liveDepthAt } from "../testFixtures/liveDepth.ts";
 // Mandatory intraday deadlines close an option trade even when its live quote is missing, so no trade stays
 // OPEN past its 45-minute or square-off time. Also: a second open of the same contract is refused.
 import { describe, it, before, after } from "node:test";
@@ -40,7 +41,7 @@ describe("intraday deadline closes without a live quote", () => {
     const { getPaperTradingEngine } = await import("./paperStore.ts");
     const { PaperTradingEngine } = await import("../paperEngine.ts");
     const g = globalThis as unknown as { __upstoxPaperEngine?: unknown };
-    g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false });
+    g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false, depthSource: liveDepthAt(Date.parse("2099-01-05T03:30:00Z")) });
     const snapshot = liveSnapshot(openedAt);
     const newOpp = () => createPaperOpportunity({
       instrumentType: "OPTION", underlying: "NIFTY", symbol: null, instrumentKey: "NSE_FO|12345", optionType: "CE",

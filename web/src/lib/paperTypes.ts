@@ -168,6 +168,9 @@ export interface PaperTrade {
   riskReward: number;
 
   marketDataTimestamp: string | null; // ISO
+  // Entry telemetry from the WebSocket book (depth currentTs). Null for trades opened without the depth gate (mock engines, pre-v1.2).
+  entryQuoteAgeMs?: number | null;   // worst leg: now − feed frame currentTs of the book, ms
+  entrySpreadPct?: number | null;    // worst leg: (ask − bid) / mid of the book, percent
   // UPSTOX_LIVE only when the snapshot source was LIVE; MOCK_SIMULATION when it was MOCK.
   marketDataSource: string;
   executionMode: "PAPER";

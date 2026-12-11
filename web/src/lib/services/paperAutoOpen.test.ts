@@ -1,3 +1,4 @@
+import { liveDepthAt } from "../testFixtures/liveDepth.ts";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -49,7 +50,7 @@ describe("automatic paper open for collected index options", () => {
     const { buildStrategyReadiness } = await import("./strategyReadiness.ts");
     const { PaperTradingEngine } = await import("../paperEngine.ts");
     const g = globalThis as unknown as { __upstoxPaperEngine?: unknown };
-    g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false });
+    g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false, depthSource: liveDepthAt(MIDDAY.getTime()) });
 
     const snapshot = liveSnapshot("nifty", MIDDAY);
     const opp = createPaperOpportunity({

@@ -1,3 +1,4 @@
+import { liveDepthAt } from "../testFixtures/liveDepth.ts";
 // End-to-end MCX ledger path on a mock live GOLDM snapshot: open -> mark -> close -> syncLinkedOpportunities -> readiness.
 // Scope: the candidate is supplied directly (the mock chain does not reliably yield an options-engine GOLDM candidate),
 // so collect/auto-open selection is covered separately by paperCommodityLedger.test.ts.
@@ -43,7 +44,7 @@ describe("MCX GOLDM ledger end-to-end", () => {
     const { buildStrategyReadiness } = await import("./strategyReadiness.ts");
     const { PaperTradingEngine } = await import("../paperEngine.ts");
     const g = globalThis as unknown as { __upstoxPaperEngine?: unknown };
-    const engine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false });
+    const engine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false, depthSource: liveDepthAt(MIDDAY.getTime()) });
     g.__upstoxPaperEngine = engine;
 
     try {

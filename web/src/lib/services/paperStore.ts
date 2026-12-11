@@ -1,4 +1,6 @@
 import { PaperTradingEngine } from "../paperEngine.ts";
+import { quoteManager } from "./streamingQuoteManager.ts";
+import { upstoxStreamClient } from "./upstoxStreamClient.ts";
 import { logEvent } from "../ops/structuredLog.ts";
 import { loadPaperLedger, savePaperLedger } from "./paperLedgerStore.ts";
 
@@ -17,6 +19,14 @@ export function getPaperTradingEngine(): PaperTradingEngine {
     const engine = new PaperTradingEngine(undefined, {
       allowMock: false,
       blocked: ledger.error,
+      // Entry gate reads the live WebSocket book of each leg (feed currentTs). Option keys join the live subscription.
+      depthSource: {
+        subscribe: (keys) => upstoxStreamClient.subscribeInstruments(keys),
+        get: (key) => {
+          const q = quoteManager.getQuote(key);
+          return q ? { bid: q.bid, ask: q.ask, depthFeedTs: q.depthFeedTs } : null;
+        },
+      },
       onChange: (trades, events) => {
         try { savePaperLedger(trades, events); }
         catch (e) { logEvent("error", "paper_ledger_save_failed", { message: (e as Error).message }); throw e; }

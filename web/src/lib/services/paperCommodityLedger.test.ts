@@ -1,3 +1,4 @@
+import { liveDepthAt } from "../testFixtures/liveDepth.ts";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -65,7 +66,7 @@ describe("commodity paper multipliers", () => {
 describe("commodity ledger sizing and costs", () => {
   it("sizes in whole multiplier units and closes with MCX_FO statutory costs", async () => {
     const { PaperTradingEngine } = await import("../paperEngine.ts");
-    const engine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false });
+    const engine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false, depthSource: liveDepthAt(MIDDAY.getTime()) });
     const snap = liveCommoditySnapshot("goldm");
     const analysis = toPaperAnalysis(snap, candidateAt(snap), "goldm") as Analysis;
     const result = engine.processRecommendation(analysis, MIDDAY);

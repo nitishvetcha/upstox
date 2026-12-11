@@ -3,6 +3,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { PaperTradingEngine } from "./paperEngine.ts";
+import { liveDepthFor } from "./testFixtures/liveDepth.ts";
 import { mockSnapshotTradeInputs as mockSnapshot } from "./testFixtures/mockSnapshotTradeInputs.ts";
 import { analyze } from "./engine/strategy.ts";
 import type { Analysis } from "./types.ts";
@@ -34,7 +35,7 @@ describe("paper engine spread gate (2.5% of mid, crossed books refused)", () => 
   it("refuses a leg whose spread is above 2.5% of mid: 100/104 is 3.92% of mid 102", () => {
     const analysis = liveTradeAnalysis();
     setFirstLegBook(analysis, 100, 104);
-    const r = new PaperTradingEngine({ accountCapital: CAP }, { allowMock: false }).processRecommendation(analysis, M);
+    const r = new PaperTradingEngine({ accountCapital: CAP }, { allowMock: false, depthSource: liveDepthFor(analysis, M.getTime()) }).processRecommendation(analysis, M);
     assert.equal(r.created, false);
     assert.match(r.reason, /^EXECUTION_QUALITY_REJECTED: .* spread 3\.92% of mid exceeds 2\.50%/);
   });
@@ -42,7 +43,7 @@ describe("paper engine spread gate (2.5% of mid, crossed books refused)", () => 
   it("refuses a crossed book (bid above ask), whose spread cannot be verified", () => {
     const analysis = liveTradeAnalysis();
     setFirstLegBook(analysis, 102, 100);
-    const r = new PaperTradingEngine({ accountCapital: CAP }, { allowMock: false }).processRecommendation(analysis, M);
+    const r = new PaperTradingEngine({ accountCapital: CAP }, { allowMock: false, depthSource: liveDepthFor(analysis, M.getTime()) }).processRecommendation(analysis, M);
     assert.equal(r.created, false);
     assert.match(r.reason, /^EXECUTION_QUALITY_REJECTED: .* spread unverified of mid exceeds 2\.50%/);
   });
@@ -50,7 +51,7 @@ describe("paper engine spread gate (2.5% of mid, crossed books refused)", () => 
   it("does not refuse on spread a leg inside the limit: 100/102 is 1.98% of mid", () => {
     const analysis = liveTradeAnalysis();
     setFirstLegBook(analysis, 100, 102);
-    const r = new PaperTradingEngine({ accountCapital: CAP }, { allowMock: false }).processRecommendation(analysis, M);
+    const r = new PaperTradingEngine({ accountCapital: CAP }, { allowMock: false, depthSource: liveDepthFor(analysis, M.getTime()) }).processRecommendation(analysis, M);
     assert.doesNotMatch(r.reason, /spread/);
   });
 });

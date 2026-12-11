@@ -1,3 +1,4 @@
+import { liveDepthAt } from "../testFixtures/liveDepth.ts";
 // Intraday option exits: 45-minute theta time-exit, hard session square-off (NSE 15:15 IST, MCX 23:15 IST), costed sync.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -64,7 +65,7 @@ describe("intraday exits through the engine and /readiness", () => {
     const { getPaperTradingEngine } = await import("./paperStore.ts");
     const { PaperTradingEngine } = await import("../paperEngine.ts");
     const g = globalThis as unknown as { __upstoxPaperEngine?: unknown };
-    g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false });
+    g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false, depthSource: liveDepthAt(MIDDAY.getTime()) });
     const snapshot = liveSnapshot(openedAt);
     const opp = createPaperOpportunity({
       instrumentType: "OPTION", underlying: "NIFTY", symbol: null, instrumentKey: "NSE_FO|12345", optionType: "CE",

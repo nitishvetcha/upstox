@@ -1,3 +1,4 @@
+import { procRec } from "../../lib/testFixtures/liveDepth.ts";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -60,8 +61,8 @@ describe("PaperTrading section page profile isolation", () => {
         legs: [{ side: "BUY" as const, type: "CE" as const, strike: atmStrike, ltp: 100 }],
       },
     };
-    assert.equal(engine.processRecommendation(execAnalysis, NOW).created, true);
-    assert.equal(engine.processRecommendation(labAnalysis, NOW, undefined, { strategyProfile: "lab-candle-5m" }).created, true);
+    assert.equal(procRec(engine, execAnalysis, NOW).created, true);
+    assert.equal(procRec(engine, labAnalysis, NOW, undefined, { strategyProfile: "lab-candle-5m" }).created, true);
     PaperTradingPage = (await import("../../app/(dashboard)/paper-trading/page.tsx")).default;
   });
 

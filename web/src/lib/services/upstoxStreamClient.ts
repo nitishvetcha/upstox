@@ -2,12 +2,33 @@
 // Manages real-time market data feed connection, Protobuf binary decoding,
 // auto-reconnection, and fallback simulation mode for offline/paper trading.
 
-import { decodeFeedResponse, normaliseFeeds } from "../liveEvidence/wsDecoder.ts";
+import { decodeFeedResponse, normaliseFeeds, type NormalisedFeed } from "../liveEvidence/wsDecoder.ts";
 import { quoteManager } from "./streamingQuoteManager.ts";
 import { getAccessToken } from "./upstoxAuth.ts";
 import { ALL_UNDERLYINGS, getActiveUnderlyingKey, INSTRUMENTS, COMMODITIES, isIndexId } from "./instrumentRegistry.ts";
 import { commodityMarketStatus, marketStatus, MIN_LTT_EPOCH_MS } from "../time.ts";
 import { UPSTOX_API_BASE } from "./upstoxEndpoints.ts";
+
+// One quote-manager input per feed with a last price. The frame's currentTs travels with the feed so the depth gate can age the book.
+export function tickInputsOf(normalised: { currentTs: number | null; feeds: NormalisedFeed[] }): Parameters<typeof quoteManager.ingestTick>[0][] {
+  const out: Parameters<typeof quoteManager.ingestTick>[0][] = [];
+  for (const feed of normalised.feeds) {
+    if (feed.ltp == null) continue;
+    out.push({
+      instrumentKey: feed.instrumentKey,
+      ltp: feed.ltp,
+      ltt: feed.ltt ?? Date.now(),
+      bid: feed.bids[0]?.price ?? null,
+      ask: feed.asks[0]?.price ?? null,
+      feedTs: normalised.currentTs,
+      volume: feed.vtt,
+      oi: feed.oi,
+      iv: feed.iv,
+      delta: feed.greeks?.delta ?? null,
+    });
+  }
+  return out;
+}
 
 export type StreamClientStatus =
   | "DISCONNECTED"
@@ -63,6 +84,18 @@ export class UpstoxStreamClient {
 
   public getSubscribedInstruments(): string[] {
     return Array.from(this.subscribedInstruments);
+  }
+
+  /** Adds keys to the live subscription. Keys not yet subscribed go out in a new frame when the socket is open; otherwise on the next connect. */
+  public subscribeInstruments(keys: string[]): void {
+    let added = false;
+    for (const key of keys) {
+      if (key && !this.subscribedInstruments.has(key)) {
+        this.subscribedInstruments.add(key);
+        added = true;
+      }
+    }
+    if (added) this.sendSubscriptionFrame();
   }
 
   /**
@@ -205,23 +238,7 @@ export class UpstoxStreamClient {
     try {
       const decoded = decodeFeedResponse(bytes);
       const normalised = normaliseFeeds(decoded);
-      for (const feed of normalised.feeds) {
-        if (feed.ltp != null) {
-          const bestBid = feed.bids[0]?.price ?? null;
-          const bestAsk = feed.asks[0]?.price ?? null;
-          quoteManager.ingestTick({
-            instrumentKey: feed.instrumentKey,
-            ltp: feed.ltp,
-            ltt: feed.ltt ?? Date.now(),
-            bid: bestBid,
-            ask: bestAsk,
-            volume: feed.vtt,
-            oi: feed.oi,
-            iv: feed.iv,
-            delta: feed.greeks?.delta ?? null,
-          });
-        }
-      }
+      for (const input of tickInputsOf(normalised)) quoteManager.ingestTick(input);
       this.status = "STREAMING";
     } catch {
       // Handle quarantine / decode error gracefully

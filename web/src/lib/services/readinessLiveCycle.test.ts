@@ -1,3 +1,4 @@
+import { liveDepthAt } from "../testFixtures/liveDepth.ts";
 // Regression: a live PAPER_CYCLE trade must move /readiness from excluded to costed, and the monitor must not close it first.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -41,7 +42,7 @@ describe("live PAPER_CYCLE trade reaches readiness as a costed record", () => {
     const { syncLinkedOpportunities } = await import("./paperOpportunitySync.ts");
     const { PaperTradingEngine } = await import("../paperEngine.ts");
     const g = globalThis as unknown as { __upstoxPaperEngine?: unknown };
-    g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false });
+    g.__upstoxPaperEngine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false, depthSource: liveDepthAt(MIDDAY.getTime()) });
 
     const snapshot = liveSnapshot(MIDDAY);
     const opp = createPaperOpportunity({

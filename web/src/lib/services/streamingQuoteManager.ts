@@ -18,9 +18,15 @@ export interface StreamingQuote {
   delta?: number | null;
   latencyMs: number;
   updatedAt: number;
+  // Feed server time (WebSocket frame currentTs, epoch ms) of the last tick that carried bid AND ask. Null when that
+  // frame had no currentTs. Carried forward only with the book it came from, never refreshed by LTP-only ticks.
+  depthFeedTs: number | null;
 }
 
 export type TickListener = (quote: StreamingQuote) => void;
+
+// Option subscriptions add hundreds of keys; the cap must hold them all, or a live option quote is evicted and its entry rejected.
+export const MAX_TRACKED_QUOTES = 2000;
 
 class StreamingQuoteManager {
   private quotes = new Map<string, StreamingQuote>();
@@ -35,6 +41,7 @@ class StreamingQuoteManager {
     ltt?: number;
     bid?: number | null;
     ask?: number | null;
+    feedTs?: number | null;
     volume?: number | null;
     oi?: number | null;
     iv?: number | null;
@@ -52,6 +59,9 @@ class StreamingQuoteManager {
 
     const bid = input.bid != null ? input.bid : (existing?.bid ?? null);
     const ask = input.ask != null ? input.ask : (existing?.ask ?? null);
+    // A tick that carries a book stamps it with its own frame time; a tick without one keeps the old book and its old stamp.
+    const hasBook = input.bid != null && input.ask != null;
+    const depthFeedTs = hasBook ? (input.feedTs ?? null) : (existing?.depthFeedTs ?? null);
 
     const spreadPct =
       bid != null && ask != null && input.ltp > 0
@@ -76,10 +86,11 @@ class StreamingQuoteManager {
       delta: input.delta != null ? input.delta : (existing?.delta ?? null),
       latencyMs,
       updatedAt: now,
+      depthFeedTs,
     };
 
     this.quotes.set(input.instrumentKey, quote);
-    if (this.quotes.size > 500) {
+    if (this.quotes.size > MAX_TRACKED_QUOTES) {
       const oldest = this.quotes.keys().next().value;
       if (oldest) this.quotes.delete(oldest);
     }

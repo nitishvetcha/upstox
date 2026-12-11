@@ -1,3 +1,4 @@
+import { procRec } from "../testFixtures/liveDepth.ts";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -85,14 +86,14 @@ describe("Strategy Lab API & session-monitor profile isolation", () => {
         legs: [{ side: "BUY" as const, type: "CE" as const, strike: atmStrike, ltp: 100 }],
       },
     };
-    const execRes = engine.processRecommendation(execAnalysis, NOW, undefined, { opportunityId: "opp-exec-1" });
+    const execRes = procRec(engine, execAnalysis, NOW, undefined, { opportunityId: "opp-exec-1" });
     assert.equal(execRes.created, true, execRes.reason);
 
     // 2. Open one lab-candle-5m trade and one lab-scalp-2m trade
     const candleAnalysis = buildLabAnalysis(snap, { profile: "lab-candle-5m", direction: "LONG", strike: atmStrike, optionType: "CE" }, NOW);
     const scalpAnalysis = buildLabAnalysis(snap, { profile: "lab-scalp-2m", direction: "LONG", strike: atmStrike, optionType: "CE" }, NOW);
-    assert.equal(engine.processRecommendation(candleAnalysis, NOW, undefined, { opportunityId: "opp-lab-c", strategyProfile: "lab-candle-5m" }).created, true);
-    assert.equal(engine.processRecommendation(scalpAnalysis, NOW, undefined, { opportunityId: "opp-lab-s", strategyProfile: "lab-scalp-2m" }).created, true);
+    assert.equal(procRec(engine, candleAnalysis, NOW, undefined, { opportunityId: "opp-lab-c", strategyProfile: "lab-candle-5m" }).created, true);
+    assert.equal(procRec(engine, scalpAnalysis, NOW, undefined, { opportunityId: "opp-lab-s", strategyProfile: "lab-scalp-2m" }).created, true);
 
     // 3. Save matching opportunities (1 exec-v1 + 1 lab-candle-5m)
     oppStore.savePaperOpportunity(oppMonitor.createPaperOpportunity({
