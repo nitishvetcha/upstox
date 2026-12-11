@@ -202,3 +202,24 @@ describe("sqliteLedger — Flat File Migration", () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 });
+
+describe("sqliteLedger — candidate-time columns", () => {
+  it("adds the columns to a table created before them, and is safe to run twice", () => {
+    const db = new DatabaseSync(":memory:");
+    initSchema(db);
+    db.exec("DROP INDEX idx_popp_filter_version; ALTER TABLE paper_opportunities DROP COLUMN filter_version; ALTER TABLE paper_opportunities DROP COLUMN entry_spread_pct; ALTER TABLE paper_opportunities DROP COLUMN entry_quote_age_ms;");
+    initSchema(db);
+    initSchema(db);
+    const cols = (db.prepare("PRAGMA table_info(paper_opportunities)").all() as Array<{ name: string }>).map((c) => c.name);
+    assert.ok(cols.includes("filter_version") && cols.includes("entry_spread_pct") && cols.includes("entry_quote_age_ms"));
+  });
+
+  it("writes the candidate filter version and spread to their columns", () => {
+    const db = new DatabaseSync(":memory:");
+    initSchema(db);
+    const opp = createMockOpportunity({ filterVersion: "exec-v1.2 (2026-12-12)", spread: 1.25, entryQuoteAgeMs: null });
+    saveOpportunityToSqlite(opp, db);
+    const row = db.prepare("SELECT filter_version, entry_spread_pct, entry_quote_age_ms FROM paper_opportunities WHERE id = ?").get(opp.id) as Record<string, unknown>;
+    assert.deepEqual({ ...row }, { filter_version: "exec-v1.2 (2026-12-12)", entry_spread_pct: 1.25, entry_quote_age_ms: null });
+  });
+});

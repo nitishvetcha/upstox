@@ -87,6 +87,14 @@ export function initSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_popp_created_at ON paper_opportunities(created_at);
     CREATE INDEX IF NOT EXISTS idx_pevt_opp_id ON paper_events(opportunity_id);
   `);
+
+  // Candidate-time values, written once at creation. Do NOT use for trade-level readiness (that reads trades.json).
+  // Guarded ALTERs add the columns to a database created before them.
+  const cols = new Set((db.prepare("PRAGMA table_info(paper_opportunities)").all() as Array<{ name: string }>).map((c) => c.name));
+  for (const [name, type] of [["filter_version", "TEXT"], ["entry_spread_pct", "REAL"], ["entry_quote_age_ms", "INTEGER"]] as const) {
+    if (!cols.has(name)) db.exec(`ALTER TABLE paper_opportunities ADD COLUMN ${name} ${type}`);
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS idx_popp_filter_version ON paper_opportunities(filter_version, opened_at);");
 }
 
 /** Returns singleton SQLite instance, or connects to specified path. */
@@ -139,12 +147,14 @@ export function saveOpportunityToSqlite(
       id, created_at, updated_at, source, instrument_type, underlying, symbol,
       strike, option_type, strategy_type, direction, entry, stop, target1, target2,
       score, confidence, grade, status, opened_at, closed_at, exit_price,
-      exit_reason, realized_pnl, realized_r, provenance, raw_json
+      exit_reason, realized_pnl, realized_r, provenance, raw_json,
+      filter_version, entry_spread_pct, entry_quote_age_ms
     ) VALUES (
       ?, ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?, ?,
-      ?, ?, ?, ?, ?
+      ?, ?, ?, ?, ?,
+      ?, ?, ?
     )
     ON CONFLICT(id) DO UPDATE SET
       updated_at = excluded.updated_at,
@@ -185,6 +195,9 @@ export function saveOpportunityToSqlite(
     opp.realizedR ?? null,
     opp.provenance ?? null,
     JSON.stringify(opp),
+    opp.filterVersion ?? null,
+    opp.spread ?? null,
+    opp.entryQuoteAgeMs ?? null,
   );
 
   // Sync audit events

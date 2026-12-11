@@ -211,6 +211,7 @@ function optionToPaper(
     oi: c.oi,
     volume: c.volume,
     spread: c.spreadPct,
+    filterVersion: ACTIVE_FILTER_VERSION,
     score: c.opportunityScore,
     confidence: c.confidence,
     grade: c.grade,

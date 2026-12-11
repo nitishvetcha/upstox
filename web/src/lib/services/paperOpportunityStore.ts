@@ -145,6 +145,10 @@ export interface PaperOpportunity {
   oi: number | null;
   volume: number | null;
   spread: number | null;          // bid-ask spread %
+  // Candidate-time values, written at creation. Mirrored to paper_opportunities columns for recommendation grading only;
+  // trade-level readiness reads trades.json (entryQuoteAgeMs / entrySpreadPct / filterVersion on the trade).
+  filterVersion?: string | null;  // exec-v1.2 entry windows apply only to exec-v1.2 candidates
+  entryQuoteAgeMs?: number | null; // null when the candidate has no depth-feed stamp
   atr: number | null;
 
   // Scoring (immutable snapshot)

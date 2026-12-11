@@ -455,6 +455,8 @@ interface CreatePaperOpportunityInput {
   oi?: number | null;
   volume?: number | null;
   spread?: number | null;
+  filterVersion?: string | null;
+  entryQuoteAgeMs?: number | null;
   atr?: number | null;
   score: number;
   confidence: number;
@@ -519,6 +521,8 @@ export function createPaperOpportunity(
     oi: input.oi ?? null,
     volume: input.volume ?? null,
     spread: input.spread ?? null,
+    filterVersion: input.filterVersion ?? null,
+    entryQuoteAgeMs: input.entryQuoteAgeMs ?? null,
     atr: input.atr ?? null,
     score: input.score,
     confidence: input.confidence,
