@@ -16,6 +16,7 @@ import { getNotificationConfig } from "../src/lib/services/notificationService.t
 import { listTrackedPicks } from "../src/lib/services/trackedPicksStore.ts";
 import { recordBotHeartbeat } from "../src/lib/services/botHeartbeat.ts";
 import { upstoxStreamClient } from "../src/lib/services/upstoxStreamClient.ts";
+import { tickBotDepthHealth } from "../src/lib/services/botDepthHealthWriter.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -188,6 +189,9 @@ async function main() {
 
   // The collector's depth stamp reads this process's quote store, so this process needs its own stream (second of the 2 sockets).
   void upstoxStreamClient.ensureStarted().catch(() => {});
+  // Live Diagnostics reads this file: written now and every 30 s. If the bot is down, the file stops refreshing and ages out.
+  tickBotDepthHealth();
+  setInterval(() => { if (!isStopping) tickBotDepthHealth(); }, 30_000);
   // Run initial tick immediately
   await marketScheduleRunner.tick(new Date()).catch(() => {});
 }
