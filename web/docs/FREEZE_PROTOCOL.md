@@ -1,0 +1,58 @@
+# Freeze protocol: exec-v1.2
+
+Applies to the Exec-V1 paper ledger from `EXEC_V1_2_EFFECTIVE_FROM` (2026-12-12 00:00 IST) until the 250-trade readiness gate completes or the ledger is reset.
+
+## Frozen while exec-v1.2 runs
+
+Only these changes are allowed:
+
+1. Bug fixes that restore fail-closed behaviour.
+2. Telemetry-only additions that do not alter entry or exit decisions.
+3. Alert-format fixes that do not alter trade logic.
+
+Anything else is a **sample reset**: bump `EXEC_V1_2_FILTER_VERSION`, set a new effective date, restart the readiness counter, and record the reason in the changelog below.
+
+## Frozen constants
+
+- `EXEC_V1_EFFECTIVE_FROM`, `exec-v1.1`, and `src/lib/engine/strategy.ts` with every frozen hash: not touched by v1.2.
+- Broker order endpoints stay blocked. The allow-list is OAuth, `/v2/charges/brokerage` and `/v2/charges/margin`.
+- `EXECUTION_MODE` stays `PAPER`.
+
+## Exit-change gate: explicit override (2026-12-11)
+
+The 2026-12-03 exit-change gate requires 100+ costed closed exec-v1 trades with net profit factor above 1.0 before any exit tweak ships.
+
+**Override, by explicit user sign-off on 2026-12-11.** Reason: the gate cannot be met on the timeline. Exec-v1.2 resets the readiness counter to zero, so the 100-trade population cannot be reached before the v1.2 250-trade gate. Exit layers (premium stops, time stop, giveback change) ship under exec-v1.2 on this override.
+
+## Bisection order if v1.2 fails the 250-trade gate
+
+1. Revert the exit layers first: Layer 1 and Layer 2 premium stops, TIME_STOP, and the Layer 3 giveback change.
+2. Keep the entry windows, the WebSocket depth telemetry, the ledger columns, the daily cap, and the alert changes.
+3. Reset the readiness counter.
+4. Retest from zero.
+
+## Push and deploy rules
+
+- No push to `origin/main` between 09:15 and 15:30 IST. Commits are prepared during the day.
+- `6e86b25f` (exec-v1.1 candle VIX gate, live VIX quote, lane badge, MF holdings) pushes first, after 15:35 IST.
+- The exec-v1.2 push waits until the WebSocket depth check passes. It does not share a push with `6e86b25f`.
+- **Gate for the exec-v1.2 push:** a manual end-to-end check must show a real paper entry with a non-null `entry_quote_age_ms` taken from the depth feed's `currentTs`. There is no REST fallback. If the WebSocket wiring is not ready by the push window, the v1.2 push is skipped and exec-v1.1 keeps running.
+
+## Commit order for exec-v1.2
+
+1. Version switch and this freeze document.
+2. WebSocket depth wiring and telemetry. This commit blocks further pushes until verified.
+3. Entry windows and expiry overrides.
+4. Ledger columns, daily cap, readiness gate.
+5. Alert templates, `trade_id` guard, `ALERT_FAILED`, EOD summary.
+6. Premium stops (Layers 1–2).
+7. TIME_STOP and the Layer 3 giveback change.
+
+## Naming
+
+- The spec's `BE_FLOOR` is implemented as `BREAKEVEN_STOP`. The enum keeps `BREAKEVEN_STOP`.
+- The 5m Candle lane keeps its 13:30 entry cutoff. A 13:00 cutoff is a separate follow-up experiment, after `6e86b25f` has run a few sessions.
+
+## Changelog
+
+- 2026-12-11: Freeze protocol written. Exit-change gate overridden by explicit user sign-off. `EXEC_V1_2_EFFECTIVE_FROM` set to 2026-12-12 00:00 IST.
