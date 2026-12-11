@@ -40,6 +40,7 @@ import {
   type SupportedSettlementSymbol,
 } from "./services/settlementIngestion.ts";
 import type { PaperTradeSettlementMetadata } from "./paperTypes.ts";
+import { logEvent } from "./ops/structuredLog.ts";
 
 // The live session (09:15 to 15:15 IST): lab stops are checked on a stale quote's last mark only inside it.
 const inLabSession = (now: Date) => {
@@ -280,6 +281,7 @@ export class PaperTradingEngine {
   private blocked: string | null;
   private depthSource: DepthSource | null;
   private filterVersion: string;
+  private futureQuoteRejects: number[] = []; // decision times of consecutive FUTURE_QUOTE_TS refusals
   public lastPersistError: string | null = null;
 
   constructor(overrideConfig?: Partial<RiskConfig>, options: PaperEngineOptions = {}) {
@@ -352,6 +354,19 @@ export class PaperTradingEngine {
   /**
    * Attempts to process an analysis recommendation and create a paper trade.
    */
+  // Clock-skew watch: three refused entries on a future-stamped book within 120 s point at our clock, not at the book.
+  // The refusal stays fail-closed; this makes it visible in the log.
+  private noteFutureQuoteReject(nowMs: number, feedTs: number | null): void {
+    this.futureQuoteRejects = [...this.futureQuoteRejects.filter((t) => nowMs - t <= 120_000), nowMs];
+    if (this.futureQuoteRejects.length < 3) return;
+    logEvent("warn", "CLOCK_SKEW_SUSPECTED", {
+      serverClock: new Date().toISOString(),
+      decisionTime: new Date(nowMs).toISOString(),
+      lastFeedTs: feedTs === null ? null : new Date(feedTs).toISOString(),
+      rejectsInWindow: this.futureQuoteRejects.length,
+    });
+  }
+
   public processRecommendation(
     analysis: Analysis,
     now: Date = new Date(),
@@ -451,12 +466,18 @@ export class PaperTradingEngine {
         const key = keyOf(leg);
         if (!this.depthSource) return { created: false, trade: null, reason: `DEPTH_QUOTE_REJECTED: depth source not configured for ${leg.strike} ${leg.type}` };
         if (!key) return { created: false, trade: null, reason: `DEPTH_QUOTE_REJECTED: ${leg.strike} ${leg.type} has no instrument key` };
-        const gate = depthQuoteGate(this.depthSource.get(key), now.getTime());
-        if (!gate.ok) return { created: false, trade: null, reason: `DEPTH_QUOTE_REJECTED: ${leg.strike} ${leg.type} ${gate.reason}` };
+        const book = this.depthSource.get(key);
+        const gate = depthQuoteGate(book, now.getTime());
+        if (!gate.ok) {
+          if (gate.reason === "FUTURE_QUOTE_TS") this.noteFutureQuoteReject(now.getTime(), book?.depthFeedTs ?? null);
+          else this.futureQuoteRejects = [];
+          return { created: false, trade: null, reason: `DEPTH_QUOTE_REJECTED: ${leg.strike} ${leg.type} ${gate.reason}` };
+        }
         worstAge = Math.max(worstAge, gate.quoteAgeMs);
         worstSpread = Math.max(worstSpread, gate.spreadPct);
         if (gate.freshnessFlag) lowFreshness = true;
       }
+      this.futureQuoteRejects = [];
       depthTelemetry = { entryQuoteAgeMs: worstAge, entrySpreadPct: worstSpread, entryFreshnessFlag: lowFreshness ? "LOW_FRESHNESS" : null };
     }
 
