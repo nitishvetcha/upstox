@@ -37,6 +37,8 @@ function ledgerOf(trades: PaperTrade[]) {
       t[field] = status;
       return true;
     },
+    recordEntryBuy: () => true,
+    recordMilestone: () => true,
   };
 }
 

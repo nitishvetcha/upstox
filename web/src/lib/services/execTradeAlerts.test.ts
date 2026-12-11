@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { dispatchPendingTradeAlerts, entryAlertFor, execAlertChannel, EXEC_V12_LANE } from "./execTradeAlerts.ts";
+import { dispatchPendingTradeAlerts, dispatchTradeMilestones, entryAlertFor, execAlertChannel, EXEC_V12_LANE } from "./execTradeAlerts.ts";
 import { renderEntryAlert } from "../lab/labAlertMessages.ts";
 import { EXEC_V1_2_FILTER_VERSION } from "./executionFilters.ts";
 import { createPaperOpportunity } from "./paperOpportunityMonitor.ts";
@@ -45,6 +45,18 @@ function fakeLedger(trades: PaperTrade[]) {
       t[field] = status;
       return true;
     },
+    recordEntryBuy(id: string) {
+      const t = trades.find((x) => x.id === id);
+      if (!t) return false;
+      t.entryBuy = true;
+      return true;
+    },
+    recordMilestone(id: string, key: string) {
+      const t = trades.find((x) => x.id === id);
+      if (!t) return false;
+      t.milestonesSent = [...(t.milestonesSent ?? []), key];
+      return true;
+    },
   };
 }
 
@@ -65,6 +77,17 @@ describe("dispatchPendingTradeAlerts", () => {
     assert.equal(t.entryAlertStatus, "SENT");
     assert.equal(await dispatchPendingTradeAlerts(ledger, now, okSender(sent)), 0);
     assert.equal(sent.length, 1, "a recorded entry is never re-sent");
+  });
+
+  it("a delivered entry that reads BUY sets entryBuy; a WAIT entry does not", async () => {
+    const wait = trade();
+    await dispatchPendingTradeAlerts(fakeLedger([wait]), now, okSender([]));
+    assert.notEqual(wait.entryBuy, true, "no live price reads WAIT, so no BUY flag");
+    const buy = trade({ id: "pt_buy", legs: [{ side: "BUY", type: "CE", strike: 24500, entryLtp: 139.5 }] });
+    const sent: string[] = [];
+    await dispatchPendingTradeAlerts(fakeLedger([buy]), now, okSender(sent));
+    assert.equal(sent[0].split("\n")[0], "🟢 ACTIONABLE · BUY (1 LOT)");
+    assert.equal(buy.entryBuy, true);
   });
 
   it("sends the exit alert for a closed exec-v1.2 trade and skips other lanes and pending trades", async () => {
@@ -178,5 +201,53 @@ describe("entry alert sizing uses the trade's own lot (SENSEX 20)", () => {
     const alert = entryAlertFor(trade, { grade: "A+" });
     assert.equal(alert.qty, 20);
     assert.equal(alert.capital1Lot, 2000, "entry 100 × 20 units");
+  });
+});
+
+describe("dispatchTradeMilestones", () => {
+  const open = (over: Record<string, unknown> = {}) =>
+    trade({
+      status: "OPEN", entryBuy: true, lots: 1, quantity: 65, entryPrice: 100, target1: 140, stopLoss: 80, riskAmount: 2000,
+      currentPrice: 120, marketDataTimestamp: new Date(now.getTime() - 10_000).toISOString(), milestonesSent: [],
+      index: "NIFTY", expiry: "2026-12-18", legs: [{ side: "BUY", type: "CE", strike: 26000, entryLtp: 100, entryFillPrice: 100 }],
+      ...over,
+    });
+
+  it("sends the T1 approach once, records it on the trade, and does not repeat it", async () => {
+    const t = open();
+    const ledger = fakeLedger([t]);
+    const sent: string[] = [];
+    assert.equal(await dispatchTradeMilestones(ledger, now, okSender(sent)), 1);
+    assert.match(sent[0], /APPROACHING T1 \(85%\+\) · TRAIL STOP OR BOOK PARTIAL/);
+    assert.deepEqual(t.milestonesSent, ["T1_85"]);
+    assert.equal(await dispatchTradeMilestones(ledger, now, okSender(sent)), 0);
+    assert.equal(sent.length, 1);
+  });
+
+  it("a failed send is not recorded, so the next cycle retries it", async () => {
+    const t = open();
+    const ledger = fakeLedger([t]);
+    assert.equal(await dispatchTradeMilestones(ledger, now, async () => false), 0);
+    assert.deepEqual(t.milestonesSent, []);
+    const sent: string[] = [];
+    assert.equal(await dispatchTradeMilestones(ledger, now, okSender(sent)), 1);
+  });
+
+  it("a trade whose entry was not a BUY never gets milestones", async () => {
+    const sent: string[] = [];
+    assert.equal(await dispatchTradeMilestones(fakeLedger([open({ entryBuy: null })]), now, okSender(sent)), 0);
+    assert.equal(sent.length, 0);
+  });
+
+  it("a stale or missing quote sends nothing (fail closed)", async () => {
+    const sent: string[] = [];
+    assert.equal(await dispatchTradeMilestones(fakeLedger([open({ marketDataTimestamp: new Date(now.getTime() - 300_000).toISOString() })]), now, okSender(sent)), 0);
+    assert.equal(await dispatchTradeMilestones(fakeLedger([open({ currentPrice: null })]), now, okSender(sent)), 0);
+    assert.equal(sent.length, 0);
+  });
+
+  it("a two-lot trade is outside the one-lot calibration and gets nothing", async () => {
+    const sent: string[] = [];
+    assert.equal(await dispatchTradeMilestones(fakeLedger([open({ lots: 2 })]), now, okSender(sent)), 0);
   });
 });

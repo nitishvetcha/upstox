@@ -177,6 +177,10 @@ export interface PaperTrade {
   // Telegram outcome of the entry and exit alerts (exec-v1.2 trades). Absent: not yet sent. Persisted in the ledger JSON.
   entryAlertStatus?: "SENT" | "ALERT_FAILED" | null;
   exitAlertStatus?: "SENT" | "ALERT_FAILED" | null;
+  // exec-v1.2: the entry alert carried a green BUY verdict. Only these trades get lifecycle milestone alerts.
+  entryBuy?: boolean | null;
+  // Milestone alerts already sent for this trade (e.g. "BE_0.6R", "T1_85"). Persisted, so a restart never repeats one.
+  milestonesSent?: string[] | null;
   // exec-v1.2: the 5m opening-range level at entry (spot when the range was missing). Absent or null on older trades.
   entryTriggerPrice?: number | null;
   // Exit fill vs the book's reference side, bps (positive = worse). Null when no quote was available at exit.

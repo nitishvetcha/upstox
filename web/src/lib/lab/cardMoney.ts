@@ -5,9 +5,9 @@ import { costsFor, DEFAULT_TRANSACTION_COSTS } from "../services/transactionCost
 import { maxEntryForNetRr } from "../options/manualExecution.ts";
 
 // Exec-V1 default slippage when no override is passed (optionsPricingEngine: 1% entry, 1% exit, 2% stop gap).
-const ENTRY_SLIP = 0.01;
-const EXIT_SLIP = 0.01;
-const STOP_GAP = 0.02;
+export const ENTRY_SLIP = 0.01;
+export const EXIT_SLIP = 0.01;
+export const STOP_GAP = 0.02;
 
 export interface LabCardMoney {
   maxEntry: number | null; // highest premium that still clears 1.5x net reward / net risk

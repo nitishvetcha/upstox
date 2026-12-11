@@ -18,7 +18,7 @@ import type { Snapshot, UnderlyingId } from "../types.ts";
 import { getSnapshot } from "./market.ts";
 import { isCommodityId, isUnderlyingId } from "./instrumentRegistry.ts";
 import { runOpenFlow } from "./paperOpportunityOpenFlow.ts";
-import { dispatchPendingTradeAlerts } from "./execTradeAlerts.ts";
+import { dispatchPendingTradeAlerts, dispatchTradeMilestones } from "./execTradeAlerts.ts";
 import { runLabCollection } from "../lab/live.ts";
 import { runLabAlerts } from "../lab/labAlerts.ts";
 import { regimeCountsOn } from "../lab/regimeLog.ts";
@@ -433,6 +433,7 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
       }
       // Runs every cycle, not only with open underlyings, so a deadline-swept exit is announced on the next tick.
       await dispatchPendingTradeAlerts(engine, now);
+      await dispatchTradeMilestones(engine, now);
       return { evaluated, errors };
     },
     sweepDeadlines: (now) => getPaperTradingEngine().closeDeadlineTrades(now),

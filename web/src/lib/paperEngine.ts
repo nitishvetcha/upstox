@@ -316,6 +316,28 @@ export class PaperTradingEngine {
   }
 
   // Writes a Telegram alert outcome onto the trade and persists it: the alert status is part of the audit trail.
+  public recordEntryBuy(tradeId: string): boolean {
+    return this.mutateTrade(tradeId, (t) => { t.entryBuy = true; });
+  }
+
+  public recordMilestone(tradeId: string, key: string): boolean {
+    return this.mutateTrade(tradeId, (t) => { t.milestonesSent = [...(t.milestonesSent ?? []), key]; });
+  }
+
+  // Applies one change and persists it; a failed write rolls the trade back and reports false.
+  private mutateTrade(tradeId: string, change: (t: PaperTrade) => void): boolean {
+    const trade = this.getTrade(tradeId);
+    if (!trade) return false;
+    const before = { entryBuy: trade.entryBuy, milestonesSent: trade.milestonesSent, updatedAt: trade.updatedAt };
+    change(trade);
+    trade.updatedAt = new Date().toISOString();
+    if (this.persist()) {
+      Object.assign(trade, before);
+      return false;
+    }
+    return true;
+  }
+
   public recordAlertStatus(tradeId: string, field: "entryAlertStatus" | "exitAlertStatus", status: "SENT" | "ALERT_FAILED"): boolean {
     const trade = this.getTrade(tradeId);
     if (!trade) return false;

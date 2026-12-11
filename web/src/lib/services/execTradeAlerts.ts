@@ -11,6 +11,7 @@ import { gradeCandidate } from "../recommendations/grade.ts";
 import { labCardMoney } from "../lab/cardMoney.ts";
 import { tradingDaysUntil } from "../recommendations/rationale.ts";
 import { dailyRisk } from "../execution/guardState.ts";
+import { dueMilestones, milestoneText } from "./tradeMilestones.ts";
 import { getPaperOpportunity } from "./paperOpportunityStore.ts";
 import { LAB_ALERT_FRESH_MS } from "../lab/labAlerts.ts";
 
@@ -22,7 +23,13 @@ const telegramSender: AlertSender = async (text) => (await sendTelegramMessage(t
 export interface AlertLedger {
   getTrades(): PaperTrade[];
   recordAlertStatus(tradeId: string, field: "entryAlertStatus" | "exitAlertStatus", status: "SENT" | "ALERT_FAILED"): boolean;
+  recordEntryBuy(tradeId: string): boolean;
+  recordMilestone(tradeId: string, key: string): boolean;
 }
+
+// A milestone needs a live price this fresh; an older quote is not a basis for "move your stop".
+const MILESTONE_MAX_QUOTE_AGE_MS = 120_000;
+const milestoneInFlight = new Set<string>();
 
 const finite = (x: number | null | undefined): number | null => (typeof x === "number" && Number.isFinite(x) ? x : null);
 
@@ -85,6 +92,36 @@ export function entryAlertFor(t: PaperTrade, ctx: EntryContext = {}): LabEntryAl
   };
 }
 
+// Milestone alerts for an open BUY trade: break-even at +0.6R net, and the approach to T1. A milestone is recorded on the
+// trade only after its send succeeds, so a failed send is retried on the next cycle.
+export async function dispatchTradeMilestones(ledger: AlertLedger, now: Date, send: AlertSender = telegramSender): Promise<number> {
+  let sent = 0;
+  for (const t of ledger.getTrades()) {
+    const leg = t.legs[0];
+    if (t.status !== "OPEN" || t.filterVersion !== EXEC_V1_2_FILTER_VERSION || t.entryBuy !== true || !leg) continue;
+    if ((t.lots ?? 1) !== 1 || milestoneInFlight.has(t.id)) continue; // one lot only, the guarded calibration size
+    const ltp = t.currentPrice;
+    const ageMs = t.marketDataTimestamp ? now.getTime() - Date.parse(t.marketDataTimestamp) : Number.NaN;
+    if (ltp === null || !Number.isFinite(ltp) || !(ageMs >= 0 && ageMs <= MILESTONE_MAX_QUOTE_AGE_MS)) continue; // fail closed: no fresh price, no alert
+    const due = dueMilestones({ entry: t.entryPrice, t1: t.target1, lot: t.quantity, riskAmount: t.riskAmount, ltp, sent: t.milestonesSent ?? [] });
+    for (const key of due) {
+      milestoneInFlight.add(t.id);
+      try {
+        const text = milestoneText(key, {
+          contract: `${t.index} ${leg.strike ?? ""} ${leg.type ?? ""} · exp ${t.expiry ?? "n/a"}`,
+          tradeId: t.id, entry: t.entryPrice, stop: t.stopLoss, t1: t.target1, ltp, lot: t.quantity,
+        });
+        if ((await send(text)) && ledger.recordMilestone(t.id, key)) sent++;
+      } catch {
+        // A send error leaves the milestone unrecorded, so the next cycle retries it.
+      } finally {
+        milestoneInFlight.delete(t.id);
+      }
+    }
+  }
+  return sent;
+}
+
 export function exitAlertFor(t: PaperTrade, ledger: AlertLedger, now: Date): LabExitAlert {
   const realizedR = t.riskAmount > 0 && t.realizedPnL != null ? t.realizedPnL / t.riskAmount : null;
   const peakR = finite(t.peakNetR);
@@ -126,6 +163,7 @@ export function execEntryBlockedByAlerts(): string | null {
 export async function dispatchPendingTradeAlerts(ledger: AlertLedger, now: Date, send: AlertSender = telegramSender): Promise<number> {
   let recorded = 0;
   const lockedOut = dailyRisk(ledger.getTrades(), now)?.lockedOut ?? null;
+  let entryBuy = false;
   const nowMs = now.getTime();
   const fresh = (iso: string | null) => iso !== null && nowMs - Date.parse(iso) >= 0 && nowMs - Date.parse(iso) <= LAB_ALERT_FRESH_MS;
   for (const t of ledger.getTrades()) {
@@ -141,12 +179,15 @@ export async function dispatchPendingTradeAlerts(ledger: AlertLedger, now: Date,
         const grade = t.opportunityId ? getPaperOpportunity(t.opportunityId)?.grade ?? null : null;
         const alert = entryAlertFor(t, { grade, lockedOut, now });
         if (!alert.verdict?.sendTelegram) continue; // B/C, Rejected and fail-closed states never reach Telegram
+        entryBuy = alert.verdict.buy === true;
         text = renderEntryAlert(alert);
       } else {
         text = renderExitAlert(exitAlertFor(t, ledger, now));
       }
       const status: AlertStatus = await execAlertChannel.send(EXEC_V12_LANE, text, send);
       if (ledger.recordAlertStatus(t.id, field, status)) recorded++;
+      // Only a delivered BUY entry makes the trade eligible for milestone alerts.
+      if (pendingEntry && status === "SENT" && entryBuy) ledger.recordEntryBuy(t.id);
     } catch {
       // A render error (missing trade_id) sends nothing and records nothing: the trade stays pending and visible as such.
     } finally {
