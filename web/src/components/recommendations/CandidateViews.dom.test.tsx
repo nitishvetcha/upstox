@@ -11,7 +11,7 @@ const raw = (over: Partial<RawCandidate> = {}): RawCandidate => ({
   grade: "A+", entry_spread_pct: 0.8, entry_quote_age_ms: 1_200, ...over,
 });
 
-test("a Prime A+ card on /scan waits for a live price, because the scan view carries none", () => {
+test("a Prime A+ card with no live price or lot size waits, it never reads BUY", () => {
   const html = renderToStaticMarkup(<CandidateCard c={toGraded(raw())} lockedOut={false} />);
   assert.match(html, /data-verdict="NO_LIVE_PRICE"/);
   assert.match(html, /NOT ACTIONABLE · WAIT \(NO LIVE PRICE\)/);
@@ -57,4 +57,23 @@ test("VerdictLine renders all six states the verdict can produce", () => {
     const html = renderToStaticMarkup(<VerdictLine verdict={actionVerdict({ ...base, ...over })} />);
     assert.ok(html.includes(expected), `expected "${expected}" in ${html}`);
   }
+});
+
+// /scan with a live quote: the lot gives Max Entry (entry 120, stop 104, T1 140, NIFTY lot 65 → ceiling well above 100).
+test("a Prime A+ /scan card with a live LTP under Max Entry reads BUY (1 LOT) and shows the ceiling", () => {
+  const html = renderToStaticMarkup(<CandidateCard c={toGraded(raw({ lotSize: 65, liveLtp: 100 }))} lockedOut={false} />);
+  assert.match(html, /data-verdict="BUY"/);
+  assert.match(html, /BUY \(1 LOT\)/);
+  assert.match(html, /Max entry<\/dt><dd>\d+\.\d{2}<\/dd>/);
+});
+
+test("a live LTP above Max Entry reads WAIT (ABOVE MAX ENTRY), never BUY", () => {
+  const html = renderToStaticMarkup(<CandidateCard c={toGraded(raw({ lotSize: 65, liveLtp: 500 }))} lockedOut={false} />);
+  assert.match(html, /data-verdict="ABOVE_MAX_ENTRY"/);
+  assert.doesNotMatch(html, /BUY \(1 LOT\)/);
+});
+
+test("a live LTP with no lot size stays NO LIVE PRICE: no ceiling means no BUY", () => {
+  const html = renderToStaticMarkup(<CandidateCard c={toGraded(raw({ lotSize: null, liveLtp: 100 }))} lockedOut={false} />);
+  assert.match(html, /data-verdict="NO_LIVE_PRICE"/);
 });

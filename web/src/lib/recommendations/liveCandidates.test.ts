@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { closeSqliteDb, getSqliteDb } from "../services/sqliteLedger.ts";
-import { candidateFromRow, loadLiveCandidates } from "./liveCandidates.ts";
+import { candidateFromRow, loadLiveCandidates, withLiveQuote } from "./liveCandidates.ts";
 import { toGraded } from "./candidates.ts";
 
 const NOW = new Date("2026-12-11T10:00:00+05:30");
@@ -68,5 +68,33 @@ describe("candidateFromRow", () => {
     assert.equal(c.entry_quote_age_ms, null);
     assert.equal(c.lane, "exec-v1.2");
     assert.equal(c.optionType, "CE");
+  });
+
+  it("reads the instrument key from the stored JSON and the lot size for the real-money indexes only", () => {
+    const base = { id: "k", strike: 24500, option_type: "CE", entry: 120, stop: 104, target1: 140, grade: "A+", entry_spread_pct: 0.8, entry_quote_age_ms: 1200 };
+    const nifty = candidateFromRow({ ...base, underlying: "NIFTY", raw_json: JSON.stringify({ instrumentKey: "NSE_FO|12345" }) });
+    assert.equal(nifty.instrumentKey, "NSE_FO|12345");
+    assert.equal(nifty.lotSize, 65);
+    assert.equal(nifty.liveLtp, null, "no quote until the page asks for one");
+    const sensex = candidateFromRow({ ...base, underlying: "SENSEX", raw_json: "{}" });
+    assert.equal(sensex.lotSize, null, "no lot for an underlying outside the calibration set: no BUY");
+    assert.equal(sensex.instrumentKey, null);
+    assert.equal(candidateFromRow({ ...base, underlying: "NIFTY", raw_json: "{not json" }).instrumentKey, null);
+  });
+});
+
+describe("withLiveQuote", () => {
+  const cand = (instrumentKey: string | null) => candidateFromRow({ id: "q", underlying: "NIFTY", strike: 24500, option_type: "CE", entry: 120, stop: 104, target1: 140, grade: "A+", entry_spread_pct: 0.8, entry_quote_age_ms: 1200, raw_json: JSON.stringify({ instrumentKey }) });
+  const quotes = new Map([["NSE_FO|12345", { ltp: 139.5, bid: 139, ask: 140, lastTradeTime: null }]]);
+
+  it("sets the fresh LTP and its arrival time when the key has a quote", () => {
+    const c = withLiveQuote(cand("NSE_FO|12345"), quotes, "2026-12-11T05:00:00.000Z");
+    assert.equal(c.liveLtp, 139.5);
+    assert.equal(c.liveLtpAt, "2026-12-11T05:00:00.000Z");
+  });
+
+  it("leaves LTP null when there is no quote or no key, so the card waits", () => {
+    assert.equal(withLiveQuote(cand("NSE_FO|99999"), quotes, "t").liveLtp, null);
+    assert.equal(withLiveQuote(cand(null), quotes, "t").liveLtp, null);
   });
 });

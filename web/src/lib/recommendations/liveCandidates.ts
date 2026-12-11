@@ -2,11 +2,16 @@
 import { getSqliteDb } from "../services/sqliteLedger.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { EXEC_V1_2_FILTER_VERSION } from "../services/executionFilters.ts";
+import type { LiveQuote } from "../services/liveOptionLtp.ts";
 import { istDay } from "../paperMath.ts";
 import type { RawCandidate } from "./candidates.ts";
 
 // TODO: after Commit 3g lands, live DB rows will populate entry_spread_pct and entry_quote_age_ms.
 // Until then, all rows grade Rejected/MISSING_TELEMETRY.
+
+// The lot sizes the live collector falls back to (liveOpportunityCollector lotSizeForLabel). The opportunity record does not
+// store its lot, so /scan reads them here. Real-money indexes only: any other underlying has no lot, so no Max Entry and no BUY.
+export const CALIBRATION_LOT_SIZE: Readonly<Record<string, number>> = { NIFTY: 65, BANKNIFTY: 30, FINNIFTY: 65 };
 
 export interface CandidateRow {
   id: string;
@@ -19,10 +24,23 @@ export interface CandidateRow {
   grade: string;
   entry_spread_pct: number | null;
   entry_quote_age_ms: number | null;
+  raw_json?: string | null;
+}
+
+// The stored opportunity is JSON (sqliteLedger writes JSON.stringify(opp)); the instrument key lives there, not in a column.
+function instrumentKeyOf(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const key = (JSON.parse(raw) as { instrumentKey?: unknown }).instrumentKey;
+    return typeof key === "string" && key.length > 0 ? key : null;
+  } catch {
+    return null;
+  }
 }
 
 // Pure: maps a row to the candidate shape. Null telemetry stays null so the grader fails closed.
 export function candidateFromRow(row: CandidateRow): RawCandidate {
+  const lotSize = CALIBRATION_LOT_SIZE[row.underlying.toUpperCase()] ?? null;
   return {
     id: row.id,
     symbol: row.underlying,
@@ -35,7 +53,17 @@ export function candidateFromRow(row: CandidateRow): RawCandidate {
     grade: row.grade,
     entry_spread_pct: row.entry_spread_pct ?? null,
     entry_quote_age_ms: row.entry_quote_age_ms ?? null,
+    instrumentKey: instrumentKeyOf(row.raw_json),
+    lotSize,
+    liveLtp: null,
+    liveLtpAt: null,
   };
+}
+
+// Pure: sets the fresh option LTP from the quote map. A candidate with no quote keeps liveLtp null, so its verdict fails safe.
+export function withLiveQuote(c: RawCandidate, quotes: Map<string, LiveQuote>, at: string): RawCandidate {
+  const q = c.instrumentKey ? quotes.get(c.instrumentKey) : undefined;
+  return q === undefined ? c : { ...c, liveLtp: q.ltp, liveLtpAt: at };
 }
 
 // Today's IST midnight as an instant, for the created_at lower bound.
@@ -45,7 +73,7 @@ function istMidnightIso(now: Date): string {
 
 export function loadLiveCandidates(now: Date = new Date(), db: DatabaseSync = getSqliteDb()): RawCandidate[] {
   const rows = db.prepare(
-    `SELECT id, underlying, strike, option_type, entry, stop, target1, grade, entry_spread_pct, entry_quote_age_ms
+    `SELECT id, underlying, strike, option_type, entry, stop, target1, grade, entry_spread_pct, entry_quote_age_ms, raw_json
        FROM paper_opportunities
       WHERE filter_version = ? AND provenance = 'LIVE_COLLECTOR' AND created_at >= ?
       ORDER BY created_at DESC`,

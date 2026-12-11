@@ -14,6 +14,10 @@ export interface RawCandidate {
   grade: string;                         // conviction, from the existing `grade` column (A+ / A / B / C / REJECT / UNGRADED)
   entry_spread_pct: number | null;       // Commit 4 column
   entry_quote_age_ms: number | null;     // Commit 4 column
+  instrumentKey?: string | null;         // option contract key, from the stored opportunity: the quote lookup needs it
+  lotSize?: number | null;               // one lot's units, for Max Entry; null when unknown (no BUY)
+  liveLtp?: number | null;               // fresh option LTP from this page load; null when no quote came back
+  liveLtpAt?: string | null;             // when that quote arrived (ISO)
 }
 
 export interface GradedCandidate extends RawCandidate {

@@ -6,9 +6,11 @@ import { LiveDiagnosticsCard } from "@/components/recommendations/LiveDiagnostic
 import { loadDepthHealth } from "@/lib/overview/depthHealth";
 import { buildOverviewSummary } from "@/lib/overview/summary";
 import { filterCandidates, PROVISIONAL_PRIME_NOTE, toGraded } from "@/lib/recommendations/candidates";
-import { loadLiveCandidates } from "@/lib/recommendations/liveCandidates";
+import { loadLiveCandidates, withLiveQuote } from "@/lib/recommendations/liveCandidates";
 import { getPaperTradingEngine } from "@/lib/services/paperStore";
 import { dailyRisk } from "@/lib/execution/guardState";
+import { getAccessToken } from "@/lib/services/upstoxAuth";
+import { fetchOptionLtps } from "@/lib/services/liveOptionLtp";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +19,13 @@ export default async function RecommendationsPage({ searchParams }: { searchPara
   const perfect = sp.perfect === "1";
   const debug = sp.debug === "1";
   const now = new Date();
-  const all = loadLiveCandidates(now).map(toGraded);
+  // Fresh option LTPs for the candidates, one batched read. No session or a failed read leaves liveLtp null: the card waits.
+  const rows = loadLiveCandidates(now);
+  const token = await getAccessToken().catch(() => null);
+  const keys = rows.flatMap((c) => (c.instrumentKey ? [c.instrumentKey] : []));
+  const live = token && keys.length ? await fetchOptionLtps(token, keys) : { quotes: new Map(), error: token ? null : "Live LTP unavailable: no connected Upstox session" };
+  const at = new Date().toISOString();
+  const all = rows.map((c) => toGraded(withLiveQuote(c, live.quotes, at)));
   const lockedOut = dailyRisk(getPaperTradingEngine().getTrades(), now)?.lockedOut ?? null;
   const shown = filterCandidates(all, { perfect });
   const prime = shown.filter((c) => c.fillGrade === "Prime");
@@ -35,6 +43,12 @@ export default async function RecommendationsPage({ searchParams }: { searchPara
       </div>
 
       <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">Live Scan</h1>
+
+      {live.error && (
+        <p className="rounded border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
+          {live.error}. Candidates wait (NOT ACTIONABLE), none reads BUY.
+        </p>
+      )}
 
       <MarketWindowPanel lanes={lanes} />
 

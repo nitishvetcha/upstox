@@ -1,6 +1,7 @@
 import type { GradedCandidate } from "@/lib/recommendations/candidates";
 import type { FillGrade } from "@/lib/recommendations/grade";
 import { actionVerdict, type ActionVerdict } from "@/lib/recommendations/actionVerdict";
+import { labCardMoney } from "@/lib/lab/cardMoney";
 import type { LaneCard } from "@/lib/overview/summary";
 import { formatCountdown } from "@/lib/countdown";
 
@@ -36,18 +37,29 @@ export function GradeBadges({ grade, fillGrade }: { grade: string; fillGrade: Fi
   );
 }
 
-// lockedOut: the daily loss lockout from the ledger (null when unknown). The scan view carries no live LTP or Max Entry,
-// so a Prime A+/A card waits with NO LIVE PRICE rather than guessing a buy.
-export function CandidateCard({ c, lockedOut = null }: { c: GradedCandidate; lockedOut?: boolean | null }) {
-  const verdict = actionVerdict({
+// Max Entry is the ceiling from the card's own entry/stop/T1 and lot. No lot or no live LTP leaves it null, so the verdict
+// waits (NO LIVE PRICE) rather than reading BUY on a guess.
+export function candidateMaxEntry(c: GradedCandidate): number | null {
+  if (c.lotSize == null) return null;
+  return labCardMoney({ entry: c.entry, stop: c.stop, target1: c.t1, lotSize: c.lotSize }).maxEntry;
+}
+
+export function candidateVerdict(c: GradedCandidate, lockedOut: boolean | null): ActionVerdict {
+  return actionVerdict({
     lane: "EXEC_V1",
     underlying: c.symbol,
     conviction: c.grade,
     fill: c.fillGrade,
-    ltp: null,
-    maxEntry: null,
+    ltp: c.liveLtp ?? null,
+    maxEntry: candidateMaxEntry(c),
     lockedOut,
   });
+}
+
+// lockedOut: the daily loss lockout from the ledger (null when unknown).
+export function CandidateCard({ c, lockedOut = null }: { c: GradedCandidate; lockedOut?: boolean | null }) {
+  const verdict = candidateVerdict(c, lockedOut);
+  const maxEntry = candidateMaxEntry(c);
   return (
     <article className="rounded-lg border border-zinc-800 p-4">
       <VerdictLine verdict={verdict} />
@@ -59,6 +71,8 @@ export function CandidateCard({ c, lockedOut = null }: { c: GradedCandidate; loc
         <div><dt className="text-xs text-zinc-500">Entry</dt><dd>{c.entry}</dd></div>
         <div><dt className="text-xs text-zinc-500">Stop</dt><dd>{c.stop}</dd></div>
         <div><dt className="text-xs text-zinc-500">T1</dt><dd>{c.t1}</dd></div>
+        <div><dt className="text-xs text-zinc-500">Max entry</dt><dd>{maxEntry === null ? "n/a" : maxEntry.toFixed(2)}</dd></div>
+        <div><dt className="text-xs text-zinc-500">Live LTP</dt><dd>{c.liveLtp == null ? "n/a" : c.liveLtp.toFixed(2)}</dd></div>
       </dl>
       <p className="mt-3 text-xs text-zinc-400">{c.fillReason}</p>
       <p className="mt-1 text-xs text-zinc-500">Lane {c.lane}</p>
@@ -67,7 +81,7 @@ export function CandidateCard({ c, lockedOut = null }: { c: GradedCandidate; loc
 }
 
 export function CandidateRow({ c, lockedOut = null }: { c: GradedCandidate; lockedOut?: boolean | null }) {
-  const verdict = actionVerdict({ lane: "EXEC_V1", underlying: c.symbol, conviction: c.grade, fill: c.fillGrade, ltp: null, maxEntry: null, lockedOut });
+  const verdict = candidateVerdict(c, lockedOut);
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 py-2 text-sm">
       <span className="font-medium text-zinc-100">{c.symbol} {c.strike} {c.optionType}</span>
