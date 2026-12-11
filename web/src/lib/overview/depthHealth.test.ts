@@ -12,7 +12,8 @@ import {
   unknownDepthHealth,
   type BotFileRead,
 } from "./depthHealthCore.ts";
-import { loadDepthHealth } from "./depthHealth.ts";
+import { BOT_DEPTH_DURABLE_NAME, loadDepthHealth } from "./depthHealth.ts";
+import { _resetPoolForTesting, _setPoolForTesting } from "../services/supabasePersistence.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -134,8 +135,8 @@ describe("loadDepthHealth (mock store and mock files)", () => {
     return p;
   };
 
-  it("API payload carries both blocks, with bot missing when no file exists", () => {
-    const h = loadDepthHealth(NOW, reader([{ depthFeedTs: NOW - 900 }]), join(dir, "absent.json"));
+  it("API payload carries both blocks, with bot missing when no file exists", async () => {
+    const h = await loadDepthHealth(NOW, reader([{ depthFeedTs: NOW - 900 }]), join(dir, "absent.json"));
     assert.equal(h.serverClockMs, NOW);
     assert.equal(h.next.source, "websocket");
     assert.equal(h.next.deltaMs, 900);
@@ -143,22 +144,22 @@ describe("loadDepthHealth (mock store and mock files)", () => {
     assert.equal(h.bot.quoteCount, null);
   });
 
-  it("reads a fresh bot file alongside the store", () => {
+  it("reads a fresh bot file alongside the store", async () => {
     const file = write("fresh.json", JSON.stringify({ writtenAt: NOW - 1_000, quoteCount: 42, latestFeedTs: NOW - 700, source: "websocket" }));
-    const h = loadDepthHealth(NOW, reader([]), file);
+    const h = await loadDepthHealth(NOW, reader([]), file);
     assert.equal(h.next.source, "none");
     assert.equal(h.bot.source, "websocket");
     assert.equal(h.bot.deltaMs, 700);
   });
 
-  it("a malformed bot file is unknown, not a crash", () => {
+  it("a malformed bot file is unknown, not a crash", async () => {
     const file = write("broken.json", "{not json");
-    assert.equal(loadDepthHealth(NOW, reader([]), file).bot.source, "unknown");
+    assert.equal((await loadDepthHealth(NOW, reader([]), file)).bot.source, "unknown");
   });
 
-  it("a throwing quote store is unknown for next and leaves bot intact", () => {
+  it("a throwing quote store is unknown for next and leaves bot intact", async () => {
     const file = write("ok.json", JSON.stringify({ writtenAt: NOW, quoteCount: 1, latestFeedTs: NOW, source: "websocket" }));
-    const h = loadDepthHealth(
+    const h = await loadDepthHealth(
       NOW,
       { getAllQuotes: () => { throw new Error("store offline"); } },
       file,
@@ -173,5 +174,52 @@ describe("loadDepthHealth (mock store and mock files)", () => {
     assert.equal(u.next.source, "unknown");
     assert.equal(u.bot.source, "unknown");
     assert.equal(u.serverClockMs, NOW);
+  });
+});
+
+describe("loadDepthHealth with DATABASE_URL (fake client)", () => {
+  let dir: string;
+  const prevUrl = process.env.DATABASE_URL;
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), "depth-health-db-"));
+    process.env.DATABASE_URL = "postgres://depth-test.invalid/db";
+  });
+  after(() => {
+    rmSync(dir, { recursive: true, force: true });
+    if (prevUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = prevUrl;
+    _resetPoolForTesting();
+  });
+  const reader = { getAllQuotes: () => [] };
+  // payload: the stored bot record; undefined = no row; fail = the query throws.
+  const fakeDb = (payload: unknown, fail = false) => ({
+    query: async (sql: string) => {
+      if (sql.includes(BOT_DEPTH_DURABLE_NAME) || sql.includes("durable_state")) {
+        if (fail) throw new Error("db down");
+        return { rows: payload === undefined ? [] : [{ payload }] };
+      }
+      return { rows: [] }; // schema setup
+    },
+  });
+
+  it("the stored record wins over a missing local file", async () => {
+    _setPoolForTesting(fakeDb({ writtenAt: NOW - 1_000, quoteCount: 9, latestFeedTs: NOW - 500, source: "websocket" }));
+    const h = await loadDepthHealth(NOW, reader, join(dir, "absent.json"));
+    assert.equal(h.bot.source, "websocket");
+    assert.equal(h.bot.quoteCount, 9);
+  });
+
+  it("a database error falls back to the local file", async () => {
+    _setPoolForTesting(fakeDb(null, true));
+    const file = join(dir, "fallback.json");
+    writeFileSync(file, JSON.stringify({ writtenAt: NOW - 1_000, quoteCount: 42, latestFeedTs: NOW - 700, source: "websocket" }));
+    const h = await loadDepthHealth(NOW, reader, file);
+    assert.equal(h.bot.quoteCount, 42);
+  });
+
+  it("no stored row falls back to the local file", async () => {
+    _setPoolForTesting(fakeDb(undefined));
+    const h = await loadDepthHealth(NOW, reader, join(dir, "absent.json"));
+    assert.equal(h.bot.source, "missing");
   });
 });

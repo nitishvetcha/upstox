@@ -7,5 +7,5 @@ import { loadOverviewSummary } from "@/lib/overview/loadSummary";
 export async function GET(request: Request) {
   const refused = requireOperator(request);
   if (refused) return refused;
-  return Response.json(loadOverviewSummary(new Date()));
+  return Response.json(await loadOverviewSummary(new Date()));
 }

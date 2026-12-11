@@ -9,7 +9,7 @@ import type { DepthHealth } from "./depthHealthCore.ts";
 
 export type OverviewPayload = OverviewSummary & { depthHealth: DepthHealth };
 
-export function loadOverviewSummary(now = new Date()): OverviewPayload {
+export async function loadOverviewSummary(now = new Date()): Promise<OverviewPayload> {
   const exec = execV1Records(listPaperOpportunities(), getPaperTradingEngine().getTrades());
   const { strategies } = currentPaperReadiness(exec.opportunities, exec.trades);
   // The 250-trade bar applies to the strategy with the most completed trades.
@@ -25,5 +25,5 @@ export function loadOverviewSummary(now = new Date()): OverviewPayload {
     : null;
   const openPositions = getPaperTradingEngine().getTrades().filter((t) => t.status === "OPEN").length;
   // Sampled at response time, so serverClockMs is the moment the reading was taken.
-  return { ...buildOverviewSummary({ now, openPositions, readiness }), depthHealth: loadDepthHealth(Date.now()) };
+  return { ...buildOverviewSummary({ now, openPositions, readiness }), depthHealth: await loadDepthHealth(Date.now()) };
 }

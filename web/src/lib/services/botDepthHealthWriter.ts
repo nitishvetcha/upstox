@@ -2,10 +2,11 @@
 // 30 s. If the bot is not running, the file is absent or ages out, and the panel shows grey or red.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { botDepthFilePath } from "../overview/depthHealth.ts";
+import { BOT_DEPTH_DURABLE_NAME, botDepthFilePath } from "../overview/depthHealth.ts";
 import { computeNextDepth } from "../overview/depthHealthCore.ts";
 import { logEvent } from "../ops/structuredLog.ts";
 import { quoteManager } from "./streamingQuoteManager.ts";
+import { saveDurableState } from "./supabasePersistence.ts";
 import { upstoxStreamClient } from "./upstoxStreamClient.ts";
 
 export interface BotDepthRecord {
@@ -34,7 +35,10 @@ let writeFailureLogged = false;
 // Fail closed: a write error is logged once and never stops the bot loop.
 export function tickBotDepthHealth(now: number = Date.now()): void {
   try {
-    writeBotDepthRecord(buildBotDepthRecord(quoteManager.getAllQuotes(), upstoxStreamClient.getStatus(), now));
+    const record = buildBotDepthRecord(quoteManager.getAllQuotes(), upstoxStreamClient.getStatus(), now);
+    writeBotDepthRecord(record);
+    // No-op without DATABASE_URL (saveDurableState returns false). Failures never stop the loop; the file stays the fallback.
+    void saveDurableState(BOT_DEPTH_DURABLE_NAME, record);
   } catch (err) {
     if (!writeFailureLogged) {
       writeFailureLogged = true;

@@ -34,7 +34,7 @@ export default async function RecommendationsPage({ searchParams }: { searchPara
   // Lane timing needs no store reads, so this stays on the config.
   const lanes = buildOverviewSummary({ now: new Date(), openPositions: 0, readiness: null }).lanes;
   // Debug only: the operator's E2E check reads depth flow from this card.
-  const depth = debug ? loadDepthHealth() : null;
+  const depth = debug ? await loadDepthHealth() : null;
 
   return (
     <div className="space-y-6">

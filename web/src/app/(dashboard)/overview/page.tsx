@@ -6,9 +6,9 @@ export const dynamic = "force-dynamic";
 
 const READINESS_TARGET = 250;
 
-export default function OverviewPage() {
+export default async function OverviewPage() {
   const now = new Date();
-  const s = loadOverviewSummary(now);
+  const s = await loadOverviewSummary(now);
   const nextScanMs = s.nextScanAt ? Date.parse(s.nextScanAt) - now.getTime() : null;
   const completed = s.readiness?.completedTrades ?? null;
 

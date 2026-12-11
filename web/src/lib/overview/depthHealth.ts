@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { quoteManager } from "../services/streamingQuoteManager.ts";
 import { logEvent } from "../ops/structuredLog.ts";
+import { loadDurableState, supabaseEnabled } from "../services/supabasePersistence.ts";
 import {
   botDepthFrom,
   computeNextDepth,
@@ -62,6 +63,15 @@ export function loadBotDepth(now = Date.now(), file = botDepthFilePath()) {
   }
 }
 
-export function loadDepthHealth(now = Date.now(), reader: QuoteReader = quoteManager, botFile = botDepthFilePath()): DepthHealth {
-  return { serverClockMs: now, next: loadNextDepth(now, reader), bot: loadBotDepth(now, botFile) };
+// On Render the bot may run where the web process cannot see its disk, so the bot also writes its record to Postgres
+// (durable_state). Read that first when DATABASE_URL is set; any DB problem or missing row falls back to the file.
+export const BOT_DEPTH_DURABLE_NAME = "bot-depth-health";
+
+export async function loadDepthHealth(now = Date.now(), reader: QuoteReader = quoteManager, botFile = botDepthFilePath()): Promise<DepthHealth> {
+  const next = loadNextDepth(now, reader);
+  const fromDb = supabaseEnabled() ? await loadDurableState(BOT_DEPTH_DURABLE_NAME) : null;
+  const bot = fromDb?.ok && fromDb.value !== null
+    ? botDepthFrom({ kind: "data", raw: fromDb.value }, now)
+    : loadBotDepth(now, botFile);
+  return { serverClockMs: now, next, bot };
 }
