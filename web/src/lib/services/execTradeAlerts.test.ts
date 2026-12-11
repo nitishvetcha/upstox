@@ -207,8 +207,8 @@ describe("entry alert sizing uses the trade's own lot (SENSEX 20)", () => {
 describe("dispatchTradeMilestones", () => {
   const open = (over: Record<string, unknown> = {}) =>
     trade({
-      status: "OPEN", entryBuy: true, lots: 1, quantity: 65, entryPrice: 100, target1: 140, stopLoss: 80, riskAmount: 2000,
-      currentPrice: 120, marketDataTimestamp: new Date(now.getTime() - 10_000).toISOString(), milestonesSent: [],
+      status: "OPEN", entryBuy: true, lots: 1, quantity: 65, entryPrice: 100, target1: 140, stopLoss: 80, riskAmount: 10_000,
+      currentPrice: 134, marketDataTimestamp: new Date(now.getTime() - 10_000).toISOString(), milestonesSent: [],
       index: "NIFTY", expiry: "2026-12-18", legs: [{ side: "BUY", type: "CE", strike: 26000, entryLtp: 100, entryFillPrice: 100 }],
       ...over,
     });

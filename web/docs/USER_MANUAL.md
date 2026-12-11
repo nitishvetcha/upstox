@@ -237,8 +237,7 @@ Sent once per IST trading day, inside the window 08:50–09:05. It uses the same
 These messages cover only open 🟢 BUY trades of 1 lot. Each milestone is sent once per trade.
 
 - **🛡️ MILESTONE (+0.6R) · MOVE SL TO BREAKEVEN:** the trade's net P&L reaches +0.6 times the risk amount, after charges. The message includes the post-tax breakeven price, which is the price where the trade ends flat after charges. Move the stop there in Upstox yourself.
-- **🎯 APPROACHING T1 (85%+) · TRAIL STOP OR BOOK PARTIAL:** the live price is at or above 85% of Target 1, and above the entry price. It does not fire on a price below entry.
-  - **Interpretation note:** the 85% test is applied to the underlying price as written. For option premiums, check the figure on the card before acting.
+- **🎯 APPROACHING T1 (85%+) · TRAIL STOP OR BOOK PARTIAL:** the live price has covered 85% of the distance from entry to Target 1. The level is `entry + 0.85 × (T1 − entry)`. Example: entry ₹100, T1 ₹140 → fires at ₹134. It applies to long BUY trades only, and never fires when T1 is not above entry.
 
 ### 2.9 System health, pause and failure alerts
 

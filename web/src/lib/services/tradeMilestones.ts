@@ -8,6 +8,11 @@ export const MILESTONE_T1_SHARE = 0.85;
 export const MILESTONE_BE_KEY = "BE_0.6R";
 export const MILESTONE_T1_KEY = "T1_85";
 
+// The T1 approach level: 85% of the distance from entry to T1 (not 85% of T1's price).
+export function t1Threshold(entry: number, t1: number): number {
+  return entry + MILESTONE_T1_SHARE * (t1 - entry);
+}
+
 const paise = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 // Net rupees for one lot of a long bought at `entry` and sold at `sellPrice`, after charges. Same fills as labCardMoney.
@@ -45,15 +50,15 @@ export interface MilestoneInput {
   sent: readonly string[];
 }
 
-// Milestones due now and not yet sent. BE needs net profit of at least +0.6R; T1 needs LTP at 85% of T1 and above entry
-// (the guard stops an entry sitting above a tight T1 from alerting at once).
+// Milestones due now and not yet sent. BE needs net profit of at least +0.6R; T1 needs LTP at entry + 85% of (T1 - entry).
+// Long-only: a T1 at or below entry never fires.
 export function dueMilestones(input: MilestoneInput): string[] {
   const due: string[] = [];
   if (!input.sent.includes(MILESTONE_BE_KEY) && input.riskAmount > 0) {
     const netR = netPnlAt(input.entry, input.ltp, input.lot) / input.riskAmount;
     if (netR >= MILESTONE_BE_R) due.push(MILESTONE_BE_KEY);
   }
-  if (!input.sent.includes(MILESTONE_T1_KEY) && input.t1 > 0 && input.ltp > input.entry && input.ltp >= MILESTONE_T1_SHARE * input.t1) {
+  if (!input.sent.includes(MILESTONE_T1_KEY) && input.t1 > input.entry && input.ltp >= t1Threshold(input.entry, input.t1)) {
     due.push(MILESTONE_T1_KEY);
   }
   return due;
