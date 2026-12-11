@@ -150,6 +150,18 @@ export function normalizeQuote(data: unknown, index: UnderlyingId): Omit<IndexQu
   return { index, spot, prevClose: change === null ? null : Math.round((spot - change) * 100) / 100, lastTradeTime };
 }
 
+// Live last price for an instrument key that is not an UnderlyingId (India VIX). Same response shape as normalizeQuote.
+export function normalizeInstrumentLtp(data: unknown, instrumentKey: string): { ltp: number; lastTradeTime: string | null } | null {
+  if (!data || typeof data !== "object") return null;
+  const entry = Object.entries(data as Record<string, Raw>).find(
+    ([k, v]) => v?.instrument_token === instrumentKey || k === instrumentKey.replace("|", ":"),
+  )?.[1];
+  const ltp = pos(entry?.last_price);
+  if (ltp === null) return null;
+  const ltt = Number(entry?.last_trade_time);
+  return { ltp, lastTradeTime: Number.isFinite(ltt) && ltt >= MIN_LTT_EPOCH_MS ? new Date(ltt).toISOString() : null };
+}
+
 export function normalizeExpiries(data: unknown): string[] {
   if (!Array.isArray(data)) throw new UpstoxError("UPSTOX_BAD_RESPONSE", "option contracts not a list");
   return [...new Set(data.map((c: Raw) => c?.expiry).filter((e): e is string => typeof e === "string"))].sort();
@@ -414,6 +426,13 @@ export function upstoxProvider(token: string, now = () => new Date()): MarketDat
       get(token, `/v3/historical-candle/intraday/${key}/minutes/${minutes}`, {}, { index }));
     const at = now().getTime();
     return normalizeCandles(data).filter((c) => Date.parse(c.timestamp) + minutes * 60_000 <= at);
+  };
+
+  // Live last price for an index key (India VIX): the market-quote endpoint, not the candle feed.
+  const getIndexLtp = async (instrumentKey: string): Promise<{ ltp: number; lastTradeTime: string | null } | null> => {
+    const data = await cached(`index-ltp:${instrumentKey}`, TTL_MS.quote, () =>
+      get(token, "/v2/market-quote/quotes", { instrument_key: instrumentKey }, { index: "vix" }, true));
+    return normalizeInstrumentLtp(data, instrumentKey);
   };
 
   // Completed bars from earlier sessions: one request for the whole date range, cached for hours (the range is fixed).
@@ -800,6 +819,7 @@ export function upstoxProvider(token: string, now = () => new Date()): MarketDat
     getTechnicals,
     getCandles,
     getMinuteCandles,
+    getIndexLtp,
     getHistoricalMinuteCandles,
     getDailyCandles,
     getFuturesKey,

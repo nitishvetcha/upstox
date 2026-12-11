@@ -1,4 +1,5 @@
 import { MutualFundsView } from "@/components/mutualFunds/MutualFundsView";
+import { HoldingsPanel } from "@/components/mutualFunds/HoldingsPanel";
 
 export default function MutualFundsPage() {
   return (
@@ -9,6 +10,7 @@ export default function MutualFundsPage() {
           Research and SIP analysis from real NAV history. Past returns do not predict future returns. Figures are pre-tax unless marked as LTCG.
         </p>
       </div>
+      <HoldingsPanel />
       <MutualFundsView />
     </div>
   );

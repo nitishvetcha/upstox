@@ -141,8 +141,10 @@ const laneReport = (mcxTrades: number) => ({
     laneCard("EQUITY_STOCKS", 0), laneCard("NIFTY_OPTIONS", 2), laneCard("BANKNIFTY_OPTIONS", 0), laneCard("OTHER_INDEX_OPTIONS", 0),
     laneCard("MCX_CRUDEOIL", mcxTrades), laneCard("MCX_NATURALGAS", 0), laneCard("MCX_GOLDM", 0), laneCard("MCX_SILVERM", 0),
   ],
+  // "Today" is the current IST day: a hardcoded date stops matching the page's today as soon as the clock moves on.
   execV1Scan: {
-    day: "2026-12-10", cycles: 40, evaluated: 120, passed: 3, reasons: { SPREAD_WIDE: 70, DELTA_OUT_OF_RANGE: 30, NO_QUOTE: 17 }, at: "2026-12-10T10:00:00.000Z",
+    day: new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10), cycles: 40, evaluated: 120, passed: 3,
+    reasons: { SPREAD_WIDE: 70, DELTA_OUT_OF_RANGE: 30, NO_QUOTE: 17 }, at: new Date().toISOString(),
   },
 });
 

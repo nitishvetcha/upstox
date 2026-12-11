@@ -87,6 +87,9 @@ export function whyNoSetupLines(
   return lines;
 }
 
+// Shown on the 5m Candle lane: the lane is research, not an approved strategy. Its OOS read did not clear the approval bar.
+export const CANDLE_LANE_STATUS = "5m Candle Lab: EXPERIMENTAL · PAPER-ONLY · simulated fills, no real orders · not approved for live use";
+
 // "Regime rejects today: VIX above 18 2 · midday 11:00–12:30 5 …", or null when nothing has been rejected or passed open.
 export function regimeLine(regime: Partial<Record<RegimeCode, number>> | undefined): string | null {
   if (!regime) return null;

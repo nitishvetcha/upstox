@@ -2,7 +2,7 @@ import { listPaperOpportunities, isFixture, type PaperOpportunity } from "@/lib/
 import { isLabProfile, labRuleSummary, profileOf, type StrategyProfile } from "@/lib/lab/profiles";
 import {
   barReadinessLine, breakdownText, latestCheckLine, candleCutoffNote, gradeText, isLabSessionActivity, isWorkingLabSetup, recordBadge,
-  scanStatusText, sizingText, whyNoSetupLines, ALL_ACTIVE_LANES, type ProfileFilter,
+  scanStatusText, sizingText, whyNoSetupLines, ALL_ACTIVE_LANES, CANDLE_LANE_STATUS, type ProfileFilter,
 } from "@/lib/lab/present";
 import { dailyContextText, lastDailyContextRows, lastLabBarReadiness, lastLabScan } from "@/lib/lab/scanStatus";
 import { regimeCountsOn } from "@/lib/lab/regimeLog";
@@ -47,6 +47,7 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
       <h2 className="text-lg font-semibold text-zinc-100">
         Strategy Lab recommendations <span className="text-sm font-normal text-zinc-500">({count})</span>
       </h2>
+      {lanes.includes("lab-candle-5m") && <p role="note" className="rounded-lg border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-xs font-semibold text-amber-200">{CANDLE_LANE_STATUS}</p>}
       <p className="text-xs text-zinc-500">{scanStatusText(lastLabScan(), new Date())}</p>
       <p className="text-xs text-zinc-400">{barReadinessLine(lastLabBarReadiness())}</p>
       <p className="text-xs text-zinc-400">{latestCheckLine(lastLabBarReadiness())}</p>

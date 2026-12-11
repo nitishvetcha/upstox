@@ -364,6 +364,8 @@ export interface MarketDataProvider {
   getCandles(index: UnderlyingId, timeframe: Timeframe): Promise<CandleSeries>;
   // Lab-only (Upstox): intraday bars at 1, 2 or 5 minutes for any instrument key, and the front-month futures key.
   getMinuteCandles?(instrumentKey: string, minutes: number, index: UnderlyingId | string, ttlMs?: number): Promise<Candle[]>; // index: logging only, may be a stock symbol
+  // Lab-only (Upstox): live last price of an index key that is not an UnderlyingId (India VIX). Null when the quote is missing.
+  getIndexLtp?(instrumentKey: string): Promise<{ ltp: number; lastTradeTime: string | null } | null>;
   // One historical request for completed bars between two IST dates (YYYY-MM-DD), oldest first.
   getHistoricalMinuteCandles?(instrumentKey: string, minutes: number, from: string, to: string, index: UnderlyingId): Promise<Candle[]>;
   // Daily bars for an IST date range (YYYY-MM-DD), oldest first: the lab's daily context.

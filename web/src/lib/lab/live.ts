@@ -61,12 +61,10 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
         logEvent("warn", "lab_premium_record_failed", { error: err instanceof Error ? err.message : String(err) });
       }
     },
-    // Live India VIX: the last 1m bar's close, if it is fresh. Anything else is unavailable and the candle gate fails open.
+    // Live India VIX from the index quote. No trade time, or one older than 5 minutes, is unavailable and the candle gate fails open.
     vixLevel: async () => {
-      if (!provider?.getMinuteCandles) return null;
-      const bars = await provider.getMinuteCandles(VIX_KEY, 1, "vix", 5_000);
-      const last = bars.at(-1);
-      return last && now.getTime() - Date.parse(last.timestamp) <= 5 * 60_000 ? last.close : null;
+      const q = provider?.getIndexLtp ? await provider.getIndexLtp(VIX_KEY).catch(() => null) : null;
+      return q?.lastTradeTime && now.getTime() - Date.parse(q.lastTradeTime) <= 5 * 60_000 ? q.ltp : null;
     },
     regimeLog: {
       record: (day, key, code) => {
