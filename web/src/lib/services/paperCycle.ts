@@ -396,6 +396,8 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
           return true;
         },
         release: (key) => forgetAlert(key),
+        // shortcut: entry claims age out after 24h (ALERT_RETENTION_MS), so an exit more than a day after its entry is held back; upgrade by recording the entry announcement on the trade.
+        announced: (key) => wasAlertRemembered(key),
         send: async (text) => (await sendTelegramMessage(text, cfg)).success,
       });
       return { snapshot, ...alerts };

@@ -18,7 +18,7 @@ function trade(over: Partial<PaperTrade> = {}): PaperTrade {
     entryPrice: 101, currentPrice: null, exitPrice: null, quantity: 65, lots: 1, lotSize: 65,
     stopLoss: 70, target1: 160, target2: 160, realizedPnL: null, unrealizedPnL: null, maxProfit: null, maxLoss: null,
     exitReason: null, targetReached: null, recommendationScore: 0, confidence: 0, riskAmount: 2000, riskReward: 2,
-    marketDataTimestamp: null, marketDataSource: "UPSTOX_LIVE", executionMode: "PAPER", opportunityId: "o1",
+    marketDataTimestamp: null, marketDataSource: "UPSTOX_LIVE", executionMode: "PAPER", opportunityId: "o1", entryQuoteAgeMs: 1200,
     strategyProfile: "lab-options-runner",
     ...over,
   } as PaperTrade;
@@ -146,6 +146,24 @@ describe("runLabAlerts", () => {
     });
     assert.deepEqual(await runLabAlerts(d), { entries: 0, exits: 0, digest: false });
     assert.equal(d.sent.length, 0);
+  });
+
+  it("option runner entries reach Telegram only on a green or blue verdict; B grade is held back, not claimed", async () => {
+    const d = deps({ trades: [trade()], opportunity: () => ({ ...opp, grade: "B" }) as PaperOpportunity });
+    assert.deepEqual(await runLabAlerts(d), { entries: 0, exits: 0, digest: false });
+    assert.equal(d.sent.length, 0);
+  });
+
+  it("5m candle entries still go out, on the paper line, whatever the grade", async () => {
+    const d = deps({ trades: [trade({ strategyProfile: "lab-candle-5m" })], opportunity: () => ({ ...opp, grade: "B" }) as PaperOpportunity });
+    assert.equal((await runLabAlerts(d)).entries, 1);
+    assert.equal(d.sent[0].split("\n")[0], "<b>⚪ PAPER / RESEARCH ONLY · DO NOT BUY REAL MONEY</b>");
+  });
+
+  it("an exit is held back when its entry alert was never announced", async () => {
+    const closed = trade({ status: "TARGET_HIT", exitReason: "TARGET", exitTimestamp: minsAgo(1), exitPrice: 160, realizedPnL: 3700 });
+    const d = deps({ trades: [closed], announced: () => false });
+    assert.deepEqual(await runLabAlerts(d), { entries: 1, exits: 0, digest: false });
   });
 
   it("digest once per day from 15:32 IST, not before, not on a holiday weekend", async () => {
