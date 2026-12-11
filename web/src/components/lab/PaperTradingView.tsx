@@ -39,6 +39,8 @@ const EXIT_TONE: Record<ExitReason, string> = {
   OVERNIGHT_GAP_EXIT: "border-rose-500/40 bg-rose-500/10 text-rose-300",
   PROFIT_LOCK_EXIT: "border-violet-500/40 bg-violet-500/10 text-violet-300",
   MOMENTUM_FADE_EXIT: "border-orange-500/40 bg-orange-500/10 text-orange-300",
+  UNDERLYING_INVALID: "border-rose-500/40 bg-rose-500/10 text-rose-300",
+  PREMIUM_STOP: "border-rose-500/40 bg-rose-500/10 text-rose-300",
   TIME_EXIT_25M: "border-amber-500/40 bg-amber-500/10 text-amber-300",
   TIME_EXIT_45M: "border-amber-500/40 bg-amber-500/10 text-amber-300",
   EOD_SQUARE_OFF: "border-sky-500/40 bg-sky-500/10 text-sky-300",

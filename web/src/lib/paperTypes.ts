@@ -28,7 +28,7 @@ export type FillPriceSource = "ASK" | "BID" | "LTP_FALLBACK" | "EXCHANGE_SETTLEM
 
 // BREAKEVEN_STOP: a lab trade whose stop trailed to its net breakeven (entry + charges) and was hit there. Status STOPPED_OUT.
 // PROFIT_LOCK_EXIT / MOMENTUM_FADE_EXIT: lab post-entry manager exits (lab/postEntryManager.ts). Status CLOSED.
-export type ExitReason = "TARGET" | "STOP_LOSS" | "BREAKEVEN_STOP" | "TRAILING_SL" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT" | "TIME_EXIT_45M" | "TIME_EXIT_25M" | "TIME_EXIT_8M" | "EOD_SQUARE_OFF" | "EXPIRY_SQUAREOFF" | "TIME_EXIT_EXPIRY" | "TIME_EXIT_3D" | "OVERNIGHT_GAP_EXIT" | "PROFIT_LOCK_EXIT" | "MOMENTUM_FADE_EXIT";
+export type ExitReason = "TARGET" | "STOP_LOSS" | "BREAKEVEN_STOP" | "TRAILING_SL" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT" | "TIME_EXIT_45M" | "TIME_EXIT_25M" | "TIME_EXIT_8M" | "EOD_SQUARE_OFF" | "EXPIRY_SQUAREOFF" | "TIME_EXIT_EXPIRY" | "TIME_EXIT_3D" | "OVERNIGHT_GAP_EXIT" | "PROFIT_LOCK_EXIT" | "MOMENTUM_FADE_EXIT" | "UNDERLYING_INVALID" | "PREMIUM_STOP";
 
 import type { SmartFillRecord } from "./execution/paperSmartFill.ts";
 
@@ -177,6 +177,10 @@ export interface PaperTrade {
   // Telegram outcome of the entry and exit alerts (exec-v1.2 trades). Absent: not yet sent. Persisted in the ledger JSON.
   entryAlertStatus?: "SENT" | "ALERT_FAILED" | null;
   exitAlertStatus?: "SENT" | "ALERT_FAILED" | null;
+  // exec-v1.2: the 5m opening-range level at entry (spot when the range was missing). Absent or null on older trades.
+  entryTriggerPrice?: number | null;
+  // Exit fill vs the book's reference side, bps (positive = worse). Null when no quote was available at exit.
+  exitSlippageBps?: number | null;
   // UPSTOX_LIVE only when the snapshot source was LIVE; MOCK_SIMULATION when it was MOCK.
   marketDataSource: string;
   executionMode: "PAPER";

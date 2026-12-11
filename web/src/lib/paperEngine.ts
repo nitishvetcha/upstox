@@ -26,6 +26,7 @@ import {
 import { walkDepth } from "./depthFill.ts";
 import { simulateSmartFill, singleLegMaxEntry } from "./execution/paperSmartFill.ts";
 import { depthQuoteGate, type DepthSnapshot } from "./execution/depthQuote.ts";
+import { entryTrigger, hardPremiumStopHit } from "./execution/execPostEntry.ts";
 import { calculateNetValue, calculateTradePnL, deliveryCostsAsTradeCosts, expiryInstant, istDay, r2, tradeCostsFor } from "./paperMath.ts";
 import { buildPaperLedgerReport, CLOSED_STATUSES } from "./paperReport.ts";
 import { istMinutes, istToday, isTradingDay, tradeFreshnessOf } from "./time.ts";
@@ -683,6 +684,9 @@ export class PaperTradingEngine {
 
     const tradeId = generateId();
     const marketSource = snapshot.sources.market.source;
+    // exec-v1.2: the Layer 1 trigger is fixed at entry. Spot stands in when the opening range is missing; that is logged.
+    const v12Trigger = this.filterVersion === EXEC_V1_2_FILTER_VERSION && legs[0] ? entryTrigger(legs[0].type, snapshot.technical, snapshot.spot) : null;
+    if (v12Trigger?.fallback) logEvent("warn", "LAYER1_TRIGGER_FALLBACK", { tradeId, index: snapshot.index, filterVersion: this.filterVersion });
     const trade: PaperTrade = {
       id: tradeId,
       status: "OPEN",
@@ -727,6 +731,7 @@ export class PaperTradingEngine {
       // Absent for exec-v1 so existing trade records keep their exact shape.
       ...(lane === "exec-v1" ? {} : { strategyProfile: lane }),
       ...(link.labRunner && lane === "lab-options-runner" ? { labRunner: link.labRunner } : {}),
+      ...(v12Trigger ? { entryTriggerPrice: v12Trigger.price } : {}),
       executionMode: "PAPER",
       monitoring: { status: "OK", lastValidQuoteAt: now.toISOString(), reason: null },
       riskConfigSnapshot: riskConfig,
@@ -1554,6 +1559,14 @@ export class PaperTradingEngine {
         continue;
       }
 
+      // exec-v1.2 Layer 2: the hard premium brake, on the current mark, before the stop and the target.
+      if (trade.filterVersion === EXEC_V1_2_FILTER_VERSION && !isLabProfile(trade.strategyProfile) &&
+          hardPremiumStopHit({ entryPrice: trade.entryPrice, currentPrice: trade.currentPrice, expiryToday: isExpiryToday(trade.expiry, now) })) {
+        this.closeTrade(trade, "STOPPED_OUT", snapshot, now, riskConfig, false, "PREMIUM_STOP");
+        updated.push(trade);
+        continue;
+      }
+
       // Check Stop Loss
       // For Long / Debit: currentNet <= stopLoss
       // For Short / Credit: currentNet >= stopLoss
@@ -1677,6 +1690,10 @@ export class PaperTradingEngine {
       }
     }
 
+    // Exit slippage vs the book's reference side (bid for a long leg, ask for a short). Null unless every leg had one.
+    let slipCost = 0;
+    let refTotal = 0;
+    let slipKnown = true;
     for (const leg of trade.legs) {
       let quote: Quote | undefined = undefined;
       if (validSnapshot) {
@@ -1684,6 +1701,13 @@ export class PaperTradingEngine {
         quote = match.quote;
       }
       const fill = calculateExitFill(leg, quote, config.optionSlippagePercent, trade.quantity);
+      const ref = leg.side === "BUY" ? quote?.bid : quote?.ask;
+      if (ref && ref > 0) {
+        slipCost += leg.side === "BUY" ? ref - fill.fillPrice : fill.fillPrice - ref;
+        refTotal += ref;
+      } else {
+        slipKnown = false;
+      }
       // Telemetry only on close: an exit is never refused, it records the book gap beside the fill.
       leg.exitSmartFill = simulateSmartFill({
         action: "CLOSE", legSide: leg.side, quote: quote ? { bid: quote.bid ?? null, ask: quote.ask ?? null } : undefined,
@@ -1696,6 +1720,7 @@ export class PaperTradingEngine {
       else exitNet -= fill.fillPrice;
     }
 
+    trade.exitSlippageBps = slipKnown && refTotal > 0 ? Math.round((slipCost / refTotal) * 10000 * 100) / 100 : null;
     trade.exitPrice = Math.round(exitNet * 100) / 100;
     const gross = calculateTradePnL(trade.legs, trade.quantity, true).pnl;
     const costs =
