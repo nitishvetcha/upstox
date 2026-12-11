@@ -36,6 +36,7 @@ All times are IST. Times marked "code" come from the source. Times marked "rule"
 
 | Time (IST) | What happens | Source |
 |---|---|---|
+| 08:30 | Upstox login warning, **only if** the token is missing or expired. Silent when the token is good. One per trading day. | `dailyHeartbeat.ts` (code) |
 | 09:10 | Pre-market Telegram check: Upstox token status and cloud persistence. Sent every trading morning, whatever the state. | `dailyHeartbeat.ts` (code) |
 | 09:15 | Market opens. Scanning starts. The 5m Candle Lab lane begins its opening-range read. | `time.ts` (code) |
 | 11:00–12:30 | Midday chop block for the 5m Candle lane. Signals in this window are rejected as `midday_chop`. 12:30 itself is allowed. | `candleRegime.ts` (code) |
@@ -222,6 +223,16 @@ Every scan card, opportunities card and Telegram entry alert (🟢 or 🔵) carr
   - **What to do:** if it says NOT VALID, reconnect Upstox before the market opens.
 - **15:45–15:49 end-of-day heartbeat:** the daily end-of-day summary. The exact contents were not re-read for this manual.
 
+### 2.8z 08:30 Upstox login warning (only when the token is bad)
+
+Sent once per IST trading day, inside 08:30–08:39, and **only** when the Upstox token is missing or expired. A good token sends nothing.
+
+- Header `⚠️ Upstox login needed · 08:30 IST`, the token status, and a reconnect link.
+- **Why 08:30:** the 08:50 pre-market digest reads the India VIX. Without a token it cannot, and the scan starts blind.
+- **What to do:** log in before 08:50.
+- A token that is good at 08:30 but expires at 08:35 still gets its one warning: a valid check does not consume the day.
+- A failed send does not consume the day either, so the next tick retries.
+
 ### 2.8a 08:50 pre-market digest (once per trading day)
 
 Sent once per IST trading day, inside the window 08:50–09:05. It uses the same Telegram channel. It is sent only on a trading day and is never repeated the same day.
@@ -237,7 +248,8 @@ Sent once per IST trading day, inside the window 08:50–09:05. It uses the same
 Sent once per IST trading day, inside the window 15:40–15:55. Research only: it never places an order and never tells you to.
 
 - **1) New 🟢 BUY / ACCUMULATE names.** Up to five stocks from the NSE universe screen that score QVM 75 or above **and** fired a trigger chip (Daily Breakout, Momentum Leaders or Volume Shocker). Each line carries `Horizon: 15–30 Days (Positional Swing)`, the entry zone, the 2.5× ATR stop, the 15–30 day target and the net return after 2026 delivery charges.
-- **2) Held stocks needing a look.** Any Demat holding that has dropped to 🔴 TRIM / EXIT, or that has entered an earnings caution window (a corporate event within three trading sessions).
+- **2) Positional Swing (15–30 Days).** Its own section, headed `⚪ POSITIONAL SWING · VALIDATING (15–30 DAYS)` while the lane is unpromoted, or `🟢 POSITIONAL SWING · BUY (15–30 DAYS)` once promoted. It names the lane `Positional-Momentum-V1 (15–30 Days)`, states the NIFTY 50 200-DMA regime, and lists each pick with its QVM score, `Horizon: 15–30 Calendar Days`, entry zone, 2.5× ATR stop, 15–30 day target, net return after 2026 delivery STT and DP, and the one-line rationale. When NIFTY is below its 200-DMA, or the regime cannot be read, the lane opens nothing.
+- **3) Held stocks needing a look.** Any Demat holding that has dropped to 🔴 TRIM / EXIT, or that has entered an earnings caution window (a corporate event within three trading sessions).
 - The footer states how many universe names were actually screened.
 - If nothing qualifies, the digest says so plainly rather than going quiet.
 
@@ -320,6 +332,17 @@ The matrix is on screen: each `/scan` card and `/opportunities` option card lead
 | 🔵 BLUE | `WAIT` | Conviction A+ or A with a Standard fill, or Prime with no live LTP, or live LTP above Max entry. Good setup, not yet tradable. |
 | 🟡 YELLOW | `SKIP` | Conviction B or C. Never sent to Telegram. |
 | 🔴 RED | `DO NOT BUY · BLOCKED` | Any conviction with a **Rejected** fill, a daily loss lockout, or breaker status unknown. A Rejected fill always overrides conviction. |
+
+### 3.0 The ₹5,000 daily circuit breaker counts real money
+
+The daily loss breaker reads two books, not one:
+
+- **The paper ledger**, as before.
+- **Your real-money journal** (`.data/manual-trades.json`), where you record what you actually filled in Upstox. Orders are placed by hand, so the app cannot see them; recording them is what makes the breaker apply to real money.
+
+Once today's combined realised loss reaches ₹5,000, every entry verdict flips to `🔴 DO NOT BUY · BLOCKED` and no Telegram entry alert is sent. A real-money win raises the remaining room again. If the journal file exists but cannot be read, the breaker fails closed.
+
+Each record holds the underlying (NIFTY, BANKNIFTY or FINNIFTY only), the lane, the contract, the lots, and the realised net after charges once closed. An open record also drives the one-position-per-index warning on `/opportunities`. Writing to the journal never places, changes or cancels an order.
 
 ### 3.1 One-lot manual calibration rules
 
@@ -405,7 +428,12 @@ The sidebar is set in `src/lib/navigation.ts`. The first group is the daily work
 ### Daily workflow
 
 - **Overview (`/`).** The starting page each morning. Check the lane status here first. (Page contents were not re-read for this manual.)
-- **Opportunities (`/opportunities`).** Option cards for the day. Each card shows the money: entry, `Max entry`, stop, target, and net ₹ at target and at stop after 2026 charges. The lab panel and research scanners are collapsed by default.
+- **Positional Swing (15–30 Days) card on `/overview`.** Its own lane, `Positional-Momentum-V1 (15–30 Days)`, deliberately separate from the retired `Swing-V1` 3–5 day lane so the two records are never mixed.
+  - **Lane status.** `⚪ VALIDATING — PAPER ONLY` by default. Set `POSITIONAL_SWING_ACTIVE=1` to promote it to `🟢 ACTIVE · 15–30 DAY SWING`. Only the exact value `1` promotes it.
+  - **Regime.** NIFTY 50 above its 200-DMA means new positional longs are allowed. Below it is cash protection. Short or missing index history reads as unknown and opens nothing (fail closed).
+  - **Picks.** Up to five 🟢 BUY names scoring QVM 75 or above, each with `Horizon: 15–30 Calendar Days`, entry zone, 2.5× ATR stop, 15–30 day target and net return after delivery tax, plus a link to `/long-term`.
+  - **Where the data comes from.** The 15:40 post-market scan writes a snapshot; the card reads it. The home page never runs a universe scan of its own. Before the first scan the card says it has nothing yet, and a snapshot from an earlier day is dated as such.
+- **Opportunities (`/opportunities`).** Option cards for the day. A card shows `⚠️ ALREADY EXPOSED ON THIS INDEX` when your real-money journal has an open position on the same underlying, so overlapping Exec-V1 and Option Runner alerts cannot be taken twice on one index. It is a warning, not a block: the app cannot see your real Upstox book, only what you recorded. Each card shows the money: entry, `Max entry`, stop, target, and net ₹ at target and at stop after 2026 charges. The lab panel and research scanners are collapsed by default.
 - **Paper Trading (`/paper-trading`).** The virtual account: open and closed trades, the simulated fills and the realised P&L. This is the ledger; nothing here is a live position.
 - **Opportunity Journal (`/opportunity-journal`).** A record of every opportunity the app saw, what it decided, and why. Use it to check a decision after the fact.
 - **Strategy Readiness (`/readiness`).** The progress toward the sample size for each rule set. The exec-v1.2 readiness count counts **closed** trades only, against a milestone of 250.
