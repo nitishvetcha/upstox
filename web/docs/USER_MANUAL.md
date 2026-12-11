@@ -20,13 +20,15 @@ This is a paper-trading decision engine for the Indian market (NSE index options
 
 | | `exec-v1.1` | `exec-v1.2` |
 |---|---|---|
-| Status | The filter version the scanner uses today (`ACTIVE_FILTER_VERSION` in `src/lib/services/executionFilters.ts`). | Built and tested in code. Staged, not active. Switches on with the push that is held for Monday's end-to-end (E2E) check. |
+| Status | The filter version the scanner uses today (`ACTIVE_FILTER_VERSION` in `src/lib/services/executionFilters.ts`). | Built and tested in code. Not the default. Switch on with `EXEC_FILTER_VERSION` (see below), or with the push held for Monday's end-to-end (E2E) check. |
 | Entry | Spread and freshness gates on the candidate. | Adds a depth gate that refuses books older than 30 s, and an opening-range trigger with a fallback. |
 | Exits | Stop, target, and a 45-minute theta exit. | Adds a hard premium stop (Layer 2), a breakeven floor, a profit lock, and a TIME_STOP. Layer 1 (underlying structure stop) is not wired. |
 | Square-off | 15:15 IST. | 15:10 IST. Expiry-day force-exit at 14:30 IST. |
 | Alerts | Exec-V1 signal and exit alerts. | Entry and exit alerts through `execTradeAlerts.ts`. |
 
 Trades from the two rule sets are kept apart. Each trade carries its filter version.
+
+**Switching the active rule set (`EXEC_FILTER_VERSION`).** The default stays `exec-v1.1`. Set the environment variable `EXEC_FILTER_VERSION=exec-v1.2` on the server (Render: Environment tab) to make `exec-v1.2` the active version. Only the exact value `exec-v1.2` switches it; surrounding spaces are ignored. Any other value, including an empty value, `exec-v1.1`, `EXEC-V1.2`, or `v1.2`, keeps `exec-v1.1`. Restart the service after changing it. The env var does not change the code-level effective dates (`EXEC_V1_2_EFFECTIVE_FROM`).
 
 ### Daily IST timeline
 

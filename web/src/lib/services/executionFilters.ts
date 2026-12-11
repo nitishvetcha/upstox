@@ -6,11 +6,15 @@ export const COLLECTOR_FILTER_VERSION = "exec-v1.1 (2026-12-10)";
 // First instant (IST midnight, 2026-12-10) covered by the exec-v1.1 ledger. Earlier rows (2026-12-02 to 12-09) are excluded from readiness.
 export const EXEC_V1_EFFECTIVE_FROM = "2026-12-09T18:30:00.000Z";
 // exec-v1.2: entry windows, depth-quote telemetry, lane caps, alert integrity, exit layers (docs/FREEZE_PROTOCOL.md).
-// Not yet active. ACTIVE_FILTER_VERSION stays on exec-v1.1 until the v1.2 push, so rollback is one line.
 export const EXEC_V1_2_FILTER_VERSION = "exec-v1.2 (2026-12-12)";
 // 2026-12-12 00:00 IST: the first full trading day after the push. Trades before it stay on exec-v1.1.
 export const EXEC_V1_2_EFFECTIVE_FROM = "2026-12-11T18:30:00.000Z";
-export const ACTIVE_FILTER_VERSION: string = COLLECTOR_FILTER_VERSION;
+// The code default stays exec-v1.1. Operator switch: EXEC_FILTER_VERSION=exec-v1.2 on the host. Only that value
+// (surrounding spaces ignored) switches; anything else (unset, typo, other version) keeps exec-v1.1.
+export function resolveActiveFilterVersion(override: string | undefined): string {
+  return override?.trim() === "exec-v1.2" ? EXEC_V1_2_FILTER_VERSION : COLLECTOR_FILTER_VERSION;
+}
+export const ACTIVE_FILTER_VERSION: string = resolveActiveFilterVersion(process.env.EXEC_FILTER_VERSION);
 
 export const MAX_SPREAD_OF_MID = 0.025;          // (ask - bid) / mid above 2.5% is rejected; the execution gate, shared with paperEngine.ts
 export const MIN_OI = { index: 10_000, commodity: 1_000 };
