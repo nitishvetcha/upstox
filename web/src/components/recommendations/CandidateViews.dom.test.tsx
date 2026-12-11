@@ -77,3 +77,14 @@ test("a live LTP with no lot size stays NO LIVE PRICE: no ceiling means no BUY",
   const html = renderToStaticMarkup(<CandidateCard c={toGraded(raw({ lotSize: null, liveLtp: 100 }))} lockedOut={false} />);
   assert.match(html, /data-verdict="NO_LIVE_PRICE"/);
 });
+
+test("the scan card shows a one-line rationale with spread, quote age, fill and post-tax R:R", () => {
+  const html = renderToStaticMarkup(<CandidateCard c={toGraded(raw({ lotSize: 65 }))} lockedOut={false} />);
+  assert.match(html, /Rationale: A\+ setup · trend n\/a · RVOL n\/a · DTE n\/a · spread 0\.80% · quote 1\.2s \(Prime fill\) · post-tax R:R \d\.\d{2}/);
+});
+
+test("the rationale reads post-tax R:R n/a without a lot size, and DTE from the expiry", () => {
+  const html = renderToStaticMarkup(<CandidateCard c={toGraded(raw({ expiry: "2000-01-01" }))} lockedOut={false} />);
+  assert.match(html, /DTE 0 · spread/);
+  assert.match(html, /post-tax R:R n\/a/);
+});

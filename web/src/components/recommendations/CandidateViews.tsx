@@ -2,6 +2,8 @@ import type { GradedCandidate } from "@/lib/recommendations/candidates";
 import type { FillGrade } from "@/lib/recommendations/grade";
 import { actionVerdict, type ActionVerdict } from "@/lib/recommendations/actionVerdict";
 import { labCardMoney } from "@/lib/lab/cardMoney";
+import { rationaleLine, tradingDaysUntil } from "@/lib/recommendations/rationale";
+import { istToday } from "@/lib/time";
 import type { LaneCard } from "@/lib/overview/summary";
 import { formatCountdown } from "@/lib/countdown";
 
@@ -44,6 +46,22 @@ export function candidateMaxEntry(c: GradedCandidate): number | null {
   return labCardMoney({ entry: c.entry, stop: c.stop, target1: c.t1, lotSize: c.lotSize }).maxEntry;
 }
 
+// Deterministic one-liner under the card. Trend and RVOL are not in the candidate payload, so they read n/a.
+export function candidateRationale(c: GradedCandidate, now: Date): string {
+  const money = labCardMoney({ entry: c.entry, stop: c.stop, target1: c.t1, lotSize: c.lotSize });
+  const netRr = money.netAtTarget1 !== null && money.netAtStop !== null && money.netAtStop < 0 ? money.netAtTarget1 / -money.netAtStop : null;
+  return rationaleLine({
+    conviction: c.grade,
+    fill: c.fillGrade,
+    spreadPct: c.entry_spread_pct,
+    quoteAgeMs: c.entry_quote_age_ms,
+    netRr,
+    dte: c.expiry ? tradingDaysUntil(istToday(now), c.expiry) : null,
+    rvol: null,
+    trendAligned: null,
+  });
+}
+
 export function candidateVerdict(c: GradedCandidate, lockedOut: boolean | null): ActionVerdict {
   return actionVerdict({
     lane: "EXEC_V1",
@@ -74,7 +92,8 @@ export function CandidateCard({ c, lockedOut = null }: { c: GradedCandidate; loc
         <div><dt className="text-xs text-zinc-500">Max entry</dt><dd>{maxEntry === null ? "n/a" : maxEntry.toFixed(2)}</dd></div>
         <div><dt className="text-xs text-zinc-500">Live LTP</dt><dd>{c.liveLtp == null ? "n/a" : c.liveLtp.toFixed(2)}</dd></div>
       </dl>
-      <p className="mt-3 text-xs text-zinc-400">{c.fillReason}</p>
+      <p className="mt-3 text-xs text-zinc-300">{candidateRationale(c, new Date())}</p>
+      <p className="mt-1 text-xs text-zinc-400">{c.fillReason}</p>
       <p className="mt-1 text-xs text-zinc-500">Lane {c.lane}</p>
     </article>
   );

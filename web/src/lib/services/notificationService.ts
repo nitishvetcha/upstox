@@ -5,6 +5,7 @@
 
 import { actionVerdict, realMoneyEligibility, type VerdictLane } from "../recommendations/actionVerdict.ts";
 import { gradeCandidate } from "../recommendations/grade.ts";
+import { rationaleLine, tradingDaysUntil } from "../recommendations/rationale.ts";
 import type { PaperOpportunity } from "./paperOpportunityStore.ts";
 import type { ContractOpportunity, OpportunityGrade } from "../engine/opportunityEngine.ts";
 import { getTradingViewChartUrl } from "../tradingView.ts";
@@ -491,11 +492,12 @@ export async function notifyOpportunitySignal(
     : context?.labProfile === "lab-options-runner" ? "OPTION_RUNNER"
     : context?.labProfile ? "CANDLE_5M"
     : "EXEC_V1";
+  const fill = gradeCandidate({ entry_spread_pct: typeof spread === "number" ? spread : null, entry_quote_age_ms: Number.isFinite(signalMs) ? now - signalMs : null });
   const verdict = actionVerdict({
     lane,
     underlying,
     conviction: item.grade,
-    fill: gradeCandidate({ entry_spread_pct: typeof spread === "number" ? spread : null, entry_quote_age_ms: Number.isFinite(signalMs) ? now - signalMs : null }),
+    fill,
     ltp: entry,
     maxEntry: money.maxEntry,
     lockedOut: await dailyLockedOutNow(new Date(now)),
@@ -523,6 +525,16 @@ export async function notifyOpportunitySignal(
     `• <b>Net ₹ at Target 1:</b> ${fmtRs(money.netAtTarget1)} <i>(after 2026 charges)</i>`,
     `• <b>Net ₹ at Stop:</b> ${fmtRs(money.netAtStop)} <i>(after 2026 charges)</i>`,
     `• <b>Capital per lot:</b> ${capitalText}`,
+    `<i>${escapeTelegramHtml(rationaleLine({
+      conviction: item.grade,
+      fill,
+      spreadPct: typeof spread === "number" ? spread : null,
+      quoteAgeMs: Number.isFinite(signalMs) ? now - signalMs : null,
+      netRr: money.netAtTarget1 !== null && money.netAtStop !== null && money.netAtStop < 0 ? money.netAtTarget1 / -money.netAtStop : null,
+      dte: "expiry" in item && typeof item.expiry === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.expiry) ? tradingDaysUntil(istToday(new Date(now)), item.expiry) : null,
+      rvol: null,
+      trendAligned: null,
+    }))}</i>`,
     ``,
     `🛡 <b>Rules:</b>`,
     `• Place LIMIT order at ₹${entry.toFixed(1)}. No market orders.`,

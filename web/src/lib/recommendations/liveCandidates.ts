@@ -29,16 +29,18 @@ export interface CandidateRow {
 }
 
 // The stored opportunity is JSON (sqliteLedger writes JSON.stringify(opp)): the instrument key and the provider's lot live there.
-function storedOf(raw: string | null | undefined): { instrumentKey: string | null; lotSize: number | null } {
-  if (!raw) return { instrumentKey: null, lotSize: null };
+function storedOf(raw: string | null | undefined): { instrumentKey: string | null; lotSize: number | null; expiry: string | null } {
+  const none = { instrumentKey: null, lotSize: null, expiry: null };
+  if (!raw) return none;
   try {
-    const o = JSON.parse(raw) as { instrumentKey?: unknown; lotSize?: unknown };
+    const o = JSON.parse(raw) as { instrumentKey?: unknown; lotSize?: unknown; expiry?: unknown };
     return {
       instrumentKey: typeof o.instrumentKey === "string" && o.instrumentKey.length > 0 ? o.instrumentKey : null,
       lotSize: typeof o.lotSize === "number" && Number.isFinite(o.lotSize) && o.lotSize > 0 ? o.lotSize : null,
+      expiry: typeof o.expiry === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.expiry) ? o.expiry : null,
     };
   } catch {
-    return { instrumentKey: null, lotSize: null };
+    return none;
   }
 }
 
@@ -59,6 +61,7 @@ export function candidateFromRow(row: CandidateRow): RawCandidate {
     entry_spread_pct: row.entry_spread_pct ?? null,
     entry_quote_age_ms: row.entry_quote_age_ms ?? null,
     instrumentKey: stored.instrumentKey,
+    expiry: stored.expiry,
     lotSize,
     liveLtp: null,
     liveLtpAt: null,

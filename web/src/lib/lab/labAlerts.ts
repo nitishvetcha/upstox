@@ -2,6 +2,7 @@
 // digest at 15:32 IST. Paper research only, kept apart from the Exec-V1 signal alerts and the RESEARCH ONLY swing
 // messages by their own headers. The paper cycle calls runLabAlerts once per cycle: it reads the ledger, so every path
 // that opens or closes a lab trade (open flow, engine evaluation, deadline sweep) is covered.
+import { rationaleLine } from "../recommendations/rationale.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { escapeTelegramHtml, signedRupees } from "../services/notificationService.ts";
@@ -88,6 +89,16 @@ export function labEntryMessage(trade: PaperTrade, opp: PaperOpportunity | null,
     `<b>Target:</b> ${rs(trade.target1)}${runner ? " <i>(reference only: the runner exits on its trailing stop)</i>" : ""}`,
     `<b>Mid spread:</b> ${opp?.spread == null ? "n/a" : `${opp.spread.toFixed(2)}%`} | <b>RVOL:</b> ${rvol === null ? "n/a" : `${rvol.toFixed(2)}x`} | <b>DTE:</b> ${dte === null ? "n/a" : `${dte} trading days`}`,
     `<b>Net ₹ at target:</b> ${money.netAtTarget1 === null ? "n/a" : signedRupees(money.netAtTarget1)} | <b>at stop:</b> ${money.netAtStop === null ? "n/a" : signedRupees(money.netAtStop)} <i>(after 2026 charges)</i>`,
+    escapeTelegramHtml(rationaleLine({
+      conviction: opp?.grade ?? null,
+      fill: gradeCandidate({ entry_spread_pct: opp?.spread ?? null, entry_quote_age_ms: trade.entryQuoteAgeMs ?? null }),
+      spreadPct: opp?.spread ?? null,
+      quoteAgeMs: trade.entryQuoteAgeMs ?? null,
+      netRr: money.netAtTarget1 !== null && money.netAtStop !== null && money.netAtStop < 0 ? money.netAtTarget1 / -money.netAtStop : null,
+      dte,
+      rvol,
+      trendAligned: null,
+    })),
   ].join("\n");
 }
 

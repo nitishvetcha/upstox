@@ -9,6 +9,7 @@ import { sendTelegramMessage } from "./notificationService.ts";
 import { actionVerdict, type ActionVerdict } from "../recommendations/actionVerdict.ts";
 import { gradeCandidate } from "../recommendations/grade.ts";
 import { labCardMoney } from "../lab/cardMoney.ts";
+import { tradingDaysUntil } from "../recommendations/rationale.ts";
 import { dailyRisk } from "../execution/guardState.ts";
 import { getPaperOpportunity } from "./paperOpportunityStore.ts";
 import { LAB_ALERT_FRESH_MS } from "../lab/labAlerts.ts";
@@ -32,7 +33,7 @@ function rOf(price: number, entry: number, stop: number): number | null {
 }
 
 // Context the verdict needs that the trade alone does not carry: the linked opportunity's conviction and the day's lockout.
-export interface EntryContext { grade?: string | null; lockedOut?: boolean | null }
+export interface EntryContext { grade?: string | null; lockedOut?: boolean | null; now?: Date }
 
 export function entryAlertFor(t: PaperTrade, ctx: EntryContext = {}): LabEntryAlert {
   const leg = t.legs[0];
@@ -78,6 +79,8 @@ export function entryAlertFor(t: PaperTrade, ctx: EntryContext = {}): LabEntryAl
     ltp: leg?.entryLtp ?? null,
     capital1Lot: entry * t.quantity, // quantity is one lot's units, the same basis labCardMoney uses
     netT1: money.netAtTarget1,
+    netRr: money.netAtTarget1 !== null && money.netAtStop !== null && money.netAtStop < 0 ? money.netAtTarget1 / -money.netAtStop : null,
+    dte: t.expiry ? tradingDaysUntil(istToday(ctx.now ?? new Date()), t.expiry) : null,
     verdict,
   };
 }
@@ -136,7 +139,7 @@ export async function dispatchPendingTradeAlerts(ledger: AlertLedger, now: Date,
       let text: string;
       if (pendingEntry) {
         const grade = t.opportunityId ? getPaperOpportunity(t.opportunityId)?.grade ?? null : null;
-        const alert = entryAlertFor(t, { grade, lockedOut });
+        const alert = entryAlertFor(t, { grade, lockedOut, now });
         if (!alert.verdict?.sendTelegram) continue; // B/C, Rejected and fail-closed states never reach Telegram
         text = renderEntryAlert(alert);
       } else {

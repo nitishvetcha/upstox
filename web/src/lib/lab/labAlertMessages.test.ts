@@ -114,3 +114,16 @@ describe("alert channel", () => {
     assert.equal(sent.filter((t) => t.startsWith("ALERT_CHANNEL_DOWN")).length, 1, "recovery message is sent once");
   });
 });
+
+describe("exec entry alert rationale line", () => {
+  it("carries the one-line rationale with net R:R and DTE", async () => {
+    const { renderEntryAlert } = await import("./labAlertMessages.ts");
+    const text = renderEntryAlert({
+      tradeId: "t9", lane: "exec-v1.2", symbol: "NIFTY", strike: 26000, optionType: "CE", expiry: "2026-12-15", side: "BUY",
+      qty: 65, lots: 1, entryPrice: 100, fillSide: "ask", spreadPct: 0.84, quoteAgeS: 1.2, premiumStop: 80, premiumStopPct: 20,
+      underlyingLevel: null, t1: 140, t1R: 2, t2: 160, t2R: 3, beFloor: null, setupReason: "ORB", rvol: null,
+      grade: "A+", fillGrade: "Prime", maxEntry: 110, ltp: 100, capital1Lot: 6500, netT1: 2400, netRr: 1.94, dte: 3,
+    } as Parameters<typeof renderEntryAlert>[0]);
+    assert.ok(text.includes("Rationale: A+ setup · trend n/a · RVOL n/a · DTE 3 · spread 0.84% · quote 1.2s (Prime fill) · post-tax R:R 1.94"), text);
+  });
+});

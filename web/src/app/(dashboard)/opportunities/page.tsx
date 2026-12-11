@@ -42,6 +42,8 @@ import { LabOpportunitySection } from "@/components/lab/LabOpportunitySection";
 import { parseProfileFilter, stockLaneStatusText } from "@/lib/lab/present";
 import { lastStockLaneScan } from "@/lib/lab/scanStatus";
 import { profileOf } from "@/lib/lab/profiles";
+import { labCardMoney } from "@/lib/lab/cardMoney";
+import { rationaleLine } from "@/lib/recommendations/rationale";
 import { getTradingViewChartUrl } from "@/lib/tradingView";
 import { ExternalLink, BarChart3 } from "lucide-react";
 import { numText, signedText } from "@/lib/displayNumbers";
@@ -637,8 +639,21 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
     lockedOut: risk ? risk.lockedOut : null,
   });
 
+  // Trend, RVOL and quote age are not on the contract, so they read n/a. Post-tax R:R uses the card's own levels.
+  const levelsMoney = labCardMoney({ entry: contract.entry, stop: contract.stop, target1: contract.target1, lotSize });
+  const rationale = rationaleLine({
+    conviction: contract.grade,
+    fill: null,
+    spreadPct: contract.spreadPct,
+    quoteAgeMs: null,
+    netRr: levelsMoney.netAtTarget1 !== null && levelsMoney.netAtStop !== null && levelsMoney.netAtStop < 0 ? levelsMoney.netAtTarget1 / -levelsMoney.netAtStop : null,
+    dte: daysLeft,
+    rvol: null,
+    trendAligned: null,
+  });
   return (
     <article className={actionable ? (isBullish ? tw.cardLong : tw.cardShort) : tw.card}>
+      <p className="px-3 pt-3 text-xs text-zinc-300">{rationale}</p>
       <div className="mb-2.5"><VerdictLine verdict={verdict} /></div>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>

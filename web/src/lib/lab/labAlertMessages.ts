@@ -4,6 +4,7 @@
 // 15:32–16:00 IST window, and is skipped on a zero-trade day.
 import { istMinutes } from "../time.ts";
 import { PAPER_LINE, type ActionVerdict } from "../recommendations/actionVerdict.ts";
+import { rationaleLine } from "../recommendations/rationale.ts";
 
 export const EOD_WINDOW_START_MIN = 15 * 60 + 32;
 export const EOD_WINDOW_END_MIN = 16 * 60;
@@ -50,6 +51,8 @@ export interface LabEntryAlert {
   ltp: number | null; // LTP the fill was taken from
   capital1Lot: number | null; // entry × 1 lot
   netT1: number | null; // post-charges rupees at T1 for one lot
+  netRr?: number | null; // post-tax net R:R to T1; missing reads n/a on the rationale line
+  dte?: number | null; // trading days to expiry; missing reads n/a
   verdict?: ActionVerdict | null; // first line of the alert; missing means paper-only
 }
 
@@ -71,6 +74,16 @@ export function renderEntryAlert(a: LabEntryAlert): string {
     `Net BE floor activates at: ${rupee(a.beFloor)} (+0.6R net)`,
     "Charges deducted: STT 0.15% sell + brokerage + GST + stamp",
     `Reason: ${text(a.setupReason)} | RVOL ${num(a.rvol, 1)}×`,
+    rationaleLine({
+      conviction: a.grade,
+      fill: a.fillGrade,
+      spreadPct: a.spreadPct,
+      quoteAgeMs: a.quoteAgeS === null ? null : a.quoteAgeS * 1000,
+      netRr: a.netRr ?? null,
+      dte: a.dte ?? null,
+      rvol: a.rvol,
+      trendAligned: null,
+    }),
     `Trade ID: ${id}`,
   ].join("\n");
 }
