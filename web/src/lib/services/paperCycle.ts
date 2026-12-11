@@ -28,6 +28,7 @@ import { forgetAlert, getNotificationConfig, rememberAlert, sendTelegramMessage,
 import { getPaperOpportunity } from "./paperOpportunityStore.ts";
 import { reconcileOptionOpportunities, syncLinkedOpportunities } from "./paperOpportunitySync.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
+import { manualRealizedTodayRs, readManualTrades } from "./manualTradeLog.ts";
 import { evaluateOpenSwingPositions, runDailySwingPaperHook, SWING_PAPER_STRATEGY_KEY } from "./swingPaperEodRunner.ts";
 import { recordAutomationRun, supabasePersistenceIssue } from "./supabasePersistence.ts";
 import { getAccessToken, tokenStatus, verifyCurrentCredentialCached } from "./upstoxAuth.ts";
@@ -396,7 +397,8 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
           return true;
         },
         release: (key) => forgetAlert(key),
-        markEntryAnnounced: (tradeId) => getPaperTradingEngine().recordAlertStatus(tradeId, "entryAlertStatus", "SENT"),
+        manualRealizedRs: () => manualRealizedTodayRs(readManualTrades(), now),
+    markEntryAnnounced: (tradeId) => getPaperTradingEngine().recordAlertStatus(tradeId, "entryAlertStatus", "SENT"),
         // shortcut: trades opened before entryAlertStatus was recorded still rely on the 24h entry claim (ALERT_RETENTION_MS); they lose exit alerts after a day. Remove once no such trade is open.
         announced: (key) => wasAlertRemembered(key),
         send: async (text) => (await sendTelegramMessage(text, cfg)).success,

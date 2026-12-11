@@ -35,7 +35,9 @@ import { ResearchOnlyBadge, ResearchShadowSection } from "@/components/home/Rese
 import { VerdictLine } from "@/components/recommendations/CandidateViews";
 import { actionVerdict } from "@/lib/recommendations/actionVerdict";
 import { gradeCandidate } from "@/lib/recommendations/grade";
-import { dailyRisk } from "@/lib/execution/guardState";
+import { dailyRiskWithManual } from "@/lib/execution/guardState";
+import { openManualOn, readManualTrades, type ManualTrade } from "@/lib/services/manualTradeLog";
+import { DoubleExposureBadge } from "@/components/DoubleExposureBadge";
 import { getPaperTradingEngine } from "@/lib/services/paperStore";
 import { ProfileFilterBar } from "@/components/lab/ProfileFilterBar";
 import { LabOpportunitySection } from "@/components/lab/LabOpportunitySection";
@@ -567,7 +569,7 @@ function signedRupees(v: number): string {
   return `${v < 0 ? "−" : "+"}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`;
 }
 
-function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scoreBands, risk }: {
+function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scoreBands, risk, openManual }: {
   contract: ContractOpportunity;
   snapshotSource: string;
   lotSize: number | null | undefined;
@@ -575,6 +577,8 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
   daysLeft: number | null;
   scoreBands: ScoreBandStat[];
   risk: { lockedOut: boolean; headroomRs: number } | null;
+  // A real-money position already open on this underlying, from the operator's manual journal.
+  openManual?: ManualTrade | null;
 }) {
   const isMultiLeg = contract.strategyType === "BEAR_PUT_SPREAD" || contract.strategyType === "BULL_CALL_SPREAD" || Boolean(contract.isMultiLeg) || ((contract.legs?.length ?? 0) > 1);
   const isBullishSpread = contract.strategyType === "BULL_CALL_SPREAD";
@@ -665,6 +669,7 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
             )}
           </span>
           <span className="ml-2 text-xs text-zinc-500">expiry {contract.expiry ?? "—"}{daysLeft != null && Number.isFinite(daysLeft) ? ` (${daysLeft}d)` : ""}</span>
+          <DoubleExposureBadge open={openManual} />
         </div>
         <div className="flex flex-wrap gap-1.5 items-center">
           {contract.contractRole === "ATM" && <span className={tw.pill("sky")} title="At-the-money: closest strike to spot">ATM</span>}
@@ -1063,7 +1068,7 @@ function NewsPanel({ nd }: { nd: NonNullable<OptionsOpportunityResult["newsDiagn
 
 // ── Options index section ─────────────────────────────────────────────────────
 
-function OptionsIndexSection({ result, altResult, now, scoreBands, risk }: { result: OptionsOpportunityResult; altResult?: OptionsOpportunityResult; now: Date; scoreBands: ScoreBandStat[]; risk: { lockedOut: boolean; headroomRs: number } | null }) {
+function OptionsIndexSection({ result, altResult, now, scoreBands, risk, manualTrades = [] }: { result: OptionsOpportunityResult; altResult?: OptionsOpportunityResult; now: Date; scoreBands: ScoreBandStat[]; risk: { lockedOut: boolean; headroomRs: number } | null; manualTrades?: readonly ManualTrade[] }) {
   const calls = result.topOpportunities.filter((c) => c.optionType === "CE");
   const puts = result.topOpportunities.filter((c) => c.optionType === "PE");
   const rec = result.recommendedStrategy;
@@ -1222,6 +1227,7 @@ function OptionsIndexSection({ result, altResult, now, scoreBands, risk }: { res
                 rank={i + 1}
                 daysLeft={daysTo(c.expiry, now)}
                 scoreBands={scoreBands} risk={risk}
+                openManual={openManualOn(manualTrades, c.underlying)}
               />
             ))}
           </div>
@@ -1241,6 +1247,7 @@ function OptionsIndexSection({ result, altResult, now, scoreBands, risk }: { res
                 rank={i + 1}
                 daysLeft={daysTo(c.expiry, now)}
                 scoreBands={scoreBands} risk={risk}
+                openManual={openManualOn(manualTrades, c.underlying)}
               />
             ))}
           </div>
@@ -1341,7 +1348,9 @@ function OutcomeRow({ r }: { r: OpportunityRecord }) {
 
 export default async function OpportunitiesPage({ searchParams }: { searchParams: Promise<{ alt?: string; refresh?: string; profile?: string | string[] }> }) {
   const { alt, refresh, profile } = await searchParams;
-  const risk = dailyRisk(getPaperTradingEngine().getTrades(), new Date());
+  const risk = dailyRiskWithManual(getPaperTradingEngine().getTrades(), new Date());
+  // Read once per render: the one-position-per-index guard needs the operator's open real-money positions.
+  const manualTrades = readManualTrades();
   // /opportunities opens on All Active (candle 5m + options runner + Exec-V1); the global default stays exec-v1.
   const filter = parseProfileFilter(profile, "all");
   // A lab-only view skips the exec scanner and its market data load.
@@ -1619,7 +1628,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
         </p>
         <div className="space-y-6">
           {indexOptions.map((o, idx) => (
-            <OptionsIndexSection key={`${o.underlying}-${idx}`} result={o} altResult={altByUnderlying.get(o.underlying)} now={now} scoreBands={scoreBands} risk={risk} />
+            <OptionsIndexSection key={`${o.underlying}-${idx}`} result={o} altResult={altByUnderlying.get(o.underlying)} now={now} scoreBands={scoreBands} risk={risk} manualTrades={manualTrades} />
           ))}
           {indexOptions.length === 0 && (
             <Empty msg="No index options data loaded." />

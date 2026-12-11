@@ -165,6 +165,9 @@ export interface LabAlertDeps {
   // Dedup: claim returns false when the key was already claimed; release frees a claim whose send failed.
   claim(key: string): boolean;
   release(key: string): void;
+  // Today's realised real-money P&L from the operator's manual journal, so a real loss trips the same ₹5,000
+  // breaker as a paper loss. Omitted means zero: only pass it when the journal has genuinely been read.
+  manualRealizedRs?(): number;
   // The entry alert went out: written onto the trade, so the exit does not depend on the 24h claim.
   markEntryAnnounced?(tradeId: string): void;
   // Fallback for trades opened before the trade carried the flag: whether the entry claim is still held. Default: true.
@@ -183,7 +186,7 @@ export async function runLabAlerts(deps: LabAlertDeps): Promise<{ entries: numbe
     if (!ok) deps.release(key);
     return ok;
   };
-  const lockedOut = dailyRisk(deps.trades, deps.now)?.lockedOut ?? null;
+  const lockedOut = dailyRisk(deps.trades, deps.now, deps.manualRealizedRs?.() ?? 0)?.lockedOut ?? null;
   for (const t of deps.trades) {
     if (!isAlerted(t.strategyProfile) || t.instrumentType === "STOCK") continue;
     if (t.status !== "PENDING" && t.status !== "CANCELLED" && t.status !== "REJECTED" && fresh(t.entryTimestamp)) {

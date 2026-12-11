@@ -8,7 +8,7 @@ import { buildOverviewSummary } from "@/lib/overview/summary";
 import { filterCandidates, PROVISIONAL_PRIME_NOTE, toGraded } from "@/lib/recommendations/candidates";
 import { loadLiveCandidates, withLiveQuote } from "@/lib/recommendations/liveCandidates";
 import { getPaperTradingEngine } from "@/lib/services/paperStore";
-import { dailyRisk } from "@/lib/execution/guardState";
+import { dailyRiskWithManual } from "@/lib/execution/guardState";
 import { getAccessToken } from "@/lib/services/upstoxAuth";
 import { fetchOptionLtps } from "@/lib/services/liveOptionLtp";
 
@@ -26,7 +26,7 @@ export default async function RecommendationsPage({ searchParams }: { searchPara
   const live = token && keys.length ? await fetchOptionLtps(token, keys) : { quotes: new Map(), error: token ? null : "Live LTP unavailable: no connected Upstox session" };
   const at = new Date().toISOString();
   const all = rows.map((c) => toGraded(withLiveQuote(c, live.quotes, at)));
-  const lockedOut = dailyRisk(getPaperTradingEngine().getTrades(), now)?.lockedOut ?? null;
+  const lockedOut = dailyRiskWithManual(getPaperTradingEngine().getTrades(), now)?.lockedOut ?? null;
   const shown = filterCandidates(all, { perfect });
   const prime = shown.filter((c) => c.fillGrade === "Prime");
   const standard = shown.filter((c) => c.fillGrade === "Standard");

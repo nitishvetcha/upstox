@@ -367,8 +367,8 @@ export async function sendDiscordWebhook(
 async function dailyLockedOutNow(now: Date): Promise<boolean | null> {
   try {
     const { getPaperTradingEngine } = await import("./paperStore.ts");
-    const { dailyRisk } = await import("../execution/guardState.ts");
-    return dailyRisk(getPaperTradingEngine().getTrades(), now)?.lockedOut ?? null;
+    const { dailyRiskWithManual } = await import("../execution/guardState.ts");
+    return dailyRiskWithManual(getPaperTradingEngine().getTrades(), now)?.lockedOut ?? null;
   } catch {
     return null;
   }

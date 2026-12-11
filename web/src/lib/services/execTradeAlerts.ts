@@ -10,7 +10,7 @@ import { actionVerdict, type ActionVerdict } from "../recommendations/actionVerd
 import { gradeCandidate } from "../recommendations/grade.ts";
 import { labCardMoney } from "../lab/cardMoney.ts";
 import { tradingDaysUntil } from "../recommendations/rationale.ts";
-import { dailyRisk } from "../execution/guardState.ts";
+import { dailyRiskWithManual } from "../execution/guardState.ts";
 import { dueMilestones, milestoneText } from "./tradeMilestones.ts";
 import { getPaperOpportunity } from "./paperOpportunityStore.ts";
 import { LAB_ALERT_FRESH_MS } from "../lab/labAlerts.ts";
@@ -162,7 +162,7 @@ export function execEntryBlockedByAlerts(): string | null {
 // back too (entryAlertStatus must be SENT), so no exit goes out for a trade the channel never announced.
 export async function dispatchPendingTradeAlerts(ledger: AlertLedger, now: Date, send: AlertSender = telegramSender): Promise<number> {
   let recorded = 0;
-  const lockedOut = dailyRisk(ledger.getTrades(), now)?.lockedOut ?? null;
+  const lockedOut = dailyRiskWithManual(ledger.getTrades(), now)?.lockedOut ?? null;
   let entryBuy = false;
   const nowMs = now.getTime();
   const fresh = (iso: string | null) => iso !== null && nowMs - Date.parse(iso) >= 0 && nowMs - Date.parse(iso) <= LAB_ALERT_FRESH_MS;
