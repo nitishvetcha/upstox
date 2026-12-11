@@ -73,5 +73,19 @@ The 2026-12-03 exit-change gate requires 100+ costed closed exec-v1 trades with 
 
 - **Alert fields show n/a (fix in v1.2.1).** The alerts show n/a for the underlying level, the breakeven floor, the giveback threshold, and entry/exit slippage. `exitSlippageBps` is now populated; the others fill in v1.2.1. A comment in `src/lib/services/execTradeAlerts.ts` that says these "land with the Layer 3 commit" is stale and gets fixed with the next change.
 - **Manual entry routes bypass the open-flow pause gate (fix in v1.2.1).** `/api/paper-trading/enter` and `/api/recommendations/[id]/paper-trade` skip the `ALERT_CHANNEL_DOWN` pause check. Their alerts go out on the next cycle. Acceptable for v1.2 because these routes are operator-initiated, not automatic.
+  - **Closed 2026-12-11:** both routes now refuse with the same `ALERT_CHANNEL_DOWN` reason while the exec-v1.2 lane is paused (`execEntryBlockedByAlerts` in `execTradeAlerts.ts`).
 - **Layer 1 (UNDERLYING_INVALID) not wired in v1.2.** Reason: VWAP is null for indices in `snapshot.technical`, so Layer 1 needs lab momentum for VWAP in addition to ATR (which is available). Wiring deferred to v1.2.1, which is additive and does not reset the readiness counter. Layer 2 (PREMIUM_STOP) covers the disaster case in the interim.
 - **TIME_STOP depends on ATR from the lab collector's 5m momentum (watch on Monday).** The momentum is fresh up to 15 minutes after the last completed bar. When no usable ATR is available, TIME_STOP cannot be measured, so the trade takes the 45-minute exit (`TIME_EXIT_45M`) unconditionally, and the log line `EXIT_REASON TIME_STOP_ATR_NULL` is written. A fresh ATR keeps TIME_STOP conditional. Monday's E2E should confirm that TIME_STOP fires on a fresh ATR and that `TIME_STOP_ATR_NULL` appears only when the feed actually went stale. MOMENTUM_FADE_EXIT is lab-only and does not apply to exec-v1.2.
+
+## Real-money verdict (2026-12-11)
+
+Owner request after Monday's E2E. The freeze on `CandidateViews.tsx` is lifted for this change.
+
+- **Verdict helper:** `src/lib/recommendations/actionVerdict.ts`. Pure. Shared by `/scan` cards and rows, the `/opportunities` option cards, and the Telegram entry lines.
+- **States:** BUY (1 LOT), WAIT (ABOVE MAX ENTRY), WAIT (SPREAD / QUOTE), SKIP (LOW CONVICTION), BLOCKED (Rejected fill or daily lockout), and PAPER / RESEARCH ONLY.
+- **Real-money lanes:** Exec-V1 (exec-v1.1 and exec-v1.2, single leg) and Option Runner on NIFTY, BANKNIFTY and FINNIFTY. Everything else is paper only.
+- **Fail closed:** an unknown breaker blocks, and a missing live LTP or Max Entry waits.
+- **Known gap:** `/scan` carries no live LTP, so its Prime A+/A cards show WAIT (NO LIVE PRICE) until a live quote is wired in.
+- **Known gap:** the Exec-V1 signal card still says `PAPER VALIDATION — DO NOT TRADE LIVE` in its header, under the new verdict line.
+- **Not changed:** `ACTIVE_FILTER_VERSION` stays `exec-v1.1`. Switching it to exec-v1.2 is a separate decision.
+- **Not pushed:** the exec-v1.2 commits and this change stay local until the owner confirms the E2E result.
