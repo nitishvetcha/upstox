@@ -81,6 +81,15 @@ Every entry alert starts with one verdict line. The same text heads each `/scan`
 
 **What the filter does not cover.** Paper lanes keep alerting, under the paper line. Discord signal alerts are not filtered by this rule, so they still receive grade B and C signals.
 
+### 2.0a Rationale line on cards and entry alerts
+
+Every scan card, opportunities card and Telegram entry alert (🟢 or 🔵) carries one deterministic line, built from the stored fields only (no model call):
+
+`Rationale: A+ setup · trend n/a · RVOL n/a · DTE 3 · spread 0.84% · quote 1.2s (Prime fill) · post-tax R:R 1.94`
+
+- **What each part is:** conviction grade, trend and RVOL (`n/a` when not recorded), trading days to expiry, bid-ask spread, quote age and fill grade, and the post-tax reward-to-risk ratio.
+- **What to do:** read it as a summary, not a signal. The verdict line and the 4-colour matrix still decide.
+
 ### 2.1 Exec-V1 signal alert (exec-v1.1)
 
 - **Header:** the verdict line (section 2.0), then `🟢 [GUARDED 1-LOT CALIBRATION · MANUAL UPSTOX ONLY]` on a green or blue A+/A real-money signal, or `🧪 [PAPER VALIDATION — DO NOT TRADE LIVE]` otherwise. Then `🟢` (CE) or `🔴` (PE), then `⭐ GRADE A+` or `GRADE A`/`GRADE B`, then `SIGNAL · <underlying>`.
@@ -212,6 +221,24 @@ Every entry alert starts with one verdict line. The same text heads each `/scan`
   - If the token is not valid, the message adds: `The paper cycle cannot collect live data until you reconnect.` and a reconnect link.
   - **What to do:** if it says NOT VALID, reconnect Upstox before the market opens.
 - **15:45–15:49 end-of-day heartbeat:** the daily end-of-day summary. The exact contents were not re-read for this manual.
+
+### 2.8a 08:50 pre-market digest (once per trading day)
+
+Sent once per IST trading day, inside the window 08:50–09:05. It uses the same Telegram channel. It is sent only on a trading day and is never repeated the same day.
+
+- **1) India VIX:** the regime from the live VIX. VIX at or below 18 is `ACTIVE`. Above 18 is `GATED`: the 5m Candle Lab does not trade. If no VIX quote is available, the digest reads `UNKNOWN` and says so.
+- **2) Guarded 1-lot lanes:** Exec-V1 and Option Runner on NIFTY 65, BANKNIFTY 30 and FINNIFTY 60, with the daily headroom (₹5,000 maximum loss). Orders are placed by you, manually, in Upstox.
+- **3) Long-term caution today:** held stocks with a corporate event within three trading sessions either side. It reads `none` when no held stock is in that window.
+
+**Limit:** section 3 uses the event dates the app already stores. Results dates may be missing, so a caution can be absent even when results are due. Check the company's calendar before acting on `none`.
+
+### 2.8b Trade milestones (open BUY trades)
+
+These messages cover only open 🟢 BUY trades of 1 lot. Each milestone is sent once per trade.
+
+- **🛡️ MILESTONE (+0.6R) · MOVE SL TO BREAKEVEN:** the trade's net P&L reaches +0.6 times the risk amount, after charges. The message includes the post-tax breakeven price, which is the price where the trade ends flat after charges. Move the stop there in Upstox yourself.
+- **🎯 APPROACHING T1 (85%+) · TRAIL STOP OR BOOK PARTIAL:** the live price is at or above 85% of Target 1, and above the entry price. It does not fire on a price below entry.
+  - **Interpretation note:** the 85% test is applied to the underlying price as written. For option premiums, check the figure on the card before acting.
 
 ### 2.9 System health, pause and failure alerts
 
@@ -372,7 +399,18 @@ The sidebar is set in `src/lib/navigation.ts`. The first group is the daily work
 - **Paper Trading (`/paper-trading`).** The virtual account: open and closed trades, the simulated fills and the realised P&L. This is the ledger; nothing here is a live position.
 - **Opportunity Journal (`/opportunity-journal`).** A record of every opportunity the app saw, what it decided, and why. Use it to check a decision after the fact.
 - **Strategy Readiness (`/readiness`).** The progress toward the sample size for each rule set. The exec-v1.2 readiness count counts **closed** trades only, against a milestone of 250.
-- **Long-Term Stocks (`/long-term`).** The long-term stock screen. Research output, not a trading signal.
+- **Long-Term Stocks (`/long-term`).** The long-term stock screen. Research output, not a trading signal. Badged `MANUAL INVESTING RESEARCH ONLY — NOT AUTOMATED TRADING`.
+  - **My Portfolio Health** (above the screen). Read-only, from your Upstox long-term holdings. If Upstox is unavailable, it falls back to `.data/stock-holdings.csv` (`symbol,quantity,avg_price`). If neither is available, it says so and shows no ratings.
+    - **🟢 HOLD / ACCUMULATE:** price above the 200-day EMA, valuation (P/E and P/B) at or below the sector median, pledge at or below 15%, and no corporate event within three sessions.
+    - **🟡 WATCH / REVIEW:** valuation above the sector median, price below the 200-day EMA, or a corporate event within three sessions. Any missing input also gives WATCH.
+    - **🔴 TRIM / EXIT:** pledge above 15%, or price below the 200-day EMA together with elevated valuation.
+    - **NO RATING (grey):** data is missing for that stock (no token, not equity, no ISIN, or a failed lookup). It is never guessed.
+  - **Screener chips** (All, Fundamentally Strong, Daily Breakout, Volume Shocker, Golden Crossover, Oversold) filter the held stocks only. They do not scan the whole market.
+    - **Fundamentally Strong:** debt-to-equity at or below 0.5 and ROE at or above 15%.
+    - **Daily Breakout:** close above the prior 20-session high.
+    - **Volume Shocker:** volume at least 2× the 20-session average, with a higher close.
+    - **Golden Crossover:** 50-day SMA at or above the 200-day SMA.
+    - **Oversold:** RSI(14) at or below 30.
 - **Mutual Funds (`/mutual-funds`).** Your holdings from `.data/mf-holdings.csv`. Each lot is badged LTCG or STCG by its 12-month anniversary. An overlap flag appears when two funds share more than 35% of holdings. Allocation drift is flagged per scheme.
 - **Saved Picks (`/saved-picks`).** Picks you saved for tracking.
 - **Settings (`/settings`).** Configuration.
@@ -435,4 +473,6 @@ These are differences between the design notes and the code as of `89c5dbcc`. Ea
 15. **No connected Upstox session, no live LTP.** Every `/scan` card then waits, and a notice says why.
 16. **Discord is not filtered by the verdict.** Grade B and C signals still go to Discord.
 17. **Signals with no quote time or spread grade Rejected, and are not sent to Telegram.** Some live chains carry no last-trade time, so their signal alerts are held back. Check how often this happens before the calibration week.
-18. **Lab exit alerts for trades held over 24 hours are not sent.** The entry claim that gates an exit expires after 24 hours.
+18. **Lab exit alerts for trades held over 24 hours were dropped.** Fixed in `177e7c5b`: the entry alert is now recorded on the trade, so exits survive the 24-hour claim expiry. Trades entered before that change have no flag and still use the old claim, so their late exits can still be dropped.
+19. **Portfolio Health limits.** Corporate events come from the stored corporate-actions list, which may not carry results dates. Screener presets run on held stocks only.
+20. **Depth-health on Render depends on the bot.** The bot runs only when `TELEGRAM_BOT_TOKEN` is set. Without it, the depth record is not written.
