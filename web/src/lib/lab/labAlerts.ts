@@ -154,7 +154,9 @@ export interface LabAlertDeps {
   // Dedup: claim returns false when the key was already claimed; release frees a claim whose send failed.
   claim(key: string): boolean;
   release(key: string): void;
-  // Whether an entry key was claimed and not released, i.e. its entry alert went out. Exits wait for it. Default: true.
+  // The entry alert went out: written onto the trade, so the exit does not depend on the 24h claim.
+  markEntryAnnounced?(tradeId: string): void;
+  // Fallback for trades opened before the trade carried the flag: whether the entry claim is still held. Default: true.
   announced?(key: string): boolean;
   send(text: string): Promise<boolean>;
 }
@@ -177,10 +179,15 @@ export async function runLabAlerts(deps: LabAlertDeps): Promise<{ entries: numbe
       const opp = t.opportunityId ? deps.opportunity(t.opportunityId) : null;
       // Option Runner entries reach Telegram only on a green or blue verdict (A/A+ with a usable fill); candle entries stay paper.
       const sendable = t.strategyProfile !== "lab-options-runner" || labEntryVerdict(t, opp, lockedOut).sendTelegram;
-      if (sendable && await deliver(`LAB_ENTRY|${t.id}`, () => labEntryMessage(t, opp, deps.now, lockedOut))) out.entries++;
+      if (sendable && await deliver(`LAB_ENTRY|${t.id}`, () => labEntryMessage(t, opp, deps.now, lockedOut))) {
+        out.entries++;
+        deps.markEntryAnnounced?.(t.id);
+      }
     }
     const kind = labExitKind(t.exitReason);
-    if (kind && CLOSED.has(t.status) && fresh(t.exitTimestamp) && (deps.announced?.(`LAB_ENTRY|${t.id}`) ?? true)) {
+    // An exit goes out only when its entry was announced: the trade's own flag, else a still-held entry claim (older trades).
+    const entryAnnounced = t.entryAlertStatus === "SENT" || (deps.announced?.(`LAB_ENTRY|${t.id}`) ?? true);
+    if (kind && CLOSED.has(t.status) && fresh(t.exitTimestamp) && entryAnnounced) {
       if (await deliver(`LAB_EXIT|${t.id}`, () => labExitMessage(t, kind))) out.exits++;
     }
   }

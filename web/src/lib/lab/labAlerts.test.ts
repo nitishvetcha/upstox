@@ -166,6 +166,23 @@ describe("runLabAlerts", () => {
     assert.deepEqual(await runLabAlerts(d), { entries: 1, exits: 0, digest: false });
   });
 
+  it("an exit goes out after the entry claim expired when the trade records its entry alert", async () => {
+    // Entry 90 min old: outside the 30-min entry window, so only the exit can send.
+    const closed = trade({ status: "TARGET_HIT", exitReason: "TARGET", entryTimestamp: minsAgo(90), exitTimestamp: minsAgo(1), exitPrice: 160, realizedPnL: 3700, entryAlertStatus: "SENT" });
+    const d = deps({ trades: [closed], announced: () => false });
+    assert.deepEqual(await runLabAlerts(d), { entries: 0, exits: 1, digest: false });
+  });
+
+  it("marks the trade as announced only after its entry alert is delivered", async () => {
+    const marked: string[] = [];
+    const ok = deps({ trades: [trade()], markEntryAnnounced: (id) => void marked.push(id) });
+    await runLabAlerts(ok);
+    assert.deepEqual(marked, ["t1"]);
+    const failing = deps({ trades: [trade({ id: "t2" })], send: async () => false, markEntryAnnounced: (id) => void marked.push(id) });
+    await runLabAlerts(failing);
+    assert.deepEqual(marked, ["t1"]);
+  });
+
   it("digest once per day from 15:32 IST, not before, not on a holiday weekend", async () => {
     const at = (iso: string) => new Date(iso);
     const claimed = new Set<string>();
