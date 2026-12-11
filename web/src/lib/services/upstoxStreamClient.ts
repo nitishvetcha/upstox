@@ -59,6 +59,7 @@ export class UpstoxStreamClient {
   private dynamicDay: string | null = null;
   private refusedKeys = 0; // option keys refused by the cap today
   private capLoggedAtMs: number | null = null; // last SUBSCRIPTION_CAP_REACHED line
+  private debugFirstFrameLogged = false; // UPSTOX_WS_DEBUG=1: one first-frame line per connection
   private subscribedInstruments: Set<string> = new Set([
     "NSE_INDEX|Nifty 50",
     "NSE_INDEX|Nifty Bank",
@@ -208,6 +209,7 @@ export class UpstoxStreamClient {
 
       ws.onopen = () => {
         this.status = "CONNECTED";
+        this.debugFirstFrameLogged = false;
         this.sendSubscriptionFrame();
       };
 
@@ -253,16 +255,18 @@ export class UpstoxStreamClient {
    */
   private sendSubscriptionFrame(): void {
     if (!this.ws || this.ws.readyState !== 1) return; // 1 = OPEN
+    // Upstox V3 reads the subscription body from "data" (the official request structure). "params" is silently ignored.
     const payload = {
       guid: `sub_${Date.now()}`,
       method: "sub",
-      params: {
+      data: {
         mode: "full",
         instrumentKeys: Array.from(this.subscribedInstruments),
       },
     };
     try {
       const jsonStr = JSON.stringify(payload);
+      if (process.env.UPSTOX_WS_DEBUG === "1") console.log(`WS_SUB_FRAME ${jsonStr}`);
       if (typeof Buffer !== "undefined") {
         this.ws.send(Buffer.from(jsonStr, "utf-8"));
       } else {
@@ -281,7 +285,13 @@ export class UpstoxStreamClient {
     try {
       const decoded = decodeFeedResponse(bytes);
       const normalised = normaliseFeeds(decoded);
-      for (const input of tickInputsOf(normalised)) quoteManager.ingestTick(input);
+      const inputs = tickInputsOf(normalised);
+      if (process.env.UPSTOX_WS_DEBUG === "1" && !this.debugFirstFrameLogged) {
+        this.debugFirstFrameLogged = true;
+        const withBook = inputs.filter((i) => i.bid != null && i.ask != null && i.feedTs != null).length;
+        console.log(`WS_FIRST_FRAME bytes=${bytes.length} ticks=${inputs.length} withBookAndFeedTs=${withBook}`);
+      }
+      for (const input of inputs) quoteManager.ingestTick(input);
       this.status = "STREAMING";
     } catch {
       // Handle quarantine / decode error gracefully
