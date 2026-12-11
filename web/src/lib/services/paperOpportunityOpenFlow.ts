@@ -6,6 +6,7 @@ import {
   type PaperOpportunity,
 } from "./paperOpportunityStore.ts";
 import { openDeps } from "./paperOpenDeps.ts";
+import { dispatchPendingTradeAlerts, execAlertChannel, EXEC_V12_LANE } from "./execTradeAlerts.ts";
 import { isIndexId } from "./instrumentRegistry.ts";
 import { serverProvenance } from "./paperOpportunityProvenance.ts";
 import { decideOpen, publicEngineReason, type OpenDecision, type OpenFacts } from "./paperOpportunityOpen.ts";
@@ -78,7 +79,12 @@ async function attemptOpen(id: string, opp: PaperOpportunity, earlyFacts: OpenFa
   // The paper engine re-checks freshness, position limits, sizing, the 1% risk assessment and fills.
   // Last check, in the same synchronous step as the engine call: a link written while the snapshot loaded wins.
   if (getPaperOpportunity(id)?.openedPaperTradeId) return finish(id, ALREADY_OPEN);
+  // No new exec-v1.2 entry while Telegram is down: an unannounced trade is worse than a missed one.
+  if (execAlertChannel.isLanePaused(EXEC_V12_LANE)) {
+    return finish(id, decideOpen({ ...earlyFacts, provenance, hasPlan: true, planRejected: null, engine: { created: false, reason: "ALERT_CHANNEL_DOWN: Telegram alerts are down, no new entries", tradeId: null } }));
+  }
   const result = ledger.processRecommendation(analysis, now, undefined, { opportunityId: id });
+  await dispatchPendingTradeAlerts(ledger, now);
   const facts: OpenFacts = {
     opp,
     provenance,

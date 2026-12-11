@@ -174,6 +174,9 @@ export interface PaperTrade {
   entryFreshnessFlag?: "LOW_FRESHNESS" | null; // any leg's book aged past 5 s at entry (accepted up to 30 s)
   // The filter version this trade was opened under. Its exit rules stay with that version; absent means exec-v1.1.
   filterVersion?: string | null;
+  // Telegram outcome of the entry and exit alerts (exec-v1.2 trades). Absent: not yet sent. Persisted in the ledger JSON.
+  entryAlertStatus?: "SENT" | "ALERT_FAILED" | null;
+  exitAlertStatus?: "SENT" | "ALERT_FAILED" | null;
   // UPSTOX_LIVE only when the snapshot source was LIVE; MOCK_SIMULATION when it was MOCK.
   marketDataSource: string;
   executionMode: "PAPER";

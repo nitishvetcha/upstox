@@ -308,6 +308,21 @@ export class PaperTradingEngine {
     return this.trades.find((t) => t.id === id);
   }
 
+  // Writes a Telegram alert outcome onto the trade and persists it: the alert status is part of the audit trail.
+  public recordAlertStatus(tradeId: string, field: "entryAlertStatus" | "exitAlertStatus", status: "SENT" | "ALERT_FAILED"): boolean {
+    const trade = this.getTrade(tradeId);
+    if (!trade) return false;
+    const before = trade[field];
+    trade[field] = status;
+    trade.updatedAt = new Date().toISOString();
+    const err = this.persist();
+    if (err) {
+      trade[field] = before;
+      return false;
+    }
+    return true;
+  }
+
   public getEvents(tradeId?: string): PaperTradeEvent[] {
     if (tradeId) return this.events.filter((e) => e.tradeId === tradeId);
     return [...this.events];
