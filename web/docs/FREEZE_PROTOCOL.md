@@ -15,7 +15,7 @@ Anything else is a **sample reset**: bump `EXEC_V1_2_FILTER_VERSION`, set a new 
 ## Frozen constants
 
 - `EXEC_V1_EFFECTIVE_FROM`, `exec-v1.1`, and `src/lib/engine/strategy.ts` with every frozen hash: not touched by v1.2.
-- Broker order endpoints stay blocked. The allow-list is OAuth, `/v2/charges/brokerage` and `/v2/charges/margin`.
+- Broker order endpoints stay blocked. The read-only allow-list is OAuth, `/v2/charges/brokerage`, `/v2/charges/margin`, `/v2/portfolio/long-term-holdings` (Portfolio Health) and `/v2/market-quote/quotes` (quotes). No `/order/*` endpoint is allowed.
 - `EXECUTION_MODE` stays `PAPER`.
 
 ## Exit-change gate: explicit override (2026-12-11)
