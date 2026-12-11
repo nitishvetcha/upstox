@@ -1,11 +1,15 @@
 // Positional-Momentum-V1 (30 Days): its own lane, kept separate from the retired Swing-V1 3-5 day lane so a
 // 30 calendar day hold is never mixed with the old short-swing record.
 //
-// The lane is VALIDATING by default. Its best In-Sample 2022-2024 configuration (20-session rebalance, no price
-// stop, >=₹50cr turnover, entries gated on NIFTY 50 above BOTH its 200-DMA and its 50-DMA) returned 19.7% CAGR
-// against a 20.3% drawdown, so 0.97 CAGR per unit of drawdown against NIFTY 50 buy-and-hold's 0.64. That clears
-// the bar In-Sample, but no out-of-sample read has been taken, so it stays paper only until the operator
-// promotes it with POSITIONAL_SWING_ACTIVE=1.
+// The lane is VALIDATING and stays that way. Variant B (20-session rebalance, no price stop, >=₹50cr turnover,
+// entries gated on NIFTY 50 above BOTH its 200-DMA and its 50-DMA) cleared the bar In-Sample 2022-2024 at 19.7%
+// CAGR / 20.3% drawdown / 0.97 CAGR per unit of drawdown against NIFTY 50's 0.64.
+//
+// The single-shot out-of-sample read on 2025-2026 was spent on 2026-12-11 and the edge did NOT hold: 70 trades,
+// net PF 1.10 (from 1.83), CAGR 1.54% (from 19.7%), against NIFTY 50's own 1.83% over the same 458 sessions.
+// Charges took 42% of gross profit. Owner decision: HOLD, do not promote. POSITIONAL_SWING_ACTIVE stays unset,
+// and the parameters must NOT be retuned to rescue that read -- the sample is spent and no third window is held
+// back. See .test-data/strategy-sprint/equity/positional-momentum-v1-OOS.md.
 import { QVM_DIGEST_MIN } from "./qvmScore.ts";
 import type { ScreenerRow } from "./marketScreener.ts";
 

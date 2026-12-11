@@ -33,15 +33,16 @@ describe("PositionalSwingCard", () => {
   it("shows the validating badge and the honest In-Sample note while unpromoted", () => {
     const html = renderToStaticMarkup(<PositionalSwingCard snapshot={snap()} tradingDay="2026-12-11" />);
     assert.match(html, /⚪ VALIDATING — PAPER ONLY/);
-    assert.match(html, /19\.7% CAGR against a 20\.3% drawdown/);
-    assert.match(html, /0\.97 CAGR per unit of drawdown against NIFTY 50/);
-    assert.match(html, /No out-of-sample read has been taken/);
+    assert.match(html, /19\.7% CAGR for a 20\.3% drawdown/);
+    // The card must state that the out-of-sample read is spent and failed, not just the flattering IS number.
+    assert.match(html, /out-of-sample read is spent and the edge did not hold/);
+    assert.match(html, /net PF 1\.10, 1\.54% CAGR against NIFTY 50/);
   });
 
   it("shows the active badge and drops the note once promoted", () => {
     const html = renderToStaticMarkup(<PositionalSwingCard snapshot={snap({ status: "ACTIVE" })} tradingDay="2026-12-11" />);
     assert.match(html, /🟢 ACTIVE · 30 DAY SWING/);
-    assert.ok(!/No out-of-sample read has been taken/.test(html));
+    assert.ok(!/out-of-sample read is spent/.test(html));
   });
 
   it("states the regime for each of the three states", () => {

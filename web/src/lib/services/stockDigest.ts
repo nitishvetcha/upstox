@@ -83,7 +83,7 @@ export function buildStockDigest(i: StockDigestInput): string {
     }
   }
   if (status === "VALIDATING") {
-    L.push("<i>Paper only: this lane has not been promoted. In-Sample 2022-2024 it returned 0.97 CAGR per unit of drawdown against NIFTY 50's 0.64, but no out-of-sample read has been taken.</i>");
+    L.push("<i>Paper only: this lane has not been promoted. It cleared In-Sample 2022-2024 but failed its single-shot 2025-2026 out-of-sample read (net PF 1.10, 1.54% CAGR against NIFTY 50's 1.83%). Research only.</i>");
   }
   L.push("");
 

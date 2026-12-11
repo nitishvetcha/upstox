@@ -414,8 +414,10 @@ const n2 = (x: number) => (Number.isFinite(x) ? x.toFixed(2) : "inf");
 const rs = (x: number) => `₹${Math.round(x).toLocaleString("en-IN")}`;
 
 function main() {
-  if (OOS) {
-    console.error("OOS is a single-shot read and is held until the IS report is reviewed. Refusing to run.");
+  // The OOS read is single-shot: approved by the owner on 2026-12-11 after reviewing the IS report. Once the
+  // report exists, a re-run would be tuning on the held-back sample, so it is refused.
+  if (OOS && fs.existsSync(path.join(OUT_DIR, "positional-momentum-v1-OOS.md"))) {
+    console.error("OOS has already been read once. A second run would be tuning on the held-back sample. Refusing.");
     process.exit(2);
   }
   const sessions = loadCalendar();
@@ -426,7 +428,10 @@ function main() {
   console.log(`[POS-MOM] universe with enough history: ${stocks.length} stocks`);
 
   const LIQ = 50_00_00_000; // ₹50 crore median traded value: what a ₹1L position can honestly assume at 0.05% slippage
-  const configs: Config[] = [
+  // OOS: Variant B alone, byte-for-byte the IS definition. No other configuration is read, so there is no
+  // multiple-comparison search on the held-back sample.
+  const VARIANT_B: Config = { name: "B: 30-day rebalance, NO trail, >=₹50cr, NIFTY >200-DMA AND >50-DMA", cadence: 20, trailAtr: null, minTurnover: LIQ, fastRegime: true };
+  const configs: Config[] = OOS ? [VARIANT_B] : [
     { name: "15-day (10 sessions), 2.0xATR trail", cadence: 10, trailAtr: 2.0 },
     { name: "15-day (10 sessions), 2.5xATR trail", cadence: 10, trailAtr: 2.5 },
     { name: "30-day (20 sessions), 2.0xATR trail", cadence: 20, trailAtr: 2.0 },
@@ -458,6 +463,96 @@ function main() {
   for (let i = startIdx; i < sessions.length; i++) {
     bPeak = Math.max(bPeak, nifty.close[i]!);
     bDd = Math.max(bDd, (bPeak - nifty.close[i]!) / bPeak);
+  }
+
+  const benchRatioEarly = benchCagr / (bDd * 100);
+
+  if (OOS) {
+    const b = results[0]!;
+    const ratio = b.st.maxDdPct > 0 ? b.st.cagrPct / b.st.maxDdPct : 0;
+    const exitMix = (x: Trade["reason"]) => b.trades.filter((t) => t.reason === x).length;
+    const O: string[] = [];
+    O.push("# Positional-Momentum-V1 Variant B — OUT-OF-SAMPLE read (single shot)");
+    O.push("");
+    O.push(`Generated ${new Date().toISOString()}. RESEARCH ONLY. Nothing in this run touches the engine, the live book or any options module.`);
+    O.push("");
+    O.push("## Status of this read");
+    O.push("");
+    O.push("- **Single shot, spent.** The owner approved this read on 2026-12-11 after reviewing the In-Sample report. The script now refuses to run again while this file exists, because a second read would be tuning on the held-back sample.");
+    O.push("- **Zero parameter changes.** Variant B ran exactly as the In-Sample report defined it. Nothing was altered after seeing these numbers.");
+    O.push("");
+    O.push("## Variant B as run");
+    O.push("");
+    O.push(`- **Ranking:** (6-month return + 12-month return) / annualised daily volatility, skipping the most recent ${MOM_SKIP} sessions. NSE Nifty 200 Momentum 30 construction.`);
+    O.push(`- **Portfolio:** top ${SLOTS} ranked names, equal weight ${(100 / SLOTS).toFixed(0)}% each, ₹${(BOOK / 100000).toFixed(0)}L book.`);
+    O.push(`- **Rebalance:** every ${VARIANT_B.cadence} sessions (about 30 calendar days). Max hold equals the cadence.`);
+    O.push("- **Exit:** the rebalance close. **No ATR trail, no price stop, no price target.**");
+    O.push(`- **Regime filter:** a new basket opens only when NIFTY 50 closes above BOTH its ${REGIME_SMA}-DMA and its 50-DMA. Otherwise the book stays in cash.`);
+    O.push(`- **Liquidity:** 60-session median traded value >= ₹${((VARIANT_B.minTurnover ?? MIN_TURNOVER) / 1e7).toFixed(0)} crore, and close >= ₹${MIN_PRICE}.`);
+    O.push(`- **Charges:** 2026 Indian delivery via \`roundTripDeliveryCharges\` (0.10% STT on buy and on sell, ₹20 per order brokerage, ₹20 DP on sell, NSE transaction, SEBI, 0.015% stamp on buy, 18% GST) plus ${(SLIP * 100).toFixed(2)}% slippage per fill.`);
+    O.push(`- **Window:** ${WINDOW_START} to ${WINDOW_END}, warmed from ${WARM_FROM}. ${sessions.length - startIdx} sessions evaluated.`);
+    O.push(`- **Universe:** ${stocks.length} NSE stocks with enough history.`);
+    O.push("");
+    O.push("## Result — Variant B against NIFTY 50 buy and hold, same window");
+    O.push("");
+    O.push("| Measure | Variant B (OOS 2025–2026) | NIFTY 50 buy and hold |");
+    O.push("|---|---|---|");
+    O.push(`| Trades | ${b.st.trades} | 1 |`);
+    O.push(`| Win % | ${n2(b.st.winPct)}% | — |`);
+    O.push(`| Avg hold (calendar days) | ${n2(b.st.avgHoldCalendar)} | ${sessions.length - startIdx} sessions held |`);
+    O.push(`| Avg hold (sessions) | ${n2(b.st.avgHoldSessions)} | — |`);
+    O.push(`| Gross PF | ${n2(b.st.grossPf)} | — |`);
+    O.push(`| **Net PF** | **${n2(b.st.netPf)}** | — |`);
+    O.push(`| **CAGR %** | **${n2(b.st.cagrPct)}%** | **${n2(benchCagr)}%** |`);
+    O.push(`| **Max DD %** | **${n2(b.st.maxDdPct)}%** | **${n2(bDd * 100)}%** |`);
+    O.push(`| **CAGR / DD** | **${n2(ratio)}** | **${n2(benchRatioEarly)}** |`);
+    O.push(`| Total return | ${n2(b.st.totalReturnPct)}% | ${n2(benchRetPct)}% |`);
+    O.push(`| Net ₹ on a ₹${(BOOK / 100000).toFixed(0)}L book | ${rs(b.st.netRs)} | — |`);
+    O.push("");
+    O.push("## In-Sample versus Out-of-Sample");
+    O.push("");
+    O.push("| Window | Trades | Win % | Net PF | CAGR % | Max DD % | CAGR/DD | Benchmark CAGR/DD |");
+    O.push("|---|---|---|---|---|---|---|---|");
+    O.push("| In-Sample 2022–2024 | 240 | 52.50% | 1.83 | 19.73% | 20.25% | 0.97 | 0.64 |");
+    O.push(`| Out-of-Sample ${WINDOW_START.slice(0, 4)}–${WINDOW_END.slice(0, 4)} | ${b.st.trades} | ${n2(b.st.winPct)}% | ${n2(b.st.netPf)} | ${n2(b.st.cagrPct)}% | ${n2(b.st.maxDdPct)}% | ${n2(ratio)} | ${n2(benchRatioEarly)} |`);
+    O.push("");
+    O.push("## Charge drag");
+    O.push("");
+    O.push(`Gross ${rs(b.st.grossRs)} minus ${rs(b.st.chargesRs)} of charges and slippage leaves ${rs(b.st.netRs)}. Charge drag is ${n2(b.st.grossRs !== 0 ? (b.st.chargesRs / Math.abs(b.st.grossRs)) * 100 : 0)}% of gross.`);
+    O.push("");
+    O.push("## Exit reason mix");
+    O.push("");
+    O.push(`Rebalance close ${exitMix("REBALANCE")}, trail stop ${exitMix("TRAIL")}, breakeven stop ${exitMix("BREAKEVEN")}, catastrophe stop ${exitMix("CATASTROPHE")}, regime exit ${exitMix("REGIME_EXIT")}. Rebalances where the regime was off and no basket opened: ${b.regimeOff}.`);
+    O.push("");
+    O.push("## Verdict");
+    O.push("");
+    const passPf = b.st.netPf > 1;
+    const passRatio = ratio > benchRatioEarly;
+    const passTrades = b.st.trades >= 30;
+    const graduate = passPf && passRatio && passTrades;
+    O.push(`- Net profit factor above 1.0: **${passPf ? "PASS" : "FAIL"}** (${n2(b.st.netPf)}).`);
+    O.push(`- Beats NIFTY 50 per unit of drawdown: **${passRatio ? "PASS" : "FAIL"}** (${n2(ratio)} against ${n2(benchRatioEarly)}).`);
+    O.push(`- At least 30 closed trades: **${passTrades ? "PASS" : "FAIL"}** (${b.st.trades}).`);
+    O.push("");
+    O.push(graduate
+      ? `- **PASS — the edge held out of sample.** Variant B cleared all three gates on data it never saw. On this evidence the lane is a candidate for promotion with POSITIONAL_SWING_ACTIVE=1, at paper or small size first. The decision is the owner's.`
+      : `- **FAIL / HOLD — do NOT promote.** Variant B did not clear every gate on the held-back sample, so the In-Sample result does not generalise on this evidence. Leave POSITIONAL_SWING_ACTIVE unset. Do not tune the parameters to rescue this read: the sample is now spent and any further search on it is overfitting.`);
+    O.push("");
+    O.push("## Honest limits of this read");
+    O.push("");
+    O.push(`1. **Corporate actions are not applied to the daily series.** Any stock moving more than ${(MAX_DAILY_JUMP * 100).toFixed(0)}% in one day inside its lookback is refused a score, which removes the obvious cases but is not adjusted data.`);
+    O.push("2. **Survivorship.** The verified daily set is today's listed universe, so a stock delisted before the snapshot never appears. This biases the result optimistic.");
+    O.push("3. **One window, one regime.** 2025–2026 is a single market path. A pass here is evidence the rule is not pure curve fit; it is not proof of a durable edge.");
+    O.push("4. **Charges are booked at the exit**, not split across the two legs, so the equity curve is marginally generous intra-trade. The totals are exact.");
+    O.push("5. **No sector cap.** A momentum regime concentrated in one sector shows as a single-sector book.");
+    fs.mkdirSync(OUT_DIR, { recursive: true });
+    const oosOut = path.join(OUT_DIR, "positional-momentum-v1-OOS.md");
+    fs.writeFileSync(oosOut, O.join("\n"), "utf8");
+    console.log(`[POS-MOM] wrote ${oosOut}`);
+    console.log(`[POS-MOM] OOS Variant B: ${b.st.trades} trades, win ${n2(b.st.winPct)}%, gross PF ${n2(b.st.grossPf)}, net PF ${n2(b.st.netPf)}, CAGR ${n2(b.st.cagrPct)}%, DD ${n2(b.st.maxDdPct)}%, CAGR/DD ${n2(ratio)}, hold ${n2(b.st.avgHoldCalendar)} cal days, net ${rs(b.st.netRs)}`);
+    console.log(`[POS-MOM] OOS NIFTY 50: CAGR ${n2(benchCagr)}%, total ${n2(benchRetPct)}%, DD ${n2(bDd * 100)}%, CAGR/DD ${n2(benchRatioEarly)}`);
+    console.log(`[POS-MOM] VERDICT: ${graduate ? "PASS" : "FAIL / HOLD"}`);
+    return;
   }
 
   const L: string[] = [];
