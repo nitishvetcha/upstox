@@ -6,8 +6,13 @@ import { decodeFeedResponse, normaliseFeeds, type NormalisedFeed } from "../live
 import { quoteManager } from "./streamingQuoteManager.ts";
 import { getAccessToken } from "./upstoxAuth.ts";
 import { ALL_UNDERLYINGS, getActiveUnderlyingKey, INSTRUMENTS, COMMODITIES, isIndexId } from "./instrumentRegistry.ts";
-import { commodityMarketStatus, marketStatus, MIN_LTT_EPOCH_MS } from "../time.ts";
+import { commodityMarketStatus, istToday, marketStatus, MIN_LTT_EPOCH_MS } from "../time.ts";
+import { logEvent } from "../ops/structuredLog.ts";
 import { UPSTOX_API_BASE } from "./upstoxEndpoints.ts";
+
+// Upstox V3 Full mode: 1500 keys combined on the Standard plan per the official doc (2000 individually). Plan-dependent:
+// verify on the account. Held at 1500 so the whole set stays inside the lower figure.
+export const MAX_SUBSCRIBED_KEYS = 1500;
 
 // One quote-manager input per feed with a last price. The frame's currentTs travels with the feed so the depth gate can age the book.
 export function tickInputsOf(normalised: { currentTs: number | null; feeds: NormalisedFeed[] }): Parameters<typeof quoteManager.ingestTick>[0][] {
@@ -48,6 +53,9 @@ export interface StreamClientOptions {
 export class UpstoxStreamClient {
   private status: StreamClientStatus = "DISCONNECTED";
   private ws: WebSocket | null = null;
+  private dynamicKeys: Set<string> = new Set(); // option keys added by subscribeInstruments, cleared each IST day
+  private dynamicDay: string | null = null;
+  private refusedKeys = 0; // option keys refused by the cap today
   private subscribedInstruments: Set<string> = new Set([
     "NSE_INDEX|Nifty 50",
     "NSE_INDEX|Nifty Bank",
@@ -86,16 +94,39 @@ export class UpstoxStreamClient {
     return Array.from(this.subscribedInstruments);
   }
 
-  /** Adds keys to the live subscription. Keys not yet subscribed go out in a new frame when the socket is open; otherwise on the next connect. */
-  public subscribeInstruments(keys: string[]): void {
+  /**
+   * Adds option keys to the live subscription. Keys not yet subscribed go out in a new frame when the socket is open;
+   * otherwise on the next connect. Keys past MAX_SUBSCRIBED_KEYS are refused: their entries stay NO_DEPTH_QUOTE.
+   */
+  public subscribeInstruments(keys: string[], now: Date = new Date()): void {
+    this.rollDynamicDay(now);
     let added = false;
     for (const key of keys) {
-      if (key && !this.subscribedInstruments.has(key)) {
-        this.subscribedInstruments.add(key);
-        added = true;
+      if (!key || this.subscribedInstruments.has(key)) continue;
+      if (this.subscribedInstruments.size >= MAX_SUBSCRIBED_KEYS) {
+        if (this.refusedKeys++ === 0) logEvent("warn", "SUBSCRIPTION_CAP_REACHED", { cap: MAX_SUBSCRIBED_KEYS, day: this.dynamicDay });
+        continue;
       }
+      this.subscribedInstruments.add(key);
+      this.dynamicKeys.add(key);
+      added = true;
     }
     if (added) this.sendSubscriptionFrame();
+  }
+
+  // Option keys do not carry over to the next IST day. The server keeps every key it was sent on a connection, so
+  // dropping them locally is not enough: the socket is closed, and the reconnect subscribes to the base set only.
+  private rollDynamicDay(now: Date): void {
+    const day = istToday(now);
+    if (day === this.dynamicDay) return;
+    const hadDynamic = this.dynamicKeys.size > 0;
+    for (const key of this.dynamicKeys) this.subscribedInstruments.delete(key);
+    this.dynamicKeys.clear();
+    this.dynamicDay = day;
+    this.refusedKeys = 0;
+    if (hadDynamic && this.ws) {
+      try { this.ws.close(); } catch {}
+    }
   }
 
   /**

@@ -1,0 +1,36 @@
+// Option keys added for depth checks: capped in total, and dropped at the IST day rollover so they do not accumulate.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { MAX_SUBSCRIBED_KEYS, UpstoxStreamClient } from "./upstoxStreamClient.ts";
+
+const DAY1 = new Date("2026-12-14T10:00:00+05:30");
+const DAY2 = new Date("2026-12-15T10:00:00+05:30");
+const keys = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `NSE_FO|${prefix}${i}`);
+
+describe("live subscription: option keys", () => {
+  it("never holds more than MAX_SUBSCRIBED_KEYS in total", () => {
+    const client = new UpstoxStreamClient();
+    client.subscribeInstruments(keys("CAP", MAX_SUBSCRIBED_KEYS + 200), DAY1);
+    assert.equal(client.getSubscribedInstruments().length, MAX_SUBSCRIBED_KEYS);
+    assert.ok(client.getSubscribedInstruments().includes("NSE_INDEX|Nifty 50"), "the index base set is always kept");
+  });
+
+  it("drops the previous day's option keys at the IST day rollover", () => {
+    const client = new UpstoxStreamClient();
+    client.subscribeInstruments(keys("D1-", 5), DAY1);
+    assert.ok(client.getSubscribedInstruments().includes("NSE_FO|D1-0"));
+    client.subscribeInstruments(["NSE_FO|D2-0"], DAY2);
+    const now = client.getSubscribedInstruments();
+    assert.ok(!now.some((k) => k.startsWith("NSE_FO|D1-")), "yesterday's keys are gone");
+    assert.ok(now.includes("NSE_FO|D2-0"));
+  });
+
+  it("frees the cap at the rollover, so the new day can subscribe again", () => {
+    const client = new UpstoxStreamClient();
+    client.subscribeInstruments(keys("FULL", MAX_SUBSCRIBED_KEYS), DAY1);
+    client.subscribeInstruments(["NSE_FO|LATE-1"], DAY1);
+    assert.ok(!client.getSubscribedInstruments().includes("NSE_FO|LATE-1"), "refused past the cap on day one");
+    client.subscribeInstruments(["NSE_FO|NEXT-1"], DAY2);
+    assert.ok(client.getSubscribedInstruments().includes("NSE_FO|NEXT-1"));
+  });
+});
