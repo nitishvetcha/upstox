@@ -9,6 +9,7 @@ import { PaperTradingEngine } from "./paperEngine.ts";
 import { EXEC_V1_2_FILTER_VERSION } from "./services/executionFilters.ts";
 import type { PaperTrade } from "./paperTypes.ts";
 import type { Snapshot } from "./types.ts";
+import { _clearMomentumForTesting, recordMomentum } from "./lab/postEntryManager.ts";
 
 const EXPIRY_TODAY = "2099-01-05"; // the test clock below is 12:00 IST on this day
 const NOW = new Date("2099-01-05T06:30:00.000Z");
@@ -21,6 +22,7 @@ before(() => {
   process.env.COLLECTION_LOG_DIR = path.join(dir, "logs");
 });
 after(() => {
+  _clearMomentumForTesting();
   delete process.env.PAPER_TRADES_DIR;
   delete process.env.PAPER_OPPORTUNITY_DIR;
   delete process.env.COLLECTION_LOG_DIR;
@@ -86,5 +88,32 @@ describe("exec-v1.2 Layer 2 through evaluateOpenTrades", () => {
   it("expiry day: 14.9% adverse holds (the 18% non-expiry level does not apply)", () => {
     const t = run(85.1, EXPIRY_TODAY);
     assert.equal(t.status, "OPEN");
+  });
+});
+
+// TIME_STOP (Layer 3) and the removed 45-minute exit for exec-v1.2. The clock is 12:00 IST; the trade was entered 46 minutes earlier.
+describe("exec-v1.2 TIME_STOP through evaluateOpenTrades", () => {
+  function runHeld(bid: number, atr: number) {
+    recordMomentum("nifty", { at: new Date(NOW.getTime() - 5 * 60_000).toISOString(), close: 24500, vwap: 24480, ema9: 24490, ema21: 24480, atr });
+    const { snap, strike } = snapshotWithBid(bid, "2099-12-31");
+    const engine = new PaperTradingEngine({ accountCapital: 10_000_000 }, { allowMock: false });
+    const trade = openTrade(strike, 100, "2099-12-31");
+    trade.entryTimestamp = new Date(NOW.getTime() - 46 * 60_000).toISOString();
+    engine.setTrades([trade]);
+    assert.equal(engine.evaluateOpenTrades(snap, NOW).ok, true);
+    return engine.getTrade(trade.id)!;
+  }
+
+  it("fires TIME_STOP at 46 minutes when below +0.3R and T1 cannot be reached in the time left", () => {
+    // Expected move 3 × sqrt(190/5) ≈ 18.5 against 120 points still needed to T1: reachability ≈ 0.15.
+    const t = runHeld(100, 3);
+    assert.equal(t.status, "CLOSED");
+    assert.equal(t.exitReason, "TIME_STOP");
+  });
+
+  it("holds at 46 minutes when T1 is reachable, and no 45-minute exit fires for exec-v1.2", () => {
+    const t = runHeld(100, 300);
+    assert.equal(t.status, "OPEN");
+    assert.equal(t.exitReason, null);
   });
 });

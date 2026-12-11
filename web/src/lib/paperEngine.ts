@@ -26,7 +26,9 @@ import {
 import { walkDepth } from "./depthFill.ts";
 import { simulateSmartFill, singleLegMaxEntry } from "./execution/paperSmartFill.ts";
 import { depthQuoteGate, type DepthSnapshot } from "./execution/depthQuote.ts";
-import { entryTrigger, hardPremiumStopHit } from "./execution/execPostEntry.ts";
+import {
+  beFloorArmed, BE_SLIPPAGE_WINDOW, breakevenSlippage, entryTrigger, hardPremiumStopHit, profitLockHit, t1Reachability, timeStopHit,
+} from "./execution/execPostEntry.ts";
 import { calculateNetValue, calculateTradePnL, deliveryCostsAsTradeCosts, expiryInstant, istDay, r2, tradeCostsFor } from "./paperMath.ts";
 import { buildPaperLedgerReport, CLOSED_STATUSES } from "./paperReport.ts";
 import { istMinutes, istToday, isTradingDay, tradeFreshnessOf } from "./time.ts";
@@ -117,6 +119,8 @@ export function matchLegQuote(
  * A null, missing, mock, synthetic, or manual provider is never stamped UPSTOX_LIVE.
  */
 export const THETA_TIME_EXIT_MS = 45 * 60_000;
+// exec-v1.2 trades whose BE_FLOOR_MODE line has been logged (one line per trade).
+const beModeLogged = new Set<string>();
 
 /**
  * Intraday option exits decided on time alone: the 45-minute theta stop, and the hard session square-off.
@@ -152,7 +156,8 @@ export function intradayTimeExit(
     const lab = labTimeExit(trade.strategyProfile);
     return lab && now.getTime() - entry.getTime() >= lab.minutes * 60_000 ? lab.reason : null;
   }
-  if (now.getTime() - entry.getTime() >= THETA_TIME_EXIT_MS) return "TIME_EXIT_45M";
+  // exec-v1.2 has no 45-minute exit: its TIME_STOP (Layer 3) replaces it.
+  if (!v12 && now.getTime() - entry.getTime() >= THETA_TIME_EXIT_MS) return "TIME_EXIT_45M";
   return null;
 }
 
@@ -1390,6 +1395,11 @@ export class PaperTradingEngine {
 
     const sourcesTrusted =
       this.sourceAcceptable(snapshot.sources.market.source) && this.sourceAcceptable(snapshot.sources.optionChain.source);
+    // The breakeven floor's slippage sample: the last exec-v1.2 exits that recorded one.
+    const beSamples = this.trades
+      .filter((t) => t.filterVersion === EXEC_V1_2_FILTER_VERSION && typeof t.exitSlippageBps === "number" && Number.isFinite(t.exitSlippageBps))
+      .map((t) => t.exitSlippageBps as number)
+      .slice(-BE_SLIPPAGE_WINDOW);
 
     for (const trade of this.trades) {
       if (trade.status !== "OPEN") continue;
@@ -1559,6 +1569,22 @@ export class PaperTradingEngine {
         continue;
       }
 
+      // exec-v1.2 Layer 3: track the peak net R. Once it arms the +0.6R floor, the stop moves to the net breakeven, with the
+      // p75 of recent exit slippage (static fallback below 20 samples; the mode is logged once per trade).
+      const execV12 = trade.filterVersion === EXEC_V1_2_FILTER_VERSION && !isLabProfile(trade.strategyProfile);
+      const execNetR = trade.riskAmount > 0 && trade.unrealizedPnL !== null ? trade.unrealizedPnL / trade.riskAmount : null;
+      if (execV12 && execNetR !== null) trade.peakNetR = Math.max(trade.peakNetR ?? execNetR, execNetR);
+      if (execV12 && beFloorArmed(trade.peakNetR)) {
+        const be = breakevenSlippage(beSamples, riskConfig.optionSlippagePercent / 100);
+        if (!beModeLogged.has(trade.id)) {
+          beModeLogged.add(trade.id);
+          logEvent("info", "BE_FLOOR_MODE", { tradeId: trade.id, mode: be.mode, samples: beSamples.length });
+        }
+        const roundTrip = tradeCostsFor(trade.legs, trade.quantity, (l) => l.entryFillPrice, this.costsFor(trade.index)).totalCosts;
+        const floor = netBreakevenStop(trade.entryPrice, roundTrip, trade.quantity, be.fraction, 0);
+        if (floor > trade.stopLoss) trade.stopLoss = floor;
+      }
+
       // exec-v1.2 Layer 2: the hard premium brake, on the current mark, before the stop and the target.
       if (trade.filterVersion === EXEC_V1_2_FILTER_VERSION && !isLabProfile(trade.strategyProfile) &&
           hardPremiumStopHit({ entryPrice: trade.entryPrice, currentPrice: trade.currentPrice, expiryToday: isExpiryToday(trade.expiry, now) })) {
@@ -1582,8 +1608,8 @@ export class PaperTradingEngine {
           });
         }
         // A lab stop that moved above its initial level exits as a trailing or breakeven stop.
-        const movedStop = isLabProfile(trade.strategyProfile) && trade.stopLoss >= trade.entryPrice;
-        const label = !movedStop ? undefined : trade.stopLoss > (netBreakeven ?? trade.entryPrice) ? "TRAILING_SL" : "BREAKEVEN_STOP";
+        const movedStop = (isLabProfile(trade.strategyProfile) || execV12) && trade.stopLoss >= trade.entryPrice;
+        const label = !movedStop ? undefined : execV12 ? "BREAKEVEN_STOP" : trade.stopLoss > (netBreakeven ?? trade.entryPrice) ? "TRAILING_SL" : "BREAKEVEN_STOP";
         this.closeTrade(trade, "STOPPED_OUT", snapshot, now, riskConfig, false, label);
         updated.push(trade);
         continue;
@@ -1597,6 +1623,27 @@ export class PaperTradingEngine {
         this.closeTrade(trade, "TARGET_HIT", snapshot, now, riskConfig, false);
         updated.push(trade);
         continue;
+      }
+
+      // exec-v1.2 profit lock and TIME_STOP: after the stop and target, never on a stale mark.
+      if (execV12 && !staleStopMark) {
+        const istMinute = istMinutes(now).minutes;
+        if (profitLockHit({ peakNetR: trade.peakNetR ?? null, netR: execNetR, istMinute })) {
+          this.closeTrade(trade, "CLOSED", snapshot, now, riskConfig, false, "PROFIT_LOCK_EXIT");
+          updated.push(trade);
+          continue;
+        }
+        const reachability = t1Reachability({
+          atr: momentumFor(String(trade.index), now)?.atr ?? null,
+          minutesLeft: EXEC_V1_2_SQUARE_OFF_MIN - istMinute,
+          target1: trade.target1, currentPrice: trade.currentPrice, delta: legQuotes[0]?.delta ?? null,
+        });
+        const elapsedMs = trade.entryTimestamp ? now.getTime() - new Date(trade.entryTimestamp).getTime() : -1;
+        if (timeStopHit({ elapsedMs, netR: execNetR, reachability, beFloorActive: beFloorArmed(trade.peakNetR) })) {
+          this.closeTrade(trade, "CLOSED", snapshot, now, riskConfig, false, "TIME_STOP");
+          updated.push(trade);
+          continue;
+        }
       }
 
       // Post-entry manager exits (lab only, never on a stale mark): after the stop and target, before the time exits.

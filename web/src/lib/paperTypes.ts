@@ -28,7 +28,7 @@ export type FillPriceSource = "ASK" | "BID" | "LTP_FALLBACK" | "EXCHANGE_SETTLEM
 
 // BREAKEVEN_STOP: a lab trade whose stop trailed to its net breakeven (entry + charges) and was hit there. Status STOPPED_OUT.
 // PROFIT_LOCK_EXIT / MOMENTUM_FADE_EXIT: lab post-entry manager exits (lab/postEntryManager.ts). Status CLOSED.
-export type ExitReason = "TARGET" | "STOP_LOSS" | "BREAKEVEN_STOP" | "TRAILING_SL" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT" | "TIME_EXIT_45M" | "TIME_EXIT_25M" | "TIME_EXIT_8M" | "EOD_SQUARE_OFF" | "EXPIRY_SQUAREOFF" | "TIME_EXIT_EXPIRY" | "TIME_EXIT_3D" | "OVERNIGHT_GAP_EXIT" | "PROFIT_LOCK_EXIT" | "MOMENTUM_FADE_EXIT" | "UNDERLYING_INVALID" | "PREMIUM_STOP";
+export type ExitReason = "TARGET" | "STOP_LOSS" | "BREAKEVEN_STOP" | "TRAILING_SL" | "EXPIRY" | "MANUAL_CLOSE" | "CANCELLED" | "SETTLEMENT" | "TIME_EXIT_45M" | "TIME_EXIT_25M" | "TIME_EXIT_8M" | "EOD_SQUARE_OFF" | "EXPIRY_SQUAREOFF" | "TIME_EXIT_EXPIRY" | "TIME_EXIT_3D" | "OVERNIGHT_GAP_EXIT" | "PROFIT_LOCK_EXIT" | "MOMENTUM_FADE_EXIT" | "UNDERLYING_INVALID" | "PREMIUM_STOP" | "TIME_STOP";
 
 import type { SmartFillRecord } from "./execution/paperSmartFill.ts";
 

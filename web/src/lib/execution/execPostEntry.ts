@@ -2,6 +2,8 @@
 // Layer 1 (underlying invalidation) reads the 5m structure. Layer 2 (hard premium brake) reads the option premium.
 // A missing input means the check does not fire; the other layer still protects the trade.
 
+import { expectedRemainingMove, NET_BREAKEVEN_ARM_R, PROFIT_LOCK_ARM_R } from "../lab/postEntryManager.ts";
+
 export const HARD_PREMIUM_STOP_NON_EXPIRY = 0.18;
 export const HARD_PREMIUM_STOP_EXPIRY = 0.15;
 export const PREMIUM_STOP_SLIPPAGE_BUFFER = 0.02;
@@ -55,3 +57,50 @@ export function hardPremiumStopHit(i: { entryPrice: number; currentPrice: number
   const pct = i.expiryToday ? HARD_PREMIUM_STOP_EXPIRY : HARD_PREMIUM_STOP_NON_EXPIRY;
   return i.currentPrice <= i.entryPrice * (1 - pct);
 }
+
+// Layer 3 and TIME_STOP. Reuses the lab's breakeven, arm and reachability helpers (lab/postEntryManager.ts); it does not change them.
+export const TIME_STOP_MIN_ELAPSED_MS = 45 * 60_000;
+export const TIME_STOP_MAX_NET_R = 0.3;
+export const TIME_STOP_MAX_REACHABILITY = 0.4;
+export const BE_SLIPPAGE_MIN_SAMPLES = 20;
+export const BE_SLIPPAGE_WINDOW = 100;
+export const PROFIT_LOCK_CUTOFF_MIN = 14 * 60; // IST minute of day: the giveback threshold changes here
+
+// Breakeven slippage: the 75th percentile of recent exit slippage (bps, nearest rank), or the static fraction when there are
+// fewer than BE_SLIPPAGE_MIN_SAMPLES samples. The caller logs which mode was used.
+export function breakevenSlippage(samplesBps: number[], staticFraction: number): { fraction: number; mode: "p75" | "static" } {
+  if (samplesBps.length < BE_SLIPPAGE_MIN_SAMPLES) return { fraction: staticFraction, mode: "static" };
+  const sorted = [...samplesBps].sort((a, b) => a - b);
+  return { fraction: sorted[Math.ceil(0.75 * sorted.length) - 1]! / 10_000, mode: "p75" };
+}
+
+// Peak-profit giveback that triggers PROFIT_LOCK_EXIT: 45% before 14:00 IST, 35% from 14:00.
+export function profitLockGiveback(istMinute: number): number {
+  return istMinute < PROFIT_LOCK_CUTOFF_MIN ? 0.45 : 0.35;
+}
+
+// Armed at +0.9R peak net R. Exits when the trade has given back the threshold share of its peak.
+export function profitLockHit(i: { peakNetR: number | null; netR: number | null; istMinute: number }): boolean {
+  if (i.peakNetR === null || i.netR === null || !(i.peakNetR >= PROFIT_LOCK_ARM_R)) return false;
+  return (i.peakNetR - i.netR) / i.peakNetR >= profitLockGiveback(i.istMinute);
+}
+
+// T1 reachability: the expected further underlying move (5m ATR scaled to minutes left) over the underlying move T1 still needs.
+// Null when an input is missing or T1 is already reached (the time stop then does not apply).
+export function t1Reachability(i: {
+  atr: number | null; minutesLeft: number; target1: number; currentPrice: number | null; delta: number | null;
+}): number | null {
+  if (!finitePositive(i.atr) || i.currentPrice === null || i.delta === null || Math.abs(i.delta) < 0.05) return null;
+  const requiredMove = Math.max(0, i.target1 - i.currentPrice) / Math.abs(i.delta);
+  if (requiredMove <= 0) return null;
+  return expectedRemainingMove(i.atr, i.minutesLeft) / requiredMove;
+}
+
+// TIME_STOP: held 45 minutes, still below +0.3R, T1 not reachable, and the breakeven floor not yet armed.
+export function timeStopHit(i: { elapsedMs: number; netR: number | null; reachability: number | null; beFloorActive: boolean }): boolean {
+  if (i.netR === null || i.reachability === null || i.beFloorActive) return false;
+  return i.elapsedMs >= TIME_STOP_MIN_ELAPSED_MS && i.netR < TIME_STOP_MAX_NET_R && i.reachability < TIME_STOP_MAX_REACHABILITY;
+}
+
+// The breakeven floor arms at +0.6R peak net R. Once armed, TIME_STOP is off.
+export const beFloorArmed = (peakNetR: number | null | undefined): boolean => typeof peakNetR === "number" && peakNetR >= NET_BREAKEVEN_ARM_R;

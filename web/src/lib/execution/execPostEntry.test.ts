@@ -1,7 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  entryTrigger, hardPremiumStopHit, premiumStopPrice, underlyingInvalidHit, underlyingInvalidLevel,
+  beFloorArmed, breakevenSlippage, entryTrigger, hardPremiumStopHit, premiumStopPrice, profitLockHit, t1Reachability, timeStopHit,
+  underlyingInvalidHit, underlyingInvalidLevel,
 } from "./execPostEntry.ts";
 
 describe("entryTrigger", () => {
@@ -84,5 +85,73 @@ describe("hardPremiumStopHit (Layer 2)", () => {
     assert.equal(hardPremiumStopHit({ entryPrice: 0, currentPrice: 0, expiryToday: false }), false);
     assert.equal(hardPremiumStopHit({ entryPrice: 100, currentPrice: null, expiryToday: false }), false);
     assert.equal(hardPremiumStopHit({ entryPrice: -100, currentPrice: 1, expiryToday: false }), false);
+  });
+});
+
+describe("breakevenSlippage (Layer 3)", () => {
+  it("uses the static fraction below 20 samples", () => {
+    assert.deepEqual(breakevenSlippage(new Array(19).fill(200), 0.01), { fraction: 0.01, mode: "static" });
+  });
+
+  it("uses the 75th percentile (nearest rank) from 20 samples", () => {
+    // 14 × 50 bps then 6 × 200 bps: the 15th of 20 sorted values is 200 bps.
+    const samples = [...new Array(14).fill(50), ...new Array(6).fill(200)];
+    assert.deepEqual(breakevenSlippage(samples, 0.01), { fraction: 0.02, mode: "p75" });
+  });
+
+  it("reads the nearest rank, not the maximum: 16 × 10 bps and 4 × 15 bps give 10 bps", () => {
+    const samples = [...new Array(16).fill(10), ...new Array(4).fill(15)];
+    assert.deepEqual(breakevenSlippage(samples, 0.01), { fraction: 0.001, mode: "p75" });
+  });
+});
+
+describe("profitLockHit (Layer 3 giveback)", () => {
+  it("13:59 IST: a 44% giveback holds (45% threshold)", () => {
+    assert.equal(profitLockHit({ peakNetR: 1, netR: 0.56, istMinute: 13 * 60 + 59 }), false);
+  });
+
+  it("14:00 IST: a 36% giveback exits (35% threshold)", () => {
+    assert.equal(profitLockHit({ peakNetR: 1, netR: 0.64, istMinute: 14 * 60 }), true);
+  });
+
+  it("does not arm below +0.9R peak", () => {
+    assert.equal(profitLockHit({ peakNetR: 0.85, netR: 0.1, istMinute: 14 * 60 + 30 }), false);
+  });
+});
+
+describe("timeStopHit and t1Reachability (TIME_STOP)", () => {
+  const base = { netR: 0.1, reachability: 0.2, beFloorActive: false };
+
+  it("fires at 45 minutes, not 44", () => {
+    assert.equal(timeStopHit({ ...base, elapsedMs: 45 * 60_000 }), true);
+    assert.equal(timeStopHit({ ...base, elapsedMs: 44 * 60_000 }), false);
+  });
+
+  it("fires below +0.3R, not at it", () => {
+    assert.equal(timeStopHit({ ...base, elapsedMs: 50 * 60_000, netR: 0.29 }), true);
+    assert.equal(timeStopHit({ ...base, elapsedMs: 50 * 60_000, netR: 0.3 }), false);
+  });
+
+  it("fires when reachability is below 0.4, not at it", () => {
+    assert.equal(timeStopHit({ ...base, elapsedMs: 50 * 60_000, reachability: 0.39 }), true);
+    assert.equal(timeStopHit({ ...base, elapsedMs: 50 * 60_000, reachability: 0.4 }), false);
+  });
+
+  it("never fires once the breakeven floor is armed, or with a missing input", () => {
+    assert.equal(timeStopHit({ ...base, elapsedMs: 50 * 60_000, beFloorActive: true }), false);
+    assert.equal(timeStopHit({ ...base, elapsedMs: 50 * 60_000, reachability: null }), false);
+    assert.equal(timeStopHit({ ...base, elapsedMs: 50 * 60_000, netR: null }), false);
+  });
+
+  it("reachability = expected remaining move ÷ move T1 still needs", () => {
+    // ATR 3, 190 min left: expected = 3 × sqrt(190/5) = 18.49; needs (160 − 100)/0.5 = 120 underlying points.
+    const r = t1Reachability({ atr: 3, minutesLeft: 190, target1: 160, currentPrice: 100, delta: 0.5 });
+    assert.ok(r !== null && Math.abs(r - 18.49 / 120) < 0.001, `reachability ${r}`);
+  });
+
+  it("is null when T1 is already reached, delta is too small, or ATR is missing", () => {
+    assert.equal(t1Reachability({ atr: 3, minutesLeft: 190, target1: 160, currentPrice: 170, delta: 0.5 }), null);
+    assert.equal(t1Reachability({ atr: 3, minutesLeft: 190, target1: 160, currentPrice: 100, delta: 0.01 }), null);
+    assert.equal(t1Reachability({ atr: null, minutesLeft: 190, target1: 160, currentPrice: 100, delta: 0.5 }), null);
   });
 });
