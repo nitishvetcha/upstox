@@ -1,6 +1,9 @@
 import LaneCountdown from "@/components/LaneCountdown";
 import { loadOverviewSummary } from "@/lib/overview/loadSummary";
 import { PROVISIONAL_PRIME_NOTE } from "@/lib/recommendations/candidates";
+import { PositionalSwingCard } from "@/components/PositionalSwingCard";
+import { readPositionalSnapshot } from "@/lib/services/positionalSwingStore";
+import { istToday } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +14,7 @@ export default async function OverviewPage() {
   const s = await loadOverviewSummary(now);
   const nextScanMs = s.nextScanAt ? Date.parse(s.nextScanAt) - now.getTime() : null;
   const completed = s.readiness?.completedTrades ?? null;
+  const positional = readPositionalSnapshot();
 
   return (
     <div className="space-y-6">
@@ -66,6 +70,8 @@ export default async function OverviewPage() {
             </>
           )}
         </section>
+
+        <PositionalSwingCard snapshot={positional} tradingDay={istToday(now)} />
 
         <section className="rounded-lg border border-zinc-800 p-4">
           <h2 className="text-sm font-semibold text-zinc-100">Alerts</h2>
