@@ -23,10 +23,11 @@ export type VerdictTone = "green" | "blue" | "yellow" | "red" | "grey";
 export interface ActionVerdict {
   state: VerdictState;
   tone: VerdictTone;
-  headline: string; // full-width line on cards
-  telegram: string; // first line of a Telegram entry alert
+  headline: string; // the exact verdict line: shown full-width on cards and as the first line of a Telegram alert
   reason: string; // one sentence: why
   buy: boolean; // true only for the BUY state
+  // Green and blue only (grade A or A+ with a usable fill). Telegram entry alerts send only when this is true.
+  sendTelegram: boolean;
 }
 
 // Lanes that may ever carry real money. Anything else is paper or research only.
@@ -39,49 +40,55 @@ export function realMoneyEligibility(lane: VerdictLane, underlying: string): { e
   return { eligible: true, reason: "" };
 }
 
-const PAPER_HEADLINE = "⚪ PAPER / RESEARCH ONLY · DO NOT BUY REAL MONEY";
+// The exact paper line. Used as the default first line of any alert that has no verdict, so it never reads as BUY.
+export const PAPER_LINE = "⚪ PAPER / RESEARCH ONLY · DO NOT BUY REAL MONEY";
 export const PAPER_ONLY_NOTICE = "PAPER / RESEARCH ONLY — DO NOT DEPLOY REAL CAPITAL";
+
+const LINE = {
+  BUY: "🟢 ACTIONABLE · BUY (1 LOT)",
+  ABOVE: "🔵 NOT ACTIONABLE · WAIT (ABOVE MAX ENTRY)",
+  SPREAD: "🔵 NOT ACTIONABLE · WAIT (SPREAD / QUOTE)",
+  NO_PRICE: "🔵 NOT ACTIONABLE · WAIT (NO LIVE PRICE)",
+  SKIP: "🟡 NOT ACTIONABLE · SKIP (LOW CONVICTION)",
+  BLOCKED: "🔴 DO NOT BUY · BLOCKED",
+} as const;
 
 export function actionVerdict(input: VerdictInput): ActionVerdict {
   const lane = realMoneyEligibility(input.lane, input.underlying);
   if (!lane.eligible) {
-    return { state: "PAPER_ONLY", tone: "grey", headline: PAPER_HEADLINE, telegram: "⚪ PAPER / RESEARCH ONLY · DO NOT BUY", reason: lane.reason, buy: false };
+    return { state: "PAPER_ONLY", tone: "grey", headline: PAPER_LINE, reason: lane.reason, buy: false, sendTelegram: false };
   }
-  if (input.lockedOut === true) {
-    return blocked("Daily loss lockout reached: no new entries today");
-  }
-  if (input.lockedOut == null) {
-    return blocked("Daily breaker status unknown: fail closed");
-  }
+  if (input.lockedOut === true) return blocked("Daily loss lockout reached: no new entries today");
+  if (input.lockedOut == null) return blocked("Daily breaker status unknown: fail closed");
   if (input.fill === "Rejected") return blocked("Rejected fill: spread or quote freshness is outside the entry gate");
   if (input.fill == null) return blocked("Fill grade unavailable: fail closed");
   const conviction = input.conviction ?? null;
   if (conviction !== "A+" && conviction !== "A") {
     const why = conviction ? `Conviction ${conviction}: only A+ or A is actionable` : "Conviction unavailable";
-    return { state: "LOW_CONVICTION", tone: "yellow", headline: "🟡 NOT ACTIONABLE · SKIP (LOW CONVICTION)", telegram: "🟡 SKIP · LOW CONVICTION", reason: why, buy: false };
+    return { state: "LOW_CONVICTION", tone: "yellow", headline: LINE.SKIP, reason: why, buy: false, sendTelegram: false };
   }
   if (input.fill === "Standard") {
-    return { state: "SPREAD_WAIT", tone: "blue", headline: "🔵 NOT ACTIONABLE · WAIT (SPREAD / QUOTE)", telegram: "🔵 WAIT · SPREAD / QUOTE", reason: "Standard fill: wait for spread and quote freshness to reach Prime", buy: false };
+    return { state: "SPREAD_WAIT", tone: "blue", headline: LINE.SPREAD, reason: "Standard fill: wait for spread and quote freshness to reach Prime", buy: false, sendTelegram: true };
   }
   // Prime fill from here on.
   if (!isPrice(input.ltp) || !isPrice(input.maxEntry)) {
-    return { state: "NO_LIVE_PRICE", tone: "blue", headline: "🔵 NOT ACTIONABLE · WAIT (NO LIVE PRICE)", telegram: "🔵 WAIT · NO LIVE PRICE", reason: "Live LTP or Max Entry is not available here, so the price cannot be checked", buy: false };
+    return { state: "NO_LIVE_PRICE", tone: "blue", headline: LINE.NO_PRICE, reason: "Live LTP or Max Entry is not available here, so the price cannot be checked", buy: false, sendTelegram: true };
   }
   if (input.ltp > input.maxEntry) {
-    return { state: "ABOVE_MAX_ENTRY", tone: "blue", headline: "🔵 NOT ACTIONABLE · WAIT (ABOVE MAX ENTRY)", telegram: "🔵 WAIT · ABOVE MAX ENTRY", reason: "LTP is above Max Entry: do not chase", buy: false };
+    return { state: "ABOVE_MAX_ENTRY", tone: "blue", headline: LINE.ABOVE, reason: "LTP is above Max Entry: do not chase", buy: false, sendTelegram: true };
   }
   return {
     state: "BUY",
     tone: "green",
-    headline: "🟢 ACTIONABLE · BUY (1 LOT)",
-    telegram: "🟢 BUY · ACTIONABLE (1 LOT)",
+    headline: LINE.BUY,
     reason: "Conviction A+ or A, Prime fill, LTP at or below Max Entry, eligible lane, breaker normal",
     buy: true,
+    sendTelegram: true,
   };
 }
 
 function blocked(reason: string): ActionVerdict {
-  return { state: "BLOCKED", tone: "red", headline: "🔴 DO NOT BUY · BLOCKED", telegram: "🔴 DO NOT BUY · BLOCKED", reason, buy: false };
+  return { state: "BLOCKED", tone: "red", headline: LINE.BLOCKED, reason, buy: false, sendTelegram: false };
 }
 
 const isPrice = (x: number | null | undefined): x is number => typeof x === "number" && Number.isFinite(x) && x > 0;

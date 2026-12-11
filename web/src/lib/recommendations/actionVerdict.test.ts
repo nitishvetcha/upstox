@@ -22,12 +22,30 @@ test("all six verdict states resolve from the matrix", () => {
   assert.equal(v({ lane: "CANDLE_5M" }).state, "PAPER_ONLY");
 });
 
-test("BUY headline and Telegram line carry the exact labels", () => {
+test("BUY carries the exact line and sends to Telegram", () => {
   const b = v({});
   assert.equal(b.headline, "🟢 ACTIONABLE · BUY (1 LOT)");
-  assert.equal(b.telegram, "🟢 BUY · ACTIONABLE (1 LOT)");
   assert.equal(b.tone, "green");
   assert.equal(b.buy, true);
+  assert.equal(b.sendTelegram, true);
+});
+
+test("sendTelegram is true only for grade A or A+ with a Prime or Standard fill (green and blue)", () => {
+  assert.equal(v({ ltp: 120 }).sendTelegram, true); // blue: above max entry
+  assert.equal(v({ fill: "Standard" }).sendTelegram, true); // blue: spread / quote
+  assert.equal(v({ conviction: "B" }).sendTelegram, false); // yellow
+  assert.equal(v({ conviction: "C", fill: "Standard" }).sendTelegram, false); // yellow
+  assert.equal(v({ fill: "Rejected" }).sendTelegram, false); // red
+  assert.equal(v({ lockedOut: true }).sendTelegram, false); // red: breaker
+  assert.equal(v({ lane: "CANDLE_5M" }).sendTelegram, false); // paper
+});
+
+test("every headline is the exact line the spec names", () => {
+  assert.equal(v({ ltp: 120 }).headline, "🔵 NOT ACTIONABLE · WAIT (ABOVE MAX ENTRY)");
+  assert.equal(v({ fill: "Standard" }).headline, "🔵 NOT ACTIONABLE · WAIT (SPREAD / QUOTE)");
+  assert.equal(v({ conviction: "B" }).headline, "🟡 NOT ACTIONABLE · SKIP (LOW CONVICTION)");
+  assert.equal(v({ fill: "Rejected" }).headline, "🔴 DO NOT BUY · BLOCKED");
+  assert.equal(v({ lane: "CANDLE_5M" }).headline, "⚪ PAPER / RESEARCH ONLY · DO NOT BUY REAL MONEY");
 });
 
 test("A and A+ both qualify for BUY; B and C never do", () => {

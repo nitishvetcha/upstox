@@ -3,10 +3,7 @@
 // (the alert is the audit trail, so a partial alert beats none). One message per event; the EOD goes out once, in the
 // 15:32–16:00 IST window, and is skipped on a zero-trade day.
 import { istMinutes } from "../time.ts";
-import type { ActionVerdict } from "../recommendations/actionVerdict.ts";
-
-// Used when a caller passes no verdict: an entry alert never reads as BUY by default.
-export const PAPER_TELEGRAM_LINE = "⚪ PAPER / RESEARCH ONLY · DO NOT BUY";
+import { PAPER_LINE, type ActionVerdict } from "../recommendations/actionVerdict.ts";
 
 export const EOD_WINDOW_START_MIN = 15 * 60 + 32;
 export const EOD_WINDOW_END_MIN = 16 * 60;
@@ -15,6 +12,7 @@ const na = (x: unknown): boolean => x === null || x === undefined || (typeof x =
 const num = (x: number | null | undefined, digits = 2): string => (na(x) ? "n/a" : (x as number).toFixed(digits));
 const signedR = (x: number | null | undefined): string => (na(x) ? "n/a" : `${(x as number) >= 0 ? "+" : ""}${(x as number).toFixed(2)}`);
 const rupee = (x: number | null | undefined): string => (na(x) ? "n/a" : `₹${(x as number).toFixed(2)}`);
+const signedRupee = (x: number | null | undefined): string => (na(x) ? "n/a" : `${(x as number) >= 0 ? "+" : "-"}₹${Math.abs(x as number).toFixed(2)}`);
 const text = (x: string | null | undefined): string => (x === null || x === undefined || x === "" ? "n/a" : x);
 
 function requireTradeId(tradeId: string | null | undefined, kind: string): string {
@@ -46,21 +44,30 @@ export interface LabEntryAlert {
   beFloor: number | null;
   setupReason: string | null;
   rvol: number | null;
+  grade: string | null; // conviction A+ | A | B | C
+  fillGrade: "Prime" | "Standard" | "Rejected" | null;
+  maxEntry: number | null; // the ceiling: do not pay above it
+  ltp: number | null; // LTP the fill was taken from
+  capital1Lot: number | null; // entry × 1 lot
+  netT1: number | null; // post-charges rupees at T1 for one lot
   verdict?: ActionVerdict | null; // first line of the alert; missing means paper-only
 }
 
 export function renderEntryAlert(a: LabEntryAlert): string {
   const id = requireTradeId(a.tradeId, "entry");
   return [
-    a.verdict?.telegram ?? PAPER_TELEGRAM_LINE,
+    a.verdict?.headline ?? PAPER_LINE,
     "⚡ STRATEGY LAB ENTRY",
     `Lane: ${a.lane} | Paper`,
     `Instrument: ${a.symbol} ${text(a.strike === null ? null : String(a.strike))} ${text(a.optionType)} (${text(a.expiry)})`,
+    `Grade: ${text(a.grade)} | Fill: ${text(a.fillGrade?.toUpperCase() ?? null)}`,
+    `Spread: ${num(a.spreadPct)}% | Quote age: ${num(a.quoteAgeS, 1)}s`,
+    `Max entry: ${rupee(a.maxEntry)} | Live LTP: ${rupee(a.ltp)}`,
     `Side: ${a.side} | Qty: ${text(a.qty === null ? null : String(a.qty))} (${text(a.lots === null ? null : String(a.lots))} lot)`,
     `Entry: ${rupee(a.entryPrice)} | Simulated fill (${a.fillSide}-side depth)`,
-    `Spread at entry: ${num(a.spreadPct)}% | Quote age: ${num(a.quoteAgeS, 1)}s`,
     `Stop: ${rupee(a.premiumStop)} (${num(a.premiumStopPct)}% premium | underlying invalidation @ ${num(a.underlyingLevel)})`,
     `T1: ${rupee(a.t1)} (${signedR(a.t1R)}R) | T2: ${rupee(a.t2)} (${signedR(a.t2R)}R)`,
+    `1-lot capital: ${rupee(a.capital1Lot)} | Net T1: ${signedRupee(a.netT1)}`,
     `Net BE floor activates at: ${rupee(a.beFloor)} (+0.6R net)`,
     "Charges deducted: STT 0.15% sell + brokerage + GST + stamp",
     `Reason: ${text(a.setupReason)} | RVOL ${num(a.rvol, 1)}×`,
