@@ -5,6 +5,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ACTIVE_FILTER_VERSION, COLLECTOR_FILTER_VERSION, executionBlockFor, laneEntryWindow } from "./executionFilters.ts";
+import { logEvent } from "../ops/structuredLog.ts";
 import { marketStatus } from "./liveSessionController.ts";
 import { notifyOpportunitySignal } from "./notificationService.ts";
 import {
@@ -388,6 +389,7 @@ export async function runLiveOpportunityCollection(
   let hasAuthUnavailable = false;
   // Exec-V1 scan diagnostics (scanStatus.ts): each candidate ends as passed or in exactly one rejection code.
   const scan = { evaluated: 0, passed: 0, reasons: {} as Record<string, number> };
+  let windowLogged = false; // the window log is written once per scan; per-candidate counts stay in the rejection tally
   const rejectCandidate = (code: string, message: string) => {
     result.rejected++;
     scan.reasons[code] = (scan.reasons[code] ?? 0) + 1;
@@ -471,6 +473,10 @@ export async function runLiveOpportunityCollection(
         }
         const entryWindow = laneEntryWindow({ lane: "exec-v1", expiry: c.expiry, now, filterVersion: ACTIVE_FILTER_VERSION });
         if (entryWindow) {
+          if (!windowLogged) {
+            windowLogged = true;
+            logEvent("warn", "ENTRY_WINDOW_REJECTED", { lane: "exec-v1", istTime: entryWindow.istTime, rejectReason: entryWindow.reason, filterVersion: ACTIVE_FILTER_VERSION });
+          }
           rejectCandidate(entryWindow.reason, `${label} ${c.strike}${c.optionType}: ${entryWindow.message}`);
           continue;
         }

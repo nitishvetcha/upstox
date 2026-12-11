@@ -1,6 +1,6 @@
 // exec-v1.2 exits (15:10 square-off, 14:30 expiry-day force exit) and the engine's entry-window gate.
 // Each trade keeps the filter version it opened under: v1.1 trades keep the 15:15 square-off and no expiry force exit.
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { PaperTradingEngine, intradayTimeExit } from "./paperEngine.ts";
 import { mockSnapshotTradeInputs as mockSnapshot } from "./testFixtures/mockSnapshotTradeInputs.ts";
@@ -33,6 +33,14 @@ describe("exec-v1.2 exits", () => {
     assert.equal(intradayTimeExit(trade("14:00", EXEC_V1_2_FILTER_VERSION, expiringToday), ist("14:30")), "EXPIRY_SQUAREOFF");
   });
 
+  it("force-exits the 5m candle lane at 14:30 on expiry day, but leaves the overnight runner on its own exit", () => {
+    const at1430 = ist("14:30");
+    const candle = { index: "nifty", entryTimestamp: ist("13:00").toISOString(), expiry: DAY, filterVersion: EXEC_V1_2_FILTER_VERSION, strategyProfile: "lab-candle-5m" as const };
+    const runner = { ...candle, strategyProfile: "lab-options-runner" as const };
+    assert.equal(intradayTimeExit(candle, at1430), "EXPIRY_SQUAREOFF");
+    assert.notEqual(intradayTimeExit(runner, at1430), "EXPIRY_SQUAREOFF");
+  });
+
   it("does not force-exit on expiry day for a trade opened under exec-v1.1, and does not force-exit off expiry day", () => {
     assert.equal(intradayTimeExit(trade("14:00", COLLECTOR_FILTER_VERSION, "2026-12-14"), ist("14:30")), null);
     assert.equal(intradayTimeExit(trade("14:00", EXEC_V1_2_FILTER_VERSION, "2026-12-24"), ist("14:30")), null);
@@ -58,6 +66,24 @@ describe("engine entry window, exec-v1.2", () => {
     const r = engine.processRecommendation(a, at);
     assert.equal(r.created, false);
     assert.match(r.reason, /^PAST_LAST_ENTRY: exec-v1 /);
+  });
+
+  it("logs ENTRY_WINDOW_REJECTED with lane, IST time, reject reason and filter version", () => {
+    const warn = mock.method(console, "warn", () => {});
+    try {
+      const at = new Date("2026-10-05T08:50:00Z"); // 14:20 IST
+      const a = liveTradeAnalysis(at);
+      new PaperTradingEngine({ accountCapital: CAP }, { allowMock: false, depthSource: liveDepthFor(a, at.getTime()), filterVersion: EXEC_V1_2_FILTER_VERSION }).processRecommendation(a, at);
+      assert.equal(warn.mock.callCount(), 1);
+      const line = String(warn.mock.calls[0]!.arguments[0]);
+      assert.match(line, /ENTRY_WINDOW_REJECTED/);
+      assert.ok(line.includes('"lane":"exec-v1"'), line);
+      assert.ok(line.includes('"istTime":"14:20"'), line);
+      assert.ok(line.includes('"rejectReason":"PAST_LAST_ENTRY"'), line);
+      assert.ok(line.includes(`"filterVersion":"${EXEC_V1_2_FILTER_VERSION}"`), line);
+    } finally {
+      warn.mock.restore();
+    }
   });
 
   it("opens the same signal at 12:30 IST under exec-v1.2, and stamps the trade with that filter version", () => {

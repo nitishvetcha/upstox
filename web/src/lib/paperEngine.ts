@@ -132,9 +132,10 @@ export function intradayTimeExit(
   if (!trade.entryTimestamp) return null;
   const entry = new Date(trade.entryTimestamp);
   const v12 = trade.filterVersion === EXEC_V1_2_FILTER_VERSION;
-  // exec-v1.2: every open position on an expiry day is force-exited at 14:30 IST, whatever its lane.
-  if (v12 && isExpiryToday(trade.expiry, now) && istMinutes(now).minutes >= EXPIRY_FORCE_EXIT_MIN) return "EXPIRY_SQUAREOFF";
   // The options runner is held overnight into expiry: it has no 15:15 square-off and no intraday hold limit.
+  const runner = isLabProfile(trade.strategyProfile) && !!LAB_RULES[trade.strategyProfile].runner;
+  // exec-v1.2 and the 5m candle lane are force-exited at 14:30 IST on expiry day; the runner keeps its own 14:30 exit.
+  if (v12 && !runner && isExpiryToday(trade.expiry, now) && istMinutes(now).minutes >= EXPIRY_FORCE_EXIT_MIN) return "EXPIRY_SQUAREOFF";
   if (isLabProfile(trade.strategyProfile) && LAB_RULES[trade.strategyProfile].runner) {
     const rules = LAB_RULES[trade.strategyProfile];
     const trailing = trade.entryPrice !== undefined && trade.stopLoss !== undefined &&
@@ -449,6 +450,7 @@ export class PaperTradingEngine {
     //     and before the 11:30 cutoff on an expiry day. Open positions are not affected.
     const entryWindow = laneEntryWindow({ lane, expiry: snapshot.expiry, now, filterVersion: this.filterVersion });
     if (entryWindow) {
+      logEvent("warn", "ENTRY_WINDOW_REJECTED", { lane, istTime: entryWindow.istTime, rejectReason: entryWindow.reason, filterVersion: this.filterVersion });
       return { created: false, trade: null, reason: `${entryWindow.reason}: ${lane} ${entryWindow.message}` };
     }
 

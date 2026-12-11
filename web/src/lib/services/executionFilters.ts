@@ -24,12 +24,12 @@ const MCX_WINDOW_END_MIN = 22 * 60 + 15;
 // exec-v1.2 entry windows (new entries only; open positions are managed by the exit rules). Minutes are IST from midnight.
 // Only the exec-v1.2 filter version applies them: exec-v1.1 and earlier return no window, so a rollback is one constant.
 export type EntryWindowReason = "OUTSIDE_SCAN_WINDOW" | "PAST_LAST_ENTRY" | "EXPIRY_LAST_ENTRY_CUTOFF";
-export interface EntryWindowBlock { reason: EntryWindowReason; message: string }
+export interface EntryWindowBlock { reason: EntryWindowReason; istTime: string; message: string }
 
 const hm = (h: number, m: number) => h * 60 + m;
 const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
 // lab/v3 keeps its own expiry-morning block; the candle lane keeps its candleRegime expiry block. Lanes not listed here are unchanged.
-const LANE_V12_WINDOWS: Record<string, { scanStart: number; scanEnd: number; lastEntry: number; label: string }> = {
+export const LANE_V12_WINDOWS: Record<string,{ scanStart: number; scanEnd: number; lastEntry: number; label: string }> = {
   "exec-v1": { scanStart: hm(9, 45), scanEnd: hm(14, 45), lastEntry: hm(14, 15), label: "exec-v1.2 scan 09:45–14:45 IST, last entry 14:15" },
   "lab-options-runner": { scanStart: hm(13, 30), scanEnd: hm(15, 10), lastEntry: hm(14, 40), label: "lab/v3 scan 13:30–15:10 IST, last entry 14:40" },
   "lab-candle-5m": { scanStart: hm(9, 15), scanEnd: hm(13, 30), lastEntry: hm(13, 30), label: "5m candle scan 09:15–13:30 IST, last entry 13:30" },
@@ -50,10 +50,10 @@ export function laneEntryWindow(args: { lane: string; expiry: string | null | un
   if (!w) return null;
   const m = istMinutes(args.now).minutes;
   if (isExpiryToday(args.expiry, args.now) && m >= EXPIRY_LAST_ENTRY_MIN) {
-    return { reason: "EXPIRY_LAST_ENTRY_CUTOFF", message: `contract expires today: no new entries from 11:30 IST (now ${hhmm(m)})` };
+    return { reason: "EXPIRY_LAST_ENTRY_CUTOFF", istTime: hhmm(m), message: `contract expires today: no new entries from 11:30 IST (now ${hhmm(m)})` };
   }
-  if (m < w.scanStart || m >= w.scanEnd) return { reason: "OUTSIDE_SCAN_WINDOW", message: `${w.label.split(",")[0]} (now ${hhmm(m)})` };
-  if (m >= w.lastEntry) return { reason: "PAST_LAST_ENTRY", message: `${w.label} (now ${hhmm(m)})` };
+  if (m < w.scanStart || m >= w.scanEnd) return { reason: "OUTSIDE_SCAN_WINDOW", istTime: hhmm(m), message: `${w.label.split(",")[0]} (now ${hhmm(m)})` };
+  if (m >= w.lastEntry) return { reason: "PAST_LAST_ENTRY", istTime: hhmm(m), message: `${w.label} (now ${hhmm(m)})` };
   return null;
 }
 

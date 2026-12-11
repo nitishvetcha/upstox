@@ -1,5 +1,5 @@
 // Option keys added for depth checks: capped in total, and dropped at the IST day rollover so they do not accumulate.
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { MAX_SUBSCRIBED_KEYS, UpstoxStreamClient } from "./upstoxStreamClient.ts";
 
@@ -23,6 +23,23 @@ describe("live subscription: option keys", () => {
     const now = client.getSubscribedInstruments();
     assert.ok(!now.some((k) => k.startsWith("NSE_FO|D1-")), "yesterday's keys are gone");
     assert.ok(now.includes("NSE_FO|D2-0"));
+  });
+
+  it("logs the cap on first refusal, and again 30 minutes later while it is still full", () => {
+    const warn = mock.method(console, "warn", () => {});
+    try {
+      const client = new UpstoxStreamClient();
+      client.subscribeInstruments(keys("R", MAX_SUBSCRIBED_KEYS), DAY1);
+      const t0 = DAY1.getTime();
+      client.subscribeInstruments(["NSE_FO|X1"], new Date(t0));
+      assert.equal(warn.mock.callCount(), 1, "first refusal logs");
+      client.subscribeInstruments(["NSE_FO|X2"], new Date(t0 + 10 * 60_000));
+      assert.equal(warn.mock.callCount(), 1, "a refusal 10 minutes later does not repeat the line");
+      client.subscribeInstruments(["NSE_FO|X3"], new Date(t0 + 31 * 60_000));
+      assert.equal(warn.mock.callCount(), 2, "still capped 31 minutes later: logged again");
+    } finally {
+      warn.mock.restore();
+    }
   });
 
   it("frees the cap at the rollover, so the new day can subscribe again", () => {

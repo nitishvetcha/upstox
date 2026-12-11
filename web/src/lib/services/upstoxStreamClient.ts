@@ -10,9 +10,11 @@ import { commodityMarketStatus, istToday, marketStatus, MIN_LTT_EPOCH_MS } from 
 import { logEvent } from "../ops/structuredLog.ts";
 import { UPSTOX_API_BASE } from "./upstoxEndpoints.ts";
 
-// Upstox V3 Full mode: 1500 keys combined on the Standard plan per the official doc (2000 individually). Plan-dependent:
-// verify on the account. Held at 1500 so the whole set stays inside the lower figure.
-export const MAX_SUBSCRIBED_KEYS = 1500;
+// Upstox V3 Full mode, individual limit: 2000 keys (the doc's 1500 is the combined limit, which applies only when
+// categories are mixed). This client sends a single mode, "full", so the individual figure applies. The doc does not
+// name the plan for this table: verify the figure on the account.
+export const MAX_SUBSCRIBED_KEYS = 2000;
+const CAP_LOG_INTERVAL_MS = 30 * 60_000;
 
 // One quote-manager input per feed with a last price. The frame's currentTs travels with the feed so the depth gate can age the book.
 export function tickInputsOf(normalised: { currentTs: number | null; feeds: NormalisedFeed[] }): Parameters<typeof quoteManager.ingestTick>[0][] {
@@ -56,6 +58,7 @@ export class UpstoxStreamClient {
   private dynamicKeys: Set<string> = new Set(); // option keys added by subscribeInstruments, cleared each IST day
   private dynamicDay: string | null = null;
   private refusedKeys = 0; // option keys refused by the cap today
+  private capLoggedAtMs: number | null = null; // last SUBSCRIPTION_CAP_REACHED line
   private subscribedInstruments: Set<string> = new Set([
     "NSE_INDEX|Nifty 50",
     "NSE_INDEX|Nifty Bank",
@@ -104,7 +107,8 @@ export class UpstoxStreamClient {
     for (const key of keys) {
       if (!key || this.subscribedInstruments.has(key)) continue;
       if (this.subscribedInstruments.size >= MAX_SUBSCRIBED_KEYS) {
-        if (this.refusedKeys++ === 0) logEvent("warn", "SUBSCRIPTION_CAP_REACHED", { cap: MAX_SUBSCRIBED_KEYS, day: this.dynamicDay });
+        this.refusedKeys++;
+        this.logCapIfDue(now);
         continue;
       }
       this.subscribedInstruments.add(key);
@@ -112,6 +116,13 @@ export class UpstoxStreamClient {
       added = true;
     }
     if (added) this.sendSubscriptionFrame();
+  }
+
+  // Logged on the first refusal, then again every 30 minutes while the set stays at the cap, so a long run stays visible.
+  private logCapIfDue(now: Date): void {
+    if (this.capLoggedAtMs !== null && now.getTime() - this.capLoggedAtMs < CAP_LOG_INTERVAL_MS) return;
+    this.capLoggedAtMs = now.getTime();
+    logEvent("warn", "SUBSCRIPTION_CAP_REACHED", { cap: MAX_SUBSCRIBED_KEYS, refusedKeys: this.refusedKeys, day: this.dynamicDay, at: now.toISOString() });
   }
 
   // Option keys do not carry over to the next IST day. The server keeps every key it was sent on a connection, so
@@ -124,6 +135,7 @@ export class UpstoxStreamClient {
     this.dynamicKeys.clear();
     this.dynamicDay = day;
     this.refusedKeys = 0;
+    this.capLoggedAtMs = null;
     if (hadDynamic && this.ws) {
       try { this.ws.close(); } catch {}
     }
