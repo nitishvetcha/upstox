@@ -1,0 +1,10 @@
+[
+  { "input": { "entry_spread_pct": 0.8, "entry_quote_age_ms": 1200 }, "expectedGrade": "Prime", "expectedReason": "Prime: spread 0.8% within 1.2% and quote age 1200 ms within 5000 ms" },
+  { "input": { "entry_spread_pct": 1.19, "entry_quote_age_ms": 4999 }, "expectedGrade": "Prime", "expectedReason": "Prime: spread 1.19% within 1.2% and quote age 4999 ms within 5000 ms" },
+  { "input": { "entry_spread_pct": 1.21, "entry_quote_age_ms": 1000 }, "expectedGrade": "Standard", "expectedReason": "Standard: spread 1.21% within the 2.5% entry gate and quote age 1000 ms within 30000 ms" },
+  { "input": { "entry_spread_pct": 0.5, "entry_quote_age_ms": 5001 }, "expectedGrade": "Standard", "expectedReason": "Standard: spread 0.5% within the 2.5% entry gate and quote age 5001 ms within 30000 ms" },
+  { "input": { "entry_spread_pct": 2.6, "entry_quote_age_ms": 1000 }, "expectedGrade": "Rejected", "expectedReason": "Rejected: spread 2.6% above 2.5%" },
+  { "input": { "entry_spread_pct": 3, "entry_quote_age_ms": 31000 }, "expectedGrade": "Rejected", "expectedReason": "Rejected: spread 3% above 2.5% and quote age 31000 ms above 30000 ms" },
+  { "input": { "entry_spread_pct": null, "entry_quote_age_ms": 1000 }, "expectedGrade": "Rejected", "expectedReason": "MISSING_TELEMETRY" },
+  { "input": { "entry_spread_pct": 0.5, "entry_quote_age_ms": null }, "expectedGrade": "Rejected", "expectedReason": "MISSING_TELEMETRY" }
+]

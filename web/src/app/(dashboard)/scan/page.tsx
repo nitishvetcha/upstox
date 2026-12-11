@@ -1,0 +1,69 @@
+// Page lives at /scan (not /recommendations) because /recommendations
+// is the existing operator analysis section. See navigation.ts.
+import Link from "next/link";
+import { CandidateCard, CandidateRow, MarketWindowPanel } from "@/components/recommendations/CandidateViews";
+import { buildOverviewSummary } from "@/lib/overview/summary";
+import { filterCandidates, PROVISIONAL_PRIME_NOTE, toGraded } from "@/lib/recommendations/candidates";
+import { loadLiveCandidates } from "@/lib/recommendations/liveCandidates";
+
+export const dynamic = "force-dynamic";
+
+export default async function RecommendationsPage({ searchParams }: { searchParams: Promise<{ debug?: string; perfect?: string }> }) {
+  const sp = await searchParams;
+  const perfect = sp.perfect === "1";
+  const debug = sp.debug === "1";
+  const all = loadLiveCandidates(new Date()).map(toGraded);
+  const shown = filterCandidates(all, { perfect });
+  const prime = shown.filter((c) => c.fillGrade === "Prime");
+  const standard = shown.filter((c) => c.fillGrade === "Standard");
+  const rejected = all.filter((c) => c.fillGrade === "Rejected");
+  // Lane timing needs no store reads, so this stays on the config.
+  const lanes = buildOverviewSummary({ now: new Date(), openPositions: 0, readiness: null }).lanes;
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+        Source: paper_opportunities (exec-v1.2, today IST). Entry telemetry fills in when exec-v1.2 Commit 3g lands; until then every row is Rejected (MISSING_TELEMETRY).
+      </div>
+
+      <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">Live Scan</h1>
+
+      <MarketWindowPanel lanes={lanes} />
+
+      <nav className="flex flex-wrap gap-4 text-sm">
+        <Link className="text-sky-300 hover:underline" href={perfect ? "/scan" : "/scan?perfect=1"}>
+          {perfect ? "Show all grades" : "Perfect only (A+ and Prime)"}
+        </Link>
+        <Link className="text-zinc-400 hover:underline" href={debug ? "/scan" : "/scan?debug=1"}>
+          {debug ? "Hide rejected" : "Show rejected (debug)"}
+        </Link>
+      </nav>
+
+      {prime.length === 0 && standard.length === 0 && (
+        <p className="rounded border border-zinc-700 px-3 py-3 text-sm text-zinc-300">
+          No candidate passes the fill gates right now. Nothing is recommended.
+        </p>
+      )}
+
+      <details open className="space-y-3">
+        <summary className="cursor-pointer text-sm font-semibold text-zinc-100">Prime ({prime.length})</summary>
+        <p className="text-xs text-zinc-500">{PROVISIONAL_PRIME_NOTE}</p>
+        {prime.map((c) => <CandidateCard key={c.id} c={c} />)}
+      </details>
+
+      <details open>
+        <summary className="cursor-pointer text-sm font-semibold text-zinc-100">Standard ({standard.length})</summary>
+        <div className="mt-2">{standard.map((c) => <CandidateRow key={c.id} c={c} />)}</div>
+      </details>
+
+      {debug && (
+        <details open>
+          <summary className="cursor-pointer text-sm font-semibold text-zinc-400">Rejected ({rejected.length})</summary>
+          <ul className="mt-2 space-y-1 font-mono text-xs text-zinc-400">
+            {rejected.map((c) => <li key={c.id}>{c.symbol} {c.strike} {c.optionType}: {c.fillReason}</li>)}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}

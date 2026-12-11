@@ -1,0 +1,67 @@
+import type { GradedCandidate } from "@/lib/recommendations/candidates";
+import type { FillGrade } from "@/lib/recommendations/grade";
+import type { LaneCard } from "@/lib/overview/summary";
+import { formatCountdown } from "@/lib/countdown";
+
+// Three grade colours only: green, blue, amber. Neutral zinc for anything that is not a grade.
+const CONVICTION_TONE: Record<string, string> = { "A+": "bg-emerald-500/15 text-emerald-300", A: "bg-sky-500/15 text-sky-300" };
+const FILL_TONE: Record<FillGrade, string> = { Prime: "bg-emerald-500/15 text-emerald-300", Standard: "bg-sky-500/15 text-sky-300", Rejected: "bg-zinc-700/40 text-zinc-300" };
+
+export function GradeBadges({ grade, fillGrade }: { grade: string; fillGrade: FillGrade }) {
+  const conviction = CONVICTION_TONE[grade] ?? "bg-amber-500/15 text-amber-300";
+  return (
+    <span className="flex flex-wrap items-center gap-2 text-xs">
+      <span className={`rounded px-2 py-0.5 font-medium ${conviction}`}>{grade}</span>
+      <span className="text-zinc-500">·</span>
+      <span className={`rounded px-2 py-0.5 font-medium ${FILL_TONE[fillGrade]}`}>{fillGrade}</span>
+    </span>
+  );
+}
+
+export function CandidateCard({ c }: { c: GradedCandidate }) {
+  return (
+    <article className="rounded-lg border border-zinc-800 p-4">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-base font-semibold text-zinc-50">{c.symbol} {c.strike} {c.optionType}</h3>
+        <GradeBadges grade={c.grade} fillGrade={c.fillGrade} />
+      </header>
+      <dl className="mt-3 grid grid-cols-3 gap-3 font-mono text-sm text-zinc-200">
+        <div><dt className="text-xs text-zinc-500">Entry</dt><dd>{c.entry}</dd></div>
+        <div><dt className="text-xs text-zinc-500">Stop</dt><dd>{c.stop}</dd></div>
+        <div><dt className="text-xs text-zinc-500">T1</dt><dd>{c.t1}</dd></div>
+      </dl>
+      <p className="mt-3 text-xs text-zinc-400">{c.fillReason}</p>
+      <p className="mt-1 text-xs text-zinc-500">Lane {c.lane}</p>
+    </article>
+  );
+}
+
+export function CandidateRow({ c }: { c: GradedCandidate }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 py-2 text-sm">
+      <span className="font-medium text-zinc-100">{c.symbol} {c.strike} {c.optionType}</span>
+      <span className="font-mono text-zinc-300">{c.entry} / {c.stop} / {c.t1}</span>
+      <GradeBadges grade={c.grade} fillGrade={c.fillGrade} />
+    </div>
+  );
+}
+
+export function MarketWindowPanel({ lanes }: { lanes: LaneCard[] }) {
+  return (
+    <section className="rounded-lg border border-zinc-800 p-4">
+      <h2 className="text-sm font-semibold text-zinc-100">When to check the market</h2>
+      <ul className="mt-2 space-y-2 text-sm">
+        {lanes.map((l) => (
+          <li key={l.lane} className="flex flex-wrap items-baseline justify-between gap-2">
+            <span>
+              <span className="font-medium text-zinc-100">{l.lane}</span>
+              {l.versionBadge && <span className="ml-2 rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-400">{l.versionBadge}</span>}
+              <span className="block text-xs text-zinc-500">{l.whenToCheck}</span>
+            </span>
+            <span className="text-xs text-zinc-300">{l.state}{l.state === "CLOSED" ? "" : ` · last entry in ${formatCountdown(l.msUntilLastEntry)}`}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

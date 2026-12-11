@@ -47,6 +47,7 @@ const SIDEBAR_DESTINATIONS = [
   "/system-health", "/market", "/option-chain", "/strategies", "/recommendations",
   "/paper-trading", "/backtest", "/performance", "/walk-forward", "/news", "/settings",
   "/opportunity-journal", "/recommendation-debug", "/market-history", "/option-history", "/strategy-evidence",
+  "/overview", "/scan",
 ];
 
 test("every sidebar destination is present exactly once", async ({ page }) => {

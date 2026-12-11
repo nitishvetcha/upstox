@@ -29,6 +29,8 @@ export const ADVANCED_NAV: readonly NavItem[] = [
   { href: "/option-chain", title: "Option Chain", icon: "chain" },
   { href: "/strategies", title: "Strategies", icon: "strategies" },
   { href: "/recommendations", title: "Recommendation", icon: "recommendations" },
+  { href: "/scan", title: "Scan", icon: "recommendations" },
+  { href: "/overview", title: "Lanes & Readiness", icon: "overview" },
   { href: "/recommendation-debug", title: "Recommendation Debug", icon: "recommendationDebug" },
   { href: "/backtest", title: "Backtest", icon: "backtest" },
   { href: "/walk-forward", title: "Walk-Forward", icon: "walkForward" },
