@@ -17,6 +17,7 @@ import { listTrackedPicks } from "../src/lib/services/trackedPicksStore.ts";
 import { recordBotHeartbeat } from "../src/lib/services/botHeartbeat.ts";
 import { upstoxStreamClient } from "../src/lib/services/upstoxStreamClient.ts";
 import { tickBotDepthHealth } from "../src/lib/services/botDepthHealthWriter.ts";
+import { runPreMarketDigestLive } from "../src/lib/services/preMarketDigestLive.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -156,6 +157,8 @@ async function main() {
     try {
       const now = new Date();
       const res = await marketScheduleRunner.tick(now);
+      // 08:50 IST pre-market digest: once per trading day, only inside its window.
+      await runPreMarketDigestLive(now).catch((err) => console.error(`[BOT-RUNNER] Pre-market digest error: ${(err as Error).message}`));
       if (res.ranScan) {
         console.log(`[BOT-RUNNER] [${getIstTimeStr(now)}] Triggered scheduled scan: ${res.label}`);
       }
