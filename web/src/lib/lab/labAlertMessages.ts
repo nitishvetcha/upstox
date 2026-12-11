@@ -3,6 +3,10 @@
 // (the alert is the audit trail, so a partial alert beats none). One message per event; the EOD goes out once, in the
 // 15:32–16:00 IST window, and is skipped on a zero-trade day.
 import { istMinutes } from "../time.ts";
+import type { ActionVerdict } from "../recommendations/actionVerdict.ts";
+
+// Used when a caller passes no verdict: an entry alert never reads as BUY by default.
+export const PAPER_TELEGRAM_LINE = "⚪ PAPER / RESEARCH ONLY · DO NOT BUY";
 
 export const EOD_WINDOW_START_MIN = 15 * 60 + 32;
 export const EOD_WINDOW_END_MIN = 16 * 60;
@@ -42,11 +46,13 @@ export interface LabEntryAlert {
   beFloor: number | null;
   setupReason: string | null;
   rvol: number | null;
+  verdict?: ActionVerdict | null; // first line of the alert; missing means paper-only
 }
 
 export function renderEntryAlert(a: LabEntryAlert): string {
   const id = requireTradeId(a.tradeId, "entry");
   return [
+    a.verdict?.telegram ?? PAPER_TELEGRAM_LINE,
     "⚡ STRATEGY LAB ENTRY",
     `Lane: ${a.lane} | Paper`,
     `Instrument: ${a.symbol} ${text(a.strike === null ? null : String(a.strike))} ${text(a.optionType)} (${text(a.expiry)})`,

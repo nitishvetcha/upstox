@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { dispatchPendingTradeAlerts, execAlertChannel, EXEC_V12_LANE } from "./execTradeAlerts.ts";
+import { dispatchPendingTradeAlerts, entryAlertFor, execAlertChannel, EXEC_V12_LANE } from "./execTradeAlerts.ts";
+import { renderEntryAlert } from "../lab/labAlertMessages.ts";
 import { EXEC_V1_2_FILTER_VERSION } from "./executionFilters.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 
@@ -75,5 +76,35 @@ describe("dispatchPendingTradeAlerts", () => {
     assert.equal(execAlertChannel.isLanePaused(EXEC_V12_LANE), true);
     assert.equal(await dispatchPendingTradeAlerts(ledger, now, failing), 0);
     assert.equal(calls, 1);
+  });
+});
+
+// Entry verdict: the first line of the alert. The trade's Max Entry for these numbers is 139.96 (labCardMoney, 75 qty).
+describe("exec-v1.2 entry verdict", () => {
+  const priced = (entryLtp: number) => trade({ legs: [{ side: "BUY", type: "CE", strike: 24500, entryLtp }] });
+  const firstLine = (t: PaperTrade, ctx?: { grade?: string | null; lockedOut?: boolean | null }) => renderEntryAlert(entryAlertFor(t, ctx)).split("\n")[0];
+
+  it("reads BUY only for A+ or A, Prime fill, LTP within Max Entry, breaker normal", () => {
+    assert.equal(firstLine(priced(139.5), { grade: "A+", lockedOut: false }), "🟢 BUY · ACTIONABLE (1 LOT)");
+    assert.equal(firstLine(priced(139.5), { grade: "A", lockedOut: false }), "🟢 BUY · ACTIONABLE (1 LOT)");
+  });
+
+  it("waits above Max Entry", () => {
+    assert.equal(firstLine(priced(142.5), { grade: "A+", lockedOut: false }), "🔵 WAIT · ABOVE MAX ENTRY");
+  });
+
+  it("skips low conviction and blocks on lockout", () => {
+    assert.equal(firstLine(priced(139.5), { grade: "B", lockedOut: false }), "🟡 SKIP · LOW CONVICTION");
+    assert.equal(firstLine(priced(139.5), { grade: "A+", lockedOut: true }), "🔴 DO NOT BUY · BLOCKED");
+  });
+
+  it("never reads BUY with no context: unknown breaker blocks before conviction is read", () => {
+    assert.equal(firstLine(priced(139.5)), "🔴 DO NOT BUY · BLOCKED");
+    assert.equal(firstLine(priced(139.5), { grade: "A+" }), "🔴 DO NOT BUY · BLOCKED");
+  });
+
+  it("a Rejected fill (spread above the gate) blocks even at A+", () => {
+    const wide = trade({ legs: [{ side: "BUY", type: "CE", strike: 24500, entryLtp: 139.5 }], entrySpreadPct: 3.5 });
+    assert.equal(firstLine(wide, { grade: "A+", lockedOut: false }), "🔴 DO NOT BUY · BLOCKED");
   });
 });

@@ -6,6 +6,11 @@ import { EXEC_V1_2_FILTER_VERSION } from "./executionFilters.ts";
 import { LabAlertChannel, renderEntryAlert, renderExitAlert, type AlertStatus, type AlertSender, type LabEntryAlert, type LabExitAlert } from "../lab/labAlertMessages.ts";
 import { istMinutes, istToday } from "../time.ts";
 import { sendTelegramMessage } from "./notificationService.ts";
+import { actionVerdict, type ActionVerdict } from "../recommendations/actionVerdict.ts";
+import { gradeCandidate } from "../recommendations/grade.ts";
+import { labCardMoney } from "../lab/cardMoney.ts";
+import { dailyRisk } from "../execution/guardState.ts";
+import { getPaperOpportunity } from "./paperOpportunityStore.ts";
 
 export const EXEC_V12_LANE = "exec-v1.2";
 export const execAlertChannel = new LabAlertChannel();
@@ -25,9 +30,22 @@ function rOf(price: number, entry: number, stop: number): number | null {
   return risk > 0 ? (price - entry) / risk : null;
 }
 
-export function entryAlertFor(t: PaperTrade): LabEntryAlert {
+// Context the verdict needs that the trade alone does not carry: the linked opportunity's conviction and the day's lockout.
+export interface EntryContext { grade?: string | null; lockedOut?: boolean | null }
+
+export function entryAlertFor(t: PaperTrade, ctx: EntryContext = {}): LabEntryAlert {
   const leg = t.legs[0];
   const entry = t.entryPrice;
+  const maxEntry = labCardMoney({ entry, stop: t.stopLoss, target1: t.target1, lotSize: t.quantity }).maxEntry;
+  const verdict: ActionVerdict = actionVerdict({
+    lane: "EXEC_V1",
+    underlying: String(t.index),
+    conviction: ctx.grade ?? null,
+    fill: gradeCandidate({ entry_spread_pct: finite(t.entrySpreadPct), entry_quote_age_ms: t.entryQuoteAgeMs ?? null }),
+    ltp: leg?.entryLtp ?? null, // the LTP at entry: the price the fill was taken from
+    maxEntry,
+    lockedOut: ctx.lockedOut ?? null,
+  });
   return {
     tradeId: t.id,
     lane: EXEC_V12_LANE,
@@ -52,6 +70,7 @@ export function entryAlertFor(t: PaperTrade): LabEntryAlert {
     beFloor: null, // populate as v1.2.1 fills
     setupReason: t.strategy ?? null,
     rvol: null,
+    verdict,
   };
 }
 
@@ -84,9 +103,16 @@ export function exitAlertFor(t: PaperTrade, ledger: AlertLedger, now: Date): Lab
 
 const inFlight = new Set<string>();
 
+// Manual entry routes call this before they open a trade: while the exec-v1.2 lane is paused (a failed Telegram send,
+// not yet recovered), no new entry opens, the same rule the automated open flow follows.
+export function execEntryBlockedByAlerts(): string | null {
+  return execAlertChannel.isLanePaused(EXEC_V12_LANE) ? "ALERT_CHANNEL_DOWN: Telegram alerts are down, no new entries" : null;
+}
+
 // Sends each pending entry and exit alert once. Returns how many outcomes were recorded this call.
 export async function dispatchPendingTradeAlerts(ledger: AlertLedger, now: Date, send: AlertSender = telegramSender): Promise<number> {
   let recorded = 0;
+  const lockedOut = dailyRisk(ledger.getTrades(), now)?.lockedOut ?? null;
   for (const t of ledger.getTrades()) {
     if (t.filterVersion !== EXEC_V1_2_FILTER_VERSION || inFlight.has(t.id)) continue;
     const pendingEntry = t.status === "OPEN" && !t.entryAlertStatus;
@@ -95,7 +121,8 @@ export async function dispatchPendingTradeAlerts(ledger: AlertLedger, now: Date,
     inFlight.add(t.id);
     try {
       const field = pendingEntry ? "entryAlertStatus" : "exitAlertStatus";
-      const text = pendingEntry ? renderEntryAlert(entryAlertFor(t)) : renderExitAlert(exitAlertFor(t, ledger, now));
+      const grade = t.opportunityId ? getPaperOpportunity(t.opportunityId)?.grade ?? null : null;
+      const text = pendingEntry ? renderEntryAlert(entryAlertFor(t, { grade, lockedOut })) : renderExitAlert(exitAlertFor(t, ledger, now));
       const status: AlertStatus = await execAlertChannel.send(EXEC_V12_LANE, text, send);
       if (ledger.recordAlertStatus(t.id, field, status)) recorded++;
     } catch {

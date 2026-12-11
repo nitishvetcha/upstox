@@ -4,6 +4,7 @@ import { getPaperTradingEngine } from "@/lib/services/paperStore";
 import { circuitBreaker } from "@/lib/services/portfolioCircuitBreaker";
 import { paperPortfolioRiskContext } from "@/lib/services/paperPortfolioRiskContext";
 import { getSnapshot } from "@/lib/services/market";
+import { execEntryBlockedByAlerts } from "@/lib/services/execTradeAlerts";
 import { analyze } from "@/lib/engine/strategy";
 import { updateJournalEntry } from "@/lib/services/recommendationStore";
 import type { IndexId } from "@/lib/types";
@@ -35,6 +36,9 @@ export async function POST(request: Request) {
     const snapshot = await getSnapshot(index);
     const analysis = analyze(snapshot);
 
+    // Same alert gate as the automated open flow: while the exec-v1.2 lane is paused, no new entry opens.
+    const paused = execEntryBlockedByAlerts();
+    if (paused) return NextResponse.json({ status: "rejected", data: null, reason: paused, mode: "PAPER" });
     const result = engine.processRecommendation(analysis);
 
     // Link paper trade to the originating recommendation if provided

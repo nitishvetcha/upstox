@@ -3,6 +3,8 @@
 // and lifecycle milestones (Target Hit, Stop Hit, Trailing Stop).
 // Fail-safe, non-blocking, and deduplicated.
 
+import { actionVerdict, type VerdictLane } from "../recommendations/actionVerdict.ts";
+import { gradeCandidate } from "../recommendations/grade.ts";
 import type { PaperOpportunity } from "./paperOpportunityStore.ts";
 import type { ContractOpportunity, OpportunityGrade } from "../engine/opportunityEngine.ts";
 import { getTradingViewChartUrl } from "../tradingView.ts";
@@ -359,6 +361,17 @@ export async function sendDiscordWebhook(
 }
 
 /** Formats and broadcasts a new high-conviction opportunity signal. */
+// Today's daily lockout from the paper ledger. Null when unreadable, and the verdict treats null as blocked.
+async function dailyLockedOutNow(now: Date): Promise<boolean | null> {
+  try {
+    const { getPaperTradingEngine } = await import("./paperStore.ts");
+    const { dailyRisk } = await import("../execution/guardState.ts");
+    return dailyRisk(getPaperTradingEngine().getTrades(), now)?.lockedOut ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function notifyOpportunitySignal(
   item: PaperOpportunity | ContractOpportunity,
   context?: {
@@ -472,7 +485,23 @@ export async function notifyOpportunitySignal(
   const signalMs = context?.signalAt ? Date.parse(context.signalAt) : NaN;
   const quoteAge = Number.isFinite(signalMs) ? `Live: ${Math.max(0, Math.round((now - signalMs) / 1000))}s ago` : "UNAVAILABLE";
   const spread = "spread" in item ? item.spread : null;
+  // Verdict first. The price is the signal-time limit (the card's own entry), and the lockout is read from the ledger.
+  const lane: VerdictLane = MCX_SYMBOLS.has(underlying.toUpperCase()) ? "MCX"
+    : /SPREAD/i.test(String(strategy)) ? "MULTI_LEG"
+    : context?.labProfile === "lab-options-runner" ? "OPTION_RUNNER"
+    : context?.labProfile ? "CANDLE_5M"
+    : "EXEC_V1";
+  const verdict = actionVerdict({
+    lane,
+    underlying,
+    conviction: item.grade,
+    fill: gradeCandidate({ entry_spread_pct: typeof spread === "number" ? spread : null, entry_quote_age_ms: Number.isFinite(signalMs) ? now - signalMs : null }),
+    ltp: entry,
+    maxEntry: money.maxEntry,
+    lockedOut: await dailyLockedOutNow(new Date(now)),
+  });
   const tgHtml = [
+    `<b>${verdict.telegram}</b>`,
     `🧪 <b>[PAPER VALIDATION — DO NOT TRADE LIVE]</b>`,
     `<b>${emoji} ${gradeBadge} SIGNAL · ${tgUnderlying}</b>`,
     `<b>Lane:</b> ${escapeTelegramHtml(context?.labProfile ?? "Exec-V1")} (<code>${tgStrategy}</code>)`,

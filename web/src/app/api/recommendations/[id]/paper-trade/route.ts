@@ -9,6 +9,7 @@ import { getPaperTradingEngine } from "@/lib/services/paperStore";
 import { circuitBreaker } from "@/lib/services/portfolioCircuitBreaker";
 import { paperPortfolioRiskContext } from "@/lib/services/paperPortfolioRiskContext";
 import { getSnapshot } from "@/lib/services/market";
+import { execEntryBlockedByAlerts } from "@/lib/services/execTradeAlerts";
 import { analyze } from "@/lib/engine/strategy";
 import type { IndexId } from "@/lib/types";
 
@@ -44,6 +45,9 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     if (!cb.allowed) {
       return Response.json({ status: "rejected", reason: cb.reason, code: cb.code, recommendationId: id }, { status: 422 });
     }
+    // Same alert gate as the automated open flow: while the exec-v1.2 lane is paused, no new entry opens.
+    const paused = execEntryBlockedByAlerts();
+    if (paused) return Response.json({ status: "rejected", reason: paused, recommendationId: id }, { status: 422 });
     const result = engine.processRecommendation(analysis);
 
     if (!result.created || !result.trade) {

@@ -7,6 +7,9 @@ import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { escapeTelegramHtml, signedRupees } from "../services/notificationService.ts";
 import { istMinutes, istToday, isTradingDay } from "../time.ts";
 import { labCardMoney } from "./cardMoney.ts";
+import { actionVerdict, type VerdictLane } from "../recommendations/actionVerdict.ts";
+import { gradeCandidate } from "../recommendations/grade.ts";
+import { dailyRisk } from "../execution/guardState.ts";
 import { runnerRvolAt, tradingDaysAfter } from "./runner.ts";
 import { DAILY_CONTEXT_INDEXES, type DailyContextRow, type LabBarReadiness } from "./scanStatus.ts";
 import { regimeLine } from "./present.ts";
@@ -47,15 +50,26 @@ const contractOf = (t: PaperTrade) => {
   return `${String(t.index).toUpperCase()} ${leg ? `${leg.strike} ${leg.type}` : ""} · exp ${t.expiry}`.replace(/\s+/g, " ");
 };
 
-export function labEntryMessage(trade: PaperTrade, opp: PaperOpportunity | null, now: Date): string {
+export function labEntryMessage(trade: PaperTrade, opp: PaperOpportunity | null, now: Date, lockedOut: boolean | null = null): string {
   const profile = trade.strategyProfile as AlertedProfile;
   const leg = trade.legs[0];
   const money = labCardMoney({ entry: trade.entryPrice, stop: trade.stopLoss, target1: trade.target1, lotSize: trade.quantity });
+  // Lab lanes: only the runner on the live indexes can be real-money eligible; the 5m candle lab is paper only.
+  const verdict = actionVerdict({
+    lane: (profile === "lab-options-runner" ? "OPTION_RUNNER" : "CANDLE_5M") as VerdictLane,
+    underlying: String(trade.index),
+    conviction: opp?.grade ?? null,
+    fill: gradeCandidate({ entry_spread_pct: trade.entrySpreadPct ?? opp?.spread ?? null, entry_quote_age_ms: trade.entryQuoteAgeMs ?? null }),
+    ltp: leg?.entryLtp ?? null,
+    maxEntry: money.maxEntry,
+    lockedOut,
+  });
   const bars = opp?.labMeta?.bars ?? [];
   const rvol = bars.length ? runnerRvolAt(bars, bars.length - 1) : null;
   const dte = /^\d{4}-\d{2}-\d{2}$/.test(trade.expiry) ? tradingDaysAfter(istToday(now), trade.expiry) : null;
   const runner = profile === "lab-options-runner";
   return [
+    `<b>${verdict.telegram}</b>`,
     `⚡ <b>STRATEGY LAB · ${ALERTED_LAB_PROFILES[profile]}</b>`,
     `🧪 <i>Paper trade · research lane, not Exec-V1 · do not trade live</i>`,
     `<b>Lane:</b> ${escapeTelegramHtml(profile)} | <b>Grade:</b> ${escapeTelegramHtml(opp?.grade ?? "UNGRADED")}`,
@@ -147,10 +161,11 @@ export async function runLabAlerts(deps: LabAlertDeps): Promise<{ entries: numbe
     if (!ok) deps.release(key);
     return ok;
   };
+  const lockedOut = dailyRisk(deps.trades, deps.now)?.lockedOut ?? null;
   for (const t of deps.trades) {
     if (!isAlerted(t.strategyProfile) || t.instrumentType === "STOCK") continue;
     if (t.status !== "PENDING" && t.status !== "CANCELLED" && t.status !== "REJECTED" && fresh(t.entryTimestamp)) {
-      if (await deliver(`LAB_ENTRY|${t.id}`, () => labEntryMessage(t, t.opportunityId ? deps.opportunity(t.opportunityId) : null, deps.now))) out.entries++;
+      if (await deliver(`LAB_ENTRY|${t.id}`, () => labEntryMessage(t, t.opportunityId ? deps.opportunity(t.opportunityId) : null, deps.now, lockedOut))) out.entries++;
     }
     const kind = labExitKind(t.exitReason);
     if (kind && CLOSED.has(t.status) && fresh(t.exitTimestamp)) {

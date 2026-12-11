@@ -17,15 +17,16 @@ const exit = (over: Partial<LabExitAlert> = {}): LabExitAlert => ({
 describe("entry alert", () => {
   it("renders every required line in the spec order, with the trade id last", () => {
     const lines = renderEntryAlert(entry()).split("\n");
-    assert.equal(lines[0], "⚡ STRATEGY LAB ENTRY");
-    assert.equal(lines[1], "Lane: exec-v1.2 | Paper");
-    assert.equal(lines[2], "Instrument: NIFTY 24500 CE (2026-12-17)");
-    assert.equal(lines[4], "Entry: ₹142.50 | Simulated fill (ask-side depth)");
-    assert.equal(lines[5], "Spread at entry: 0.80% | Quote age: 1.2s");
-    assert.equal(lines[6], "Stop: ₹116.85 (18.00% premium | underlying invalidation @ 24410.00)");
-    assert.equal(lines[7], "T1: ₹178.00 (+1.20R) | T2: ₹210.00 (+2.10R)");
+    assert.equal(lines[1], "⚡ STRATEGY LAB ENTRY");
+    assert.equal(lines[2], "Lane: exec-v1.2 | Paper");
+    assert.equal(lines[3], "Instrument: NIFTY 24500 CE (2026-12-17)");
+    assert.equal(lines[5], "Entry: ₹142.50 | Simulated fill (ask-side depth)");
+    assert.equal(lines[6], "Spread at entry: 0.80% | Quote age: 1.2s");
+    assert.equal(lines[7], "Stop: ₹116.85 (18.00% premium | underlying invalidation @ 24410.00)");
+    assert.equal(lines[8], "T1: ₹178.00 (+1.20R) | T2: ₹210.00 (+2.10R)");
     assert.equal(lines.at(-1), "Trade ID: pt_123");
-    assert.equal(lines.length, 12);
+    assert.equal(lines.length, 13);
+    assert.equal(lines[0], "⚪ PAPER / RESEARCH ONLY · DO NOT BUY");
   });
 
   it("renders n/a for a missing display field, and still sends", () => {

@@ -66,13 +66,13 @@ describe("lab alert formatting", () => {
 
   it("entry alert carries the lab header and every plan field", () => {
     const text = labEntryMessage(trade(), opp, NOW);
-    assert.ok(text.startsWith("⚡ <b>STRATEGY LAB · OPTION RUNNER</b>"));
+    assert.ok(text.split("\n")[1].startsWith("⚡ <b>STRATEGY LAB · OPTION RUNNER</b>"));
     for (const field of ["Grade:</b> A+", "NIFTY 26000 CE · exp 2026-12-15", "Entry LTP:</b> ₹100.0", "Max entry:", "Stop:</b> ₹70.0",
       "Target:</b> ₹160.0", "Mid spread:</b> 0.80%", "RVOL:</b> 2.50x", "DTE:</b> 3 trading days", "Net ₹ at target:</b> +₹"]) {
       assert.ok(text.includes(field), `missing ${field} in\n${text}`);
     }
     assert.ok(!text.includes("PAPER VALIDATION"), "not the Exec-V1 header");
-    assert.ok(labEntryMessage(trade({ strategyProfile: "lab-candle-5m" }), null, NOW).startsWith("⚡ <b>STRATEGY LAB · 5M CANDLE</b>"));
+    assert.ok(labEntryMessage(trade({ strategyProfile: "lab-candle-5m" }), null, NOW).split("\n")[1].startsWith("⚡ <b>STRATEGY LAB · 5M CANDLE</b>"));
   });
 
   it("missing evidence reads n/a, never a guess", () => {
