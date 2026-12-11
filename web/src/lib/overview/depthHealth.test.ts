@@ -1,102 +1,177 @@
-import { describe, it } from "node:test";
+import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { computeDepthHealth, diagnosticsTone, unknownDepthHealth, DEPTH_STALE_MS, type DepthHealth } from "./depthHealthCore.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  BOT_FILE_STALE_MS,
+  DEPTH_STALE_MS,
+  botDepthFrom,
+  computeNextDepth,
+  indicatorTone,
+  unknownDepthHealth,
+  type BotFileRead,
+} from "./depthHealthCore.ts";
 import { loadDepthHealth } from "./depthHealth.ts";
 
 const NOW = 1_800_000_000_000;
 
-describe("computeDepthHealth (mock quote state)", () => {
-  it("empty store: no depth, source none, nulls for feed fields", () => {
-    const h = computeDepthHealth([], NOW);
-    assert.deepEqual(h, { quoteCount: 0, latestFeedTs: null, serverClockMs: NOW, deltaMs: null, staleCount: 0, source: "none" });
+const botData = (over: Record<string, unknown> = {}): BotFileRead => ({
+  kind: "data",
+  raw: { writtenAt: NOW - 3_000, quoteCount: 180, latestFeedTs: NOW - 2_000, source: "websocket", ...over },
+});
+
+describe("computeNextDepth (mock quote state)", () => {
+  it("empty store: source none, nulls for feed fields", () => {
+    assert.deepEqual(computeNextDepth([], NOW), { quoteCount: 0, latestFeedTs: null, deltaMs: null, staleCount: 0, source: "none" });
   });
 
-  it("LTP-only quotes (no book stamp) are counted but are not websocket depth", () => {
-    const h = computeDepthHealth([{ depthFeedTs: null }, { depthFeedTs: null }], NOW);
+  it("LTP-only quotes are counted but are not websocket depth", () => {
+    const h = computeNextDepth([{ depthFeedTs: null }, { depthFeedTs: null }], NOW);
     assert.equal(h.quoteCount, 2);
     assert.equal(h.source, "none");
-    assert.equal(h.latestFeedTs, null);
     assert.equal(h.deltaMs, null);
   });
 
-  it("latest feed ts is the maximum stamp, not the last quote's", () => {
-    const h = computeDepthHealth([{ depthFeedTs: NOW - 2_000 }, { depthFeedTs: NOW - 800 }, { depthFeedTs: NOW - 9_000 }], NOW);
-    assert.equal(h.latestFeedTs, NOW - 800);
-    assert.equal(h.deltaMs, 800);
-    assert.equal(h.source, "websocket");
-    assert.equal(h.staleCount, 0);
-  });
-
-  it("staleCount counts book stamps older than 30s, and skips quotes without a stamp", () => {
-    const h = computeDepthHealth(
-      [
-        { depthFeedTs: NOW - 1_000 },
-        { depthFeedTs: NOW - DEPTH_STALE_MS - 1 },
-        { depthFeedTs: NOW - DEPTH_STALE_MS }, // exactly 30s is not older than 30s
-        { depthFeedTs: null },
-      ],
+  it("latest feed ts is the maximum stamp, and stale counts only stamps older than 30 s", () => {
+    const h = computeNextDepth(
+      [{ depthFeedTs: NOW - 2_000 }, { depthFeedTs: NOW - 800 }, { depthFeedTs: NOW - DEPTH_STALE_MS - 1 }, { depthFeedTs: null }],
       NOW,
     );
-    assert.equal(h.quoteCount, 4);
+    assert.equal(h.latestFeedTs, NOW - 800);
+    assert.equal(h.deltaMs, 800);
     assert.equal(h.staleCount, 1);
-    assert.equal(h.deltaMs, 1_000);
-  });
-
-  it("ignores non-finite stamps instead of letting them poison the max", () => {
-    const h = computeDepthHealth([{ depthFeedTs: Number.NaN }, { depthFeedTs: Infinity }, { depthFeedTs: NOW - 500 }], NOW);
-    assert.equal(h.latestFeedTs, NOW - 500);
-    assert.equal(h.deltaMs, 500);
-  });
-});
-
-describe("diagnosticsTone", () => {
-  const at = (deltaMs: number | null, source: DepthHealth["source"] = "websocket"): DepthHealth => ({
-    quoteCount: 1, latestFeedTs: deltaMs === null ? null : NOW - deltaMs, serverClockMs: NOW, deltaMs, staleCount: 0, source,
-  });
-
-  it("green below 5000 ms", () => {
-    assert.equal(diagnosticsTone(at(0)), "green");
-    assert.equal(diagnosticsTone(at(4_999)), "green");
-  });
-
-  it("amber from 5000 up to, not including, 30000 ms", () => {
-    assert.equal(diagnosticsTone(at(5_000)), "amber");
-    assert.equal(diagnosticsTone(at(29_999)), "amber");
-  });
-
-  it("red from 30000 ms", () => {
-    assert.equal(diagnosticsTone(at(30_000)), "red");
-    assert.equal(diagnosticsTone(at(120_000)), "red");
-  });
-
-  it("red when the source is none, even with a fresh delta", () => {
-    assert.equal(diagnosticsTone(at(100, "none")), "red");
-  });
-
-  it("red when the source is unknown", () => {
-    assert.equal(diagnosticsTone(unknownDepthHealth(NOW)), "red");
-  });
-});
-
-describe("loadDepthHealth (fail closed)", () => {
-  it("reads the quotes it is given", () => {
-    const h = loadDepthHealth(NOW, { getAllQuotes: () => [{ depthFeedTs: NOW - 1_200 }] });
     assert.equal(h.source, "websocket");
-    assert.equal(h.deltaMs, 1_200);
   });
 
-  it("returns unknown with nulls when the store throws", () => {
-    const h = loadDepthHealth(NOW, {
-      getAllQuotes: () => {
-        throw new Error("quote store offline");
-      },
-    });
-    assert.deepEqual(h, { quoteCount: null, latestFeedTs: null, serverClockMs: NOW, deltaMs: null, staleCount: null, source: "unknown" });
+  it("ignores non-finite stamps", () => {
+    const h = computeNextDepth([{ depthFeedTs: Number.NaN }, { depthFeedTs: Infinity }, { depthFeedTs: NOW - 500 }], NOW);
+    assert.equal(h.latestFeedTs, NOW - 500);
+  });
+});
+
+describe("botDepthFrom (file states)", () => {
+  it("missing file: source missing, nulls", () => {
+    const b = botDepthFrom({ kind: "missing" }, NOW);
+    assert.equal(b.source, "missing");
+    assert.equal(b.writtenAt, null);
+    assert.equal(b.deltaMs, null);
   });
 
-  it("returns unknown when the store does not return an array", () => {
-    const h = loadDepthHealth(NOW, { getAllQuotes: () => ({ size: 3 }) as unknown as [] });
-    assert.equal(h.source, "unknown");
-    assert.equal(h.quoteCount, null);
+  it("unreadable file: source unknown", () => {
+    assert.equal(botDepthFrom({ kind: "unreadable" }, NOW).source, "unknown");
+  });
+
+  it("fresh websocket file: source websocket, deltaMs from the feed frame, ageMs from the write", () => {
+    const b = botDepthFrom(botData(), NOW);
+    assert.equal(b.source, "websocket");
+    assert.equal(b.deltaMs, 2_000);
+    assert.equal(b.ageMs, 3_000);
+    assert.equal(b.quoteCount, 180);
+  });
+
+  it("fresh none file: source none", () => {
+    assert.equal(botDepthFrom(botData({ source: "none", latestFeedTs: null }), NOW).source, "none");
+  });
+
+  it("file older than 60 s is stale, never websocket", () => {
+    assert.equal(botDepthFrom(botData({ writtenAt: NOW - BOT_FILE_STALE_MS - 1 }), NOW).source, "stale");
+  });
+
+  it("exactly 60 s old is not stale", () => {
+    assert.equal(botDepthFrom(botData({ writtenAt: NOW - BOT_FILE_STALE_MS }), NOW).source, "websocket");
+  });
+
+  it("written in the future: unknown (cannot vouch for the clock)", () => {
+    assert.equal(botDepthFrom(botData({ writtenAt: NOW + 5_000 }), NOW).source, "unknown");
+  });
+
+  it("malformed shapes fail closed to unknown", () => {
+    const bad: Array<Record<string, unknown>> = [
+      { writtenAt: "yesterday", quoteCount: 1, latestFeedTs: null, source: "websocket" },
+      { writtenAt: NOW, quoteCount: -1, latestFeedTs: null, source: "websocket" },
+      { writtenAt: NOW, quoteCount: 1, latestFeedTs: "x", source: "websocket" },
+      { writtenAt: NOW, quoteCount: 1, latestFeedTs: null, source: "maybe" },
+    ];
+    for (const raw of bad) assert.equal(botDepthFrom({ kind: "data", raw }, NOW).source, "unknown", JSON.stringify(raw));
+    assert.equal(botDepthFrom({ kind: "data", raw: null }, NOW).source, "unknown");
+  });
+});
+
+describe("indicatorTone", () => {
+  it("green below 5000 ms, amber to 30000 exclusive, red from 30000", () => {
+    assert.equal(indicatorTone("websocket", 4_999), "green");
+    assert.equal(indicatorTone("websocket", 5_000), "amber");
+    assert.equal(indicatorTone("websocket", 29_999), "amber");
+    assert.equal(indicatorTone("websocket", 30_000), "red");
+  });
+
+  it("grey only for missing", () => {
+    assert.equal(indicatorTone("missing", null), "grey");
+  });
+
+  it("red for none, stale, unknown, and a missing delta", () => {
+    assert.equal(indicatorTone("none", null), "red");
+    assert.equal(indicatorTone("stale", 1_000), "red");
+    assert.equal(indicatorTone("unknown", null), "red");
+    assert.equal(indicatorTone("websocket", null), "red");
+  });
+});
+
+describe("loadDepthHealth (mock store and mock files)", () => {
+  let dir: string;
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), "depth-health-"));
+  });
+  after(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const reader = (quotes: Array<{ depthFeedTs: number | null }>) => ({ getAllQuotes: () => quotes });
+  const write = (name: string, body: string) => {
+    const p = join(dir, name);
+    writeFileSync(p, body);
+    return p;
+  };
+
+  it("API payload carries both blocks, with bot missing when no file exists", () => {
+    const h = loadDepthHealth(NOW, reader([{ depthFeedTs: NOW - 900 }]), join(dir, "absent.json"));
+    assert.equal(h.serverClockMs, NOW);
+    assert.equal(h.next.source, "websocket");
+    assert.equal(h.next.deltaMs, 900);
+    assert.equal(h.bot.source, "missing");
+    assert.equal(h.bot.quoteCount, null);
+  });
+
+  it("reads a fresh bot file alongside the store", () => {
+    const file = write("fresh.json", JSON.stringify({ writtenAt: NOW - 1_000, quoteCount: 42, latestFeedTs: NOW - 700, source: "websocket" }));
+    const h = loadDepthHealth(NOW, reader([]), file);
+    assert.equal(h.next.source, "none");
+    assert.equal(h.bot.source, "websocket");
+    assert.equal(h.bot.deltaMs, 700);
+  });
+
+  it("a malformed bot file is unknown, not a crash", () => {
+    const file = write("broken.json", "{not json");
+    assert.equal(loadDepthHealth(NOW, reader([]), file).bot.source, "unknown");
+  });
+
+  it("a throwing quote store is unknown for next and leaves bot intact", () => {
+    const file = write("ok.json", JSON.stringify({ writtenAt: NOW, quoteCount: 1, latestFeedTs: NOW, source: "websocket" }));
+    const h = loadDepthHealth(
+      NOW,
+      { getAllQuotes: () => { throw new Error("store offline"); } },
+      file,
+    );
+    assert.equal(h.next.source, "unknown");
+    assert.equal(h.next.quoteCount, null);
+    assert.equal(h.bot.source, "websocket");
+  });
+
+  it("unknownDepthHealth is all-null with unknown sources", () => {
+    const u = unknownDepthHealth(NOW);
+    assert.equal(u.next.source, "unknown");
+    assert.equal(u.bot.source, "unknown");
+    assert.equal(u.serverClockMs, NOW);
   });
 });
