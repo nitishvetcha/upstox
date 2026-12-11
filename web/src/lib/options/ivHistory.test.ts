@@ -51,15 +51,15 @@ describe("option-chain IV history", () => {
 });
 
 describe("engine chain snapshot", () => {
-  it("keeps the 13 strikes nearest ATM, both sides, each stamped with its quote fetch time", () => {
+  it("keeps the 15 strikes nearest ATM (ATM±7, the pre-warm window), both sides, each stamped with its quote fetch time", () => {
     const quote = (iv: number) => ({ ltp: 100, bid: 99, ask: 101, oi: 5000, chgOi: null, volume: 800, iv, delta: 0.5, theta: -3, gamma: 0.002, ivProvenance: "VERIFIED", greeksProvenance: "VERIFIED", instrumentKey: "k" });
     const chain = Array.from({ length: 40 }, (_, i) => ({ strike: 21000 + i * 50, call: quote(14), put: quote(15) }));
     const snap = { chain } as unknown as Parameters<typeof chainSnapshotOf>[0];
     const rows = chainSnapshotOf(snap, 22000, "2026-12-10T05:00:00.000Z");
-    assert.equal(rows.length, 26);
-    assert.deepEqual([...new Set(rows.map((r) => r.strike))].sort((a, b) => a - b), [21700, 21750, 21800, 21850, 21900, 21950, 22000, 22050, 22100, 22150, 22200, 22250, 22300]);
+    assert.equal(rows.length, 30);
+    assert.deepEqual([...new Set(rows.map((r) => r.strike))].sort((a, b) => a - b), [21650, 21700, 21750, 21800, 21850, 21900, 21950, 22000, 22050, 22100, 22150, 22200, 22250, 22300, 22350]);
     assert.ok(rows.every((r) => r.quoteFetchedAt === "2026-12-10T05:00:00.000Z"));
-    assert.equal(rows.filter((r) => r.optionType === "PE").length, 13);
+    assert.equal(rows.filter((r) => r.optionType === "PE").length, 15);
     assert.equal(atmIvOf(rows, 22000), 14.5, "ATM IV is the mean of the verified call and put");
   });
 });

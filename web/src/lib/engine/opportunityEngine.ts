@@ -250,9 +250,10 @@ export interface ChainSnapshotRow {
   ivProvenance: string | null;
   greeksProvenance: string | null;
   quoteFetchedAt: string;   // when the chain was evaluated
+  instrumentKey?: string | null; // feed key of the contract; the collector pre-warms ATM±7 from it
 }
 
-const CHAIN_SNAPSHOT_STRIKES = 13; // the strikes nearest ATM: 6 each side plus ATM
+const CHAIN_SNAPSHOT_STRIKES = 15; // the strikes nearest ATM: 7 each side plus ATM (pre-warm window)
 
 export function chainSnapshotOf(s: Snapshot, atm: number, quoteFetchedAt: string): ChainSnapshotRow[] {
   const nearest = [...s.chain].sort((a, b) => Math.abs(a.strike - atm) - Math.abs(b.strike - atm)).slice(0, CHAIN_SNAPSHOT_STRIKES);
@@ -262,6 +263,7 @@ export function chainSnapshotOf(s: Snapshot, atm: number, quoteFetchedAt: string
       strike: row.strike, optionType, bid: q.bid ?? null, ask: q.ask ?? null, ltp: q.ltp, iv: q.iv ?? null,
       delta: q.delta ?? null, theta: q.theta ?? null, gamma: q.gamma ?? null, oi: q.oi, volume: q.volume,
       ivProvenance: q.ivProvenance ?? null, greeksProvenance: q.greeksProvenance ?? null, quoteFetchedAt,
+      instrumentKey: q.instrumentKey ?? null,
     };
   }));
 }

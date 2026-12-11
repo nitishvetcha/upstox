@@ -15,6 +15,7 @@ import { marketScheduleRunner } from "../src/lib/services/marketScheduleRunner.t
 import { getNotificationConfig } from "../src/lib/services/notificationService.ts";
 import { listTrackedPicks } from "../src/lib/services/trackedPicksStore.ts";
 import { recordBotHeartbeat } from "../src/lib/services/botHeartbeat.ts";
+import { upstoxStreamClient } from "../src/lib/services/upstoxStreamClient.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -185,6 +186,8 @@ async function main() {
     }
   }, 20000);
 
+  // The collector's depth stamp reads this process's quote store, so this process needs its own stream (second of the 2 sockets).
+  void upstoxStreamClient.ensureStarted().catch(() => {});
   // Run initial tick immediately
   await marketScheduleRunner.tick(new Date()).catch(() => {});
 }

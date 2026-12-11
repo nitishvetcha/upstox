@@ -56,3 +56,8 @@ The 2026-12-03 exit-change gate requires 100+ costed closed exec-v1 trades with 
 ## Changelog
 
 - 2026-12-11: Freeze protocol written. Exit-change gate overridden by explicit user sign-off. `EXEC_V1_2_EFFECTIVE_FROM` set to 2026-12-12 00:00 IST.
+
+## Stream topology (v1.2)
+
+- v1.2 runs two Upstox WebSocket connections: Next and the bot. This uses the full 2-per-user budget. Any new component that needs a stream must share one of these or consolidate. Post-v1.2, evaluate whether Next's stream is needed: if every Next page reads from the DB, the stream can move to the bot alone, freeing the second socket.
+- Day-rollover socket close: reconnection is untested live. First failure triggers rollback to exec-v1.1 for the day. Debug offline; do not chase during market hours.

@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { ACTIVE_FILTER_VERSION, COLLECTOR_FILTER_VERSION, executionBlockFor, laneEntryWindow } from "./executionFilters.ts";
 import { logEvent } from "../ops/structuredLog.ts";
 import { worstLegDepth, type EntryDepthStamp } from "../execution/depthQuote.ts";
+import type { ChainSnapshotRow } from "../engine/opportunityEngine.ts";
 import { quoteManager } from "./streamingQuoteManager.ts";
 import { upstoxStreamClient } from "./upstoxStreamClient.ts";
 import { marketStatus } from "./liveSessionController.ts";
@@ -170,6 +171,18 @@ export function candidateDepthStamp(keys: Array<string | null | undefined>, now:
   const ids = keys as string[];
   upstoxStreamClient.subscribeInstruments(ids, now);
   return worstLegDepth(ids.map((k) => quoteManager.getQuote(k)), now.getTime());
+}
+
+// Pre-warm: every scan subscribes ATM±7 (CE and PE, nearest expiry) for each underlying, so the books for near-the-money
+// candidates are already streaming when they are stamped. Stamping never waits for a book: present means stamp, absent
+// means NULL. A strike that moves into range mid-window is out-of-band: NULL on first sight, stamped on the next cycle
+// (about 60 s), which is the fail-closed rule working as designed. If the first-sight NULL rate stays above 20% after
+// pre-warm, widen this to ±10 (DEPTH_STAMP_NULL_RATE logs the rate every scan).
+export const PREWARM_STRIKES_EACH_SIDE = 7;
+export function preWarmKeys(rows: ChainSnapshotRow[], atm: number): string[] {
+  const strikes = [...new Set(rows.map((r) => r.strike))].sort((a, b) => Math.abs(a - atm) - Math.abs(b - atm));
+  const near = new Set(strikes.slice(0, 2 * PREWARM_STRIKES_EACH_SIDE + 1));
+  return rows.filter((r) => near.has(r.strike) && r.instrumentKey).map((r) => r.instrumentKey as string);
 }
 
 // ── Option opportunity → PaperOpportunity ────────────────────────────────────
@@ -403,6 +416,8 @@ export async function runLiveOpportunityCollection(
   // Exec-V1 scan diagnostics (scanStatus.ts): each candidate ends as passed or in exactly one rejection code.
   const scan = { evaluated: 0, passed: 0, reasons: {} as Record<string, number> };
   let windowLogged = false; // the window log is written once per scan; per-candidate counts stay in the rejection tally
+  let stampTotal = 0; // candidates that reached the depth stamp this scan
+  let stampNull = 0; // ...and stamped NULL (no usable book on first sight, or a missing leg)
   const rejectCandidate = (code: string, message: string) => {
     result.rejected++;
     scan.reasons[code] = (scan.reasons[code] ?? 0) + 1;
@@ -423,6 +438,7 @@ export async function runLiveOpportunityCollection(
     const isCommodity = COMMODITY_LABELS.has(label);
     try {
       const r = await fetchFn();
+      if (r.chainSnapshot?.length) upstoxStreamClient.subscribeInstruments(preWarmKeys(r.chainSnapshot, r.atmStrike), now);
       const candidates = collectOptionCandidates(r);
       result.generated += (r.topOpportunities?.length ?? 0) + (r.rejectedContracts?.length ?? 0);
       result.rejected += r.rejectedContracts?.length ?? 0;
@@ -517,7 +533,10 @@ export async function runLiveOpportunityCollection(
         try { paper = optionToPaper(c, label, r.spot, r.marketRegime); }
         catch (e) { rejectCandidate("BUILD_FAILED", `${label} ${c.strike}${c.optionType}: ${(e as Error).message}`); continue; }
         scan.passed++;
-        Object.assign(paper, candidateDepthStamp(paper.legs ? paper.legs.map((l) => l.instrumentKey) : [paper.instrumentKey], now));
+        const stamp = candidateDepthStamp(paper.legs ? paper.legs.map((l) => l.instrumentKey) : [paper.instrumentKey], now);
+        Object.assign(paper, stamp);
+        stampTotal++;
+        if (stamp.entryQuoteAgeMs === null) stampNull++;
         const key = buildIdentityKey(paper);
 
         if (openKeys.has(key)) {
@@ -597,6 +616,10 @@ export async function runLiveOpportunityCollection(
     }
   }
 
+  if (stampTotal) {
+    const rate = stampNull / stampTotal;
+    logEvent(rate > 0.2 ? "warn" : "info", "DEPTH_STAMP_NULL_RATE", { stamped: stampTotal, nullStamps: stampNull, rate: Math.round(rate * 1000) / 1000, widenPrewarmCandidate: rate > 0.2 });
+  }
   return result;
 }
 
