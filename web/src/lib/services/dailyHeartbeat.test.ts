@@ -2,6 +2,7 @@ import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildDailySummary,
+  buildEarlyTokenWarning,
   buildPreMarketCheck,
   heartbeatSlot,
   resetHeartbeatMarkers,
@@ -16,6 +17,10 @@ const MON_1540_IST = new Date("2099-01-05T10:10:00.000Z");
 const MON_1200_IST = new Date("2099-01-05T06:30:00.000Z");
 const MON_0925_IST = new Date("2099-01-05T03:55:00.000Z");
 const SUN_0912_IST = new Date("2099-01-04T03:42:00.000Z");
+const MON_0830_IST = new Date("2099-01-05T03:00:00.000Z");
+const MON_0839_IST = new Date("2099-01-05T03:09:00.000Z");
+const MON_0840_IST = new Date("2099-01-05T03:10:00.000Z");
+const MON_0829_IST = new Date("2099-01-05T02:59:00.000Z");
 
 const OK_PERSISTENCE = { tone: "ok" as const, text: "Cloud persistence on: DATABASE_URL is set and no checkpoint error is recorded." };
 const EPHEMERAL = { tone: "bad" as const, text: "Ephemeral disk warning: DATABASE_URL is not set, so the paper ledger is lost on a redeploy." };
@@ -149,5 +154,73 @@ describe("15:45 IST daily summary", () => {
     const r = await runDailyHeartbeat(MON_1547_IST, d);
     assert.equal(r.sent, false);
     assert.match(r.reason, /SEND_FAILED: boom/);
+  });
+});
+
+describe("08:30 IST early token warning", () => {
+  beforeEach(() => resetHeartbeatMarkers());
+
+  it("claims the 08:30 to 08:39 window on a trading day, and nothing either side", () => {
+    assert.equal(heartbeatSlot(MON_0830_IST), "EARLY_TOKEN_CHECK");
+    assert.equal(heartbeatSlot(MON_0839_IST), "EARLY_TOKEN_CHECK");
+    assert.equal(heartbeatSlot(MON_0829_IST), null);
+    assert.equal(heartbeatSlot(MON_0840_IST), null);
+    assert.equal(heartbeatSlot(new Date("2099-01-04T03:00:00.000Z")), null, "Sunday");
+  });
+
+  it("warns when the token is missing, naming the 08:50 digest and the reconnect link", async () => {
+    const { d, sent } = deps({ tokenStatus: async () => "MISSING" });
+    const r = await runDailyHeartbeat(MON_0830_IST, d);
+    assert.equal(r.sent, true);
+    assert.equal(r.reason, "EARLY_WARNING_SENT");
+    assert.match(sent[0]!, /Upstox login needed · 08:30 IST/);
+    assert.match(sent[0]!, /08:50/);
+    assert.match(sent[0]!, /https:\/\/example\.test\/api\/auth\/upstox\/start/);
+  });
+
+  it("sends nothing at all when the token is already usable", async () => {
+    const { d, sent } = deps({ tokenStatus: async () => "CONFIGURED_UNVERIFIED" });
+    const r = await runDailyHeartbeat(MON_0830_IST, d);
+    assert.equal(r.sent, false);
+    assert.equal(r.reason, "TOKEN_VALID_NO_WARNING");
+    assert.equal(sent.length, 0);
+  });
+
+  it("warns once per day, not on every tick in the window", async () => {
+    const { d, sent } = deps({ tokenStatus: async () => "EXPIRED" });
+    assert.equal((await runDailyHeartbeat(MON_0830_IST, d)).sent, true);
+    const second = await runDailyHeartbeat(MON_0839_IST, d);
+    assert.equal(second.sent, false);
+    assert.equal(second.reason, "ALREADY_SENT_TODAY");
+    assert.equal(sent.length, 1);
+  });
+
+  it("a token that only expires later in the window still gets its warning", async () => {
+    let status = "CONFIGURED_UNVERIFIED";
+    const { d, sent } = deps({ tokenStatus: async () => status });
+    assert.equal((await runDailyHeartbeat(MON_0830_IST, d)).reason, "TOKEN_VALID_NO_WARNING");
+    status = "EXPIRED";
+    assert.equal((await runDailyHeartbeat(MON_0839_IST, d)).sent, true, "the day was not consumed by the valid check");
+    assert.equal(sent.length, 1);
+  });
+
+  it("a failed send does not consume the day's one warning", async () => {
+    const fail = deps({ tokenStatus: async () => "MISSING", send: async () => ({ success: false, error: "telegram down" }) });
+    const first = await runDailyHeartbeat(MON_0830_IST, fail.d);
+    assert.equal(first.sent, false);
+    assert.match(first.reason, /SEND_FAILED/);
+    const ok = deps({ tokenStatus: async () => "MISSING" });
+    assert.equal((await runDailyHeartbeat(MON_0839_IST, ok.d)).sent, true, "the retry goes through");
+  });
+
+  it("does not disturb the 09:10 pre-market check", () => {
+    assert.equal(heartbeatSlot(MON_0912_IST), "TOKEN_CHECK");
+    assert.match(buildPreMarketCheck("MISSING", OK_PERSISTENCE), /Pre-market check · 09:10 IST/);
+  });
+
+  it("builds a warning that never claims the token is fine", () => {
+    const text = buildEarlyTokenWarning("EXPIRED", "https://example.test");
+    assert.match(text, /NOT VALID/);
+    assert.ok(!/VALID \(status/.test(text.replace("NOT VALID", "")), "no contradictory VALID line");
   });
 });
