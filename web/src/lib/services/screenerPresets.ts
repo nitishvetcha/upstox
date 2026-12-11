@@ -1,6 +1,7 @@
 // Read-only screener presets for the /long-term chips. Pure predicates over data the app already holds.
 // Missing data never matches (fail closed): a preset that cannot be evaluated for a stock reads "no".
 import { rsi } from "./technicalAnalysis.ts";
+import { volAdjustedMomentum } from "./qvmScore.ts";
 
 export const SCREENER_BADGE = "MANUAL INVESTING RESEARCH ONLY — NOT AUTOMATED TRADING";
 export const SCREENER_PRESETS = [
@@ -10,6 +11,7 @@ export const SCREENER_PRESETS = [
   { id: "VOLUME_SHOCKER", label: "Volume Shocker" },
   { id: "GOLDEN_CROSSOVER", label: "Golden Crossover" },
   { id: "OVERSOLD", label: "Oversold" },
+  { id: "MOMENTUM_LEADERS", label: "Momentum Leaders (NSE Vol-Adjusted 6M/12M)" },
 ] as const;
 export type PresetId = (typeof SCREENER_PRESETS)[number]["id"];
 
@@ -17,6 +19,9 @@ export const LOW_DEBT_MAX_D_E = 0.5;
 export const HIGH_ROE_MIN_PCT = 15;
 export const VOLUME_SHOCK_MULTIPLE = 2;
 export const OVERSOLD_RSI = 30;
+// A volatility-adjusted 6M+12M momentum figure at or above this is a "leader". The cross-sectional ordering is
+// done by the screener, which sorts by QVM; this predicate is the per-stock floor for the chip.
+export const MOMENTUM_LEADER_MIN = 1.0;
 
 export interface PresetData {
   closes: readonly number[]; // oldest first
@@ -56,6 +61,10 @@ export function matchesPreset(id: PresetId, d: PresetData): boolean {
     case "OVERSOLD": {
       const r = rsi([...closes], 14);
       return r !== null && r <= OVERSOLD_RSI;
+    }
+    case "MOMENTUM_LEADERS": {
+      const m = volAdjustedMomentum(closes);
+      return m !== null && m >= MOMENTUM_LEADER_MIN;
     }
   }
 }

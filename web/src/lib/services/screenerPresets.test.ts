@@ -47,4 +47,17 @@ describe("screener presets", () => {
     assert.equal(matchesPreset("OVERSOLD", base({ closes: flat(40), volumes: flat(40) })), false);
     assert.equal(matchesPreset("OVERSOLD", base({ closes: [100, 101] , volumes: [1, 1] })), false, "not enough data for RSI");
   });
+
+  it("Momentum Leaders: a rising series with real variance qualifies, a falling one does not", () => {
+    // Drift plus deterministic noise: a perfectly smooth curve has zero volatility and is refused as stale.
+    const trend = (perDay: number) =>
+      Array.from({ length: 400 }, (_, i) => 100 * (1 + perDay) ** i * (1 + 0.012 * Math.sin(i * 1.7)));
+    assert.equal(matchesPreset("MOMENTUM_LEADERS", base({ closes: trend(0.0015), volumes: flat(400) })), true);
+    assert.equal(matchesPreset("MOMENTUM_LEADERS", base({ closes: trend(-0.0015), volumes: flat(400) })), false);
+  });
+
+  it("Momentum Leaders fails closed on short history and on a flat series", () => {
+    assert.equal(matchesPreset("MOMENTUM_LEADERS", base({ closes: flat(100), volumes: flat(100) })), false);
+    assert.equal(matchesPreset("MOMENTUM_LEADERS", base({ closes: flat(400), volumes: flat(400) })), false);
+  });
 });
