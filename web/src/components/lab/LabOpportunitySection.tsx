@@ -1,4 +1,5 @@
 import { listPaperOpportunities, isFixture, type PaperOpportunity } from "@/lib/services/paperOpportunityStore";
+import { PAPER_ONLY_NOTICE } from "@/lib/recommendations/actionVerdict";
 import { isLabProfile, labRuleSummary, profileOf, type StrategyProfile } from "@/lib/lab/profiles";
 import {
   barReadinessLine, breakdownText, latestCheckLine, candleCutoffNote, gradeText, isLabSessionActivity, isWorkingLabSetup, recordBadge,
@@ -48,6 +49,7 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
         Strategy Lab recommendations <span className="text-sm font-normal text-zinc-500">({count})</span>
       </h2>
       {lanes.includes("lab-candle-5m") && <p role="note" className="rounded-lg border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-xs font-semibold text-amber-200">{CANDLE_LANE_STATUS}</p>}
+      {lanes.includes("lab-candle-5m") && <p data-testid="paper-only-notice" role="note" className="rounded-lg border border-red-700/60 bg-red-950/40 px-3 py-2 text-xs font-bold text-red-200">{PAPER_ONLY_NOTICE}</p>}
       <p className="text-xs text-zinc-500">{scanStatusText(lastLabScan(), new Date())}</p>
       <p className="text-xs text-zinc-400">{barReadinessLine(lastLabBarReadiness())}</p>
       <p className="text-xs text-zinc-400">{latestCheckLine(lastLabBarReadiness())}</p>

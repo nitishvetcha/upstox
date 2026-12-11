@@ -32,6 +32,11 @@ import { pickFromStock, pickFromContract } from "@/lib/savedPickMapping";
 import { selectBestRecommendation, type RecommendationCandidate } from "@/lib/bestRecommendation";
 import { TradingViewQuickBar } from "@/components/ui/TradingViewQuickBar";
 import { ResearchOnlyBadge, ResearchShadowSection } from "@/components/home/ResearchShadowSection";
+import { VerdictLine } from "@/components/recommendations/CandidateViews";
+import { actionVerdict } from "@/lib/recommendations/actionVerdict";
+import { gradeCandidate } from "@/lib/recommendations/grade";
+import { dailyRisk } from "@/lib/execution/guardState";
+import { getPaperTradingEngine } from "@/lib/services/paperStore";
 import { ProfileFilterBar } from "@/components/lab/ProfileFilterBar";
 import { LabOpportunitySection } from "@/components/lab/LabOpportunitySection";
 import { parseProfileFilter, stockLaneStatusText } from "@/lib/lab/present";
@@ -560,13 +565,14 @@ function signedRupees(v: number): string {
   return `${v < 0 ? "−" : "+"}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`;
 }
 
-function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scoreBands }: {
+function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scoreBands, risk }: {
   contract: ContractOpportunity;
   snapshotSource: string;
   lotSize: number | null | undefined;
   rank: number;
   daysLeft: number | null;
   scoreBands: ScoreBandStat[];
+  risk: { lockedOut: boolean; headroomRs: number } | null;
 }) {
   const isMultiLeg = contract.strategyType === "BEAR_PUT_SPREAD" || contract.strategyType === "BULL_CALL_SPREAD" || Boolean(contract.isMultiLeg) || ((contract.legs?.length ?? 0) > 1);
   const isBullishSpread = contract.strategyType === "BULL_CALL_SPREAD";
@@ -617,9 +623,23 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
   const cutoffMinutes = minutesToSessionCutoff(now, contract.underlying);
   const spreadTier = spreadQuality(contract.spreadPct);
   const blockedBy = actionable ? null : (contract.gradeReasons?.[0] ?? `grade ${grade}`);
+  // Actionable verdict: fill from the live spread and the quote's age, LTP only when it is a live quote (no snapshot fallback).
+  const quoteAt = contract.liveLtpAt ?? contract.quoteResponseTime ?? null;
+  const quoteAgeMs = quoteAt ? now.getTime() - Date.parse(quoteAt) : null;
+  const fill = gradeCandidate({ entry_spread_pct: contract.spreadPct ?? null, entry_quote_age_ms: quoteAgeMs });
+  const verdict = actionVerdict({
+    lane: isMultiLeg ? "MULTI_LEG" : "EXEC_V1",
+    underlying: contract.underlying,
+    conviction: contract.grade,
+    fill,
+    ltp: contract.liveLtp ?? contract.independentQuoteLtp ?? null,
+    maxEntry,
+    lockedOut: risk ? risk.lockedOut : null,
+  });
 
   return (
     <article className={actionable ? (isBullish ? tw.cardLong : tw.cardShort) : tw.card}>
+      <div className="mb-2.5"><VerdictLine verdict={verdict} /></div>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <span className="font-bold text-zinc-100 text-base">
@@ -696,6 +716,19 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
         ]} />
         {lotSize == null && <p className="mt-1.5 text-[11px] text-amber-300">Lot size unknown: net ₹ and order slip are unavailable.</p>}
       </div>
+
+      {verdict.buy && (
+        <div data-testid="real-money-ticket" className="mt-2.5 rounded-lg border border-emerald-600/60 bg-emerald-500/10 p-2.5 text-xs">
+          <div className="font-semibold text-emerald-200">Real-money 1-lot ticket: you place this order by hand on Upstox</div>
+          <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+            <Kv label="1-lot capital required" value={money ? fmt(money.capital) : "—"} />
+            <Kv label="Limit ceiling (Max Entry)" value={maxEntry != null ? fmt(maxEntry) : "—"} />
+            <Kv label="Hard stop" value={fmt(contract.stop)} />
+            <Kv label="T1" value={fmt(contract.target1)} />
+            <Kv label="Daily loss headroom (₹5,000 cap)" value={risk ? signedRupees(risk.headroomRs) : "—"} />
+          </div>
+        </div>
+      )}
 
       <details className="mt-2.5">
         <summary className="cursor-pointer text-xs text-zinc-400 hover:text-zinc-200">More details: risk, liquidity, data quality and sizing</summary>
@@ -1015,7 +1048,7 @@ function NewsPanel({ nd }: { nd: NonNullable<OptionsOpportunityResult["newsDiagn
 
 // ── Options index section ─────────────────────────────────────────────────────
 
-function OptionsIndexSection({ result, altResult, now, scoreBands }: { result: OptionsOpportunityResult; altResult?: OptionsOpportunityResult; now: Date; scoreBands: ScoreBandStat[] }) {
+function OptionsIndexSection({ result, altResult, now, scoreBands, risk }: { result: OptionsOpportunityResult; altResult?: OptionsOpportunityResult; now: Date; scoreBands: ScoreBandStat[]; risk: { lockedOut: boolean; headroomRs: number } | null }) {
   const calls = result.topOpportunities.filter((c) => c.optionType === "CE");
   const puts = result.topOpportunities.filter((c) => c.optionType === "PE");
   const rec = result.recommendedStrategy;
@@ -1173,7 +1206,7 @@ function OptionsIndexSection({ result, altResult, now, scoreBands }: { result: O
                 lotSize={result.lotSize}
                 rank={i + 1}
                 daysLeft={daysTo(c.expiry, now)}
-                scoreBands={scoreBands}
+                scoreBands={scoreBands} risk={risk}
               />
             ))}
           </div>
@@ -1192,7 +1225,7 @@ function OptionsIndexSection({ result, altResult, now, scoreBands }: { result: O
                 lotSize={result.lotSize}
                 rank={i + 1}
                 daysLeft={daysTo(c.expiry, now)}
-                scoreBands={scoreBands}
+                scoreBands={scoreBands} risk={risk}
               />
             ))}
           </div>
@@ -1236,7 +1269,7 @@ function OptionsIndexSection({ result, altResult, now, scoreBands }: { result: O
                   lotSize={altResult.lotSize}
                   rank={i + 1}
                   daysLeft={daysTo(c.expiry, now)}
-                  scoreBands={scoreBands}
+                  scoreBands={scoreBands} risk={risk}
                 />
               ))}
             </div>
@@ -1293,6 +1326,7 @@ function OutcomeRow({ r }: { r: OpportunityRecord }) {
 
 export default async function OpportunitiesPage({ searchParams }: { searchParams: Promise<{ alt?: string; refresh?: string; profile?: string | string[] }> }) {
   const { alt, refresh, profile } = await searchParams;
+  const risk = dailyRisk(getPaperTradingEngine().getTrades(), new Date());
   // /opportunities opens on All Active (candle 5m + options runner + Exec-V1); the global default stays exec-v1.
   const filter = parseProfileFilter(profile, "all");
   // A lab-only view skips the exec scanner and its market data load.
@@ -1570,7 +1604,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
         </p>
         <div className="space-y-6">
           {indexOptions.map((o, idx) => (
-            <OptionsIndexSection key={`${o.underlying}-${idx}`} result={o} altResult={altByUnderlying.get(o.underlying)} now={now} scoreBands={scoreBands} />
+            <OptionsIndexSection key={`${o.underlying}-${idx}`} result={o} altResult={altByUnderlying.get(o.underlying)} now={now} scoreBands={scoreBands} risk={risk} />
           ))}
           {indexOptions.length === 0 && (
             <Empty msg="No index options data loaded." />
