@@ -232,6 +232,17 @@ Sent once per IST trading day, inside the window 08:50–09:05. It uses the same
 
 **Limit:** section 3 uses the event dates the app already stores. Results dates may be missing, so a caution can be absent even when results are due. Check the company's calendar before acting on `none`.
 
+### 2.8c 15:40 post-market stock digest (once per trading day)
+
+Sent once per IST trading day, inside the window 15:40–15:55. Research only: it never places an order and never tells you to.
+
+- **1) New 🟢 BUY / ACCUMULATE names.** Up to five stocks from the NSE universe screen that score QVM 75 or above **and** fired a trigger chip (Daily Breakout, Momentum Leaders or Volume Shocker). Each line carries `Horizon: 15–30 Days (Positional Swing)`, the entry zone, the 2.5× ATR stop, the 15–30 day target and the net return after 2026 delivery charges.
+- **2) Held stocks needing a look.** Any Demat holding that has dropped to 🔴 TRIM / EXIT, or that has entered an earnings caution window (a corporate event within three trading sessions).
+- The footer states how many universe names were actually screened.
+- If nothing qualifies, the digest says so plainly rather than going quiet.
+
+**Why the target is not a promise.** The momentum ranking behind these picks was tested In-Sample and did **not** beat NIFTY 50 buy-and-hold per unit of drawdown (see section 7, gap 21). The target is a price level computed from the 2.5× ATR stop at 1.5R, not a validated expectation.
+
 ### 2.8b Trade milestones (open BUY trades)
 
 These messages cover only open 🟢 BUY trades of 1 lot. Each milestone is sent once per trade.
@@ -404,7 +415,17 @@ The sidebar is set in `src/lib/navigation.ts`. The first group is the daily work
     - **🟡 WATCH / REVIEW:** valuation above the sector median, price below the 200-day EMA, or a corporate event within three sessions. Any missing input also gives WATCH.
     - **🔴 TRIM / EXIT:** pledge above 15%, or price below the 200-day EMA together with elevated valuation.
     - **NO RATING (grey):** data is missing for that stock (no token, not equity, no ISIN, or a failed lookup). It is never guessed.
-  - **Screener chips** (All, Fundamentally Strong, Daily Breakout, Volume Shocker, Golden Crossover, Oversold) filter the held stocks only. They do not scan the whole market.
+  - **Market Screener (NSE Universe)** (a section of its own, above the stock lookup). The same chips run across the whole long-term NSE universe, not only your holdings, and each row carries an institutional QVM score.
+    - **QVM score (0–100).** A deterministic composite: 40% volatility-adjusted momentum, 30% value, 30% quality. Each part is a fixed transform of that stock's own numbers, so a score never moves because another stock's did.
+      - **Momentum:** (6-month return + 12-month return) divided by annualised daily volatility, skipping the most recent 5 sessions. This is the NSE `Nifty 200 Momentum 30` construction.
+      - **Value:** P/E and P/B against the sector median. 0.6× the median scores 100; 1.6× scores 0.
+      - **Quality and safety:** ROE, debt-to-equity, promoter pledge and price against EMA200.
+    - **Badges.** 🟢 BUY / ACCUMULATE needs QVM 70 or above, price above EMA200 and complete data. 🔴 AVOID / EXIT on pledge above 15%, QVM below 40, or below EMA200 with a stretched valuation. 🟡 HOLD / WATCH otherwise. Incomplete data is capped at 🟡 and never goes green.
+    - **No score at all** when there are fewer than 257 clean daily closes, when the series is flat (stale data), or when an unadjusted split sits in the lookback. The row reads `QVM n/a` rather than guessing.
+    - **Momentum Leaders (NSE Vol-Adjusted 6M/12M)** is a chip of its own: volatility-adjusted momentum of 1.0 or more.
+    - **`Horizon: 15–30 Days (Positional Swing)`** appears on every 🟢 row, with the entry zone, the 2.5× ATR stop, the 15–30 day target and the net return after 2026 delivery charges. This replaces any shorter 5–6 day swing label.
+    - **Coverage is capped per page load.** Each stock costs an Upstox bars call and a quote call, so the screen reads a slice (30 by default) and states `Screened N of M universe names`. It is not a full-market scan on every load.
+  - **Screener chips on My Portfolio Health** (All, Fundamentally Strong, Daily Breakout, Volume Shocker, Golden Crossover, Oversold, Momentum Leaders) filter the held stocks only.
     - **Fundamentally Strong:** debt-to-equity at or below 0.5 and ROE at or above 15%.
     - **Daily Breakout:** close above the prior 20-session high.
     - **Volume Shocker:** volume at least 2× the 20-session average, with a higher close.
@@ -475,3 +496,9 @@ These are differences between the design notes and the code as of `89c5dbcc`. Ea
 18. **Lab exit alerts for trades held over 24 hours were dropped.** Fixed in `177e7c5b`: the entry alert is now recorded on the trade, so exits survive the 24-hour claim expiry. Trades entered before that change have no flag and still use the old claim, so their late exits can still be dropped.
 19. **Portfolio Health limits.** Corporate events come from the stored corporate-actions list, which may not carry results dates. Screener presets run on held stocks only.
 20. **Depth-health on Render depends on the bot.** The bot runs only when `TELEGRAM_BOT_TOKEN` is set. Without it, the depth record is not written.
+21. **Both 2026 equity models failed their In-Sample test and are NOT live.** Reports are in `.test-data/strategy-sprint/equity/`.
+    - **Intraday-SIP-V1** (Zarattini–Barbon–Aziz 5-minute opening-range breakout): refuted. Every configuration finished with net profit factor below 1.0; gross profit factor was about 1.0, so charges alone sank it. Tested on the 50 NSE stocks with local 1-minute history for 2022–2024.
+    - **Positional-Momentum-V1** (volatility-adjusted momentum, 15–30 day hold): the ATR trailing stop destroys the edge (net PF 0.72–0.99, negative CAGR). Without the trail the same ranking returns about 20% CAGR against NIFTY 50's 10.5%, but with a 34% drawdown against the index's 16.5%, so it loses per unit of risk. Not graduated.
+    - Nothing from either model feeds an automated order. The `/long-term` screener and the 15:40 digest surface the ranking as research only.
+22. **No out-of-sample read has been taken for either equity model.** 2025–2026 data stays untouched until the In-Sample reports are reviewed and an OOS run is approved.
+23. **The equity research data has limits.** The daily universe has no corporate-action adjustment applied (a one-day move above 35% is refused a score instead), and both datasets are today's listed names, so neither test sees a stock that died.
