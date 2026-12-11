@@ -48,7 +48,8 @@ class StreamingQuoteManager {
     delta?: number | null;
   }): StreamingQuote {
     const now = Date.now();
-    const ltt = input.ltt || now;
+    // No exchange time: store 0, never the wall clock. TopBar and MarketPulseTable read ltt as freshness (ltt > generatedAt).
+    const ltt = input.ltt || 0;
     this.lastTickEpoch = now;
 
     const existing = this.quotes.get(input.instrumentKey);
@@ -68,7 +69,7 @@ class StreamingQuoteManager {
         ? Math.round((Math.max(0, ask - bid) / input.ltp) * 10000) / 100
         : null;
 
-    const latencyMs = Math.max(0, now - ltt);
+    const latencyMs = ltt > 0 ? Math.max(0, now - ltt) : 0; // unknown exchange time: counts as 0 in the average, as before
 
     const quote: StreamingQuote = {
       instrumentKey: input.instrumentKey,

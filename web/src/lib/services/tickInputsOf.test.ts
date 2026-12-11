@@ -22,6 +22,11 @@ describe("tickInputsOf: feed frame to quote input", () => {
     assert.equal(input!.feedTs, null);
   });
 
+  it("never invents an exchange time: a feed with no ltt passes no ltt, so the quote manager stores 0", () => {
+    const [input] = tickInputsOf({ currentTs: 1, feeds: [feed({ ltt: null })] });
+    assert.equal(input!.ltt, undefined);
+  });
+
   it("skips feeds without a last price, and does not invent a book for them", () => {
     const inputs = tickInputsOf({ currentTs: 1, feeds: [feed({ ltp: null }), feed({ instrumentKey: "NSE_FO|2" })] });
     assert.deepEqual(inputs.map((i) => i.instrumentKey), ["NSE_FO|2"]);

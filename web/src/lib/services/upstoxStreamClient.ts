@@ -17,7 +17,7 @@ export function tickInputsOf(normalised: { currentTs: number | null; feeds: Norm
     out.push({
       instrumentKey: feed.instrumentKey,
       ltp: feed.ltp,
-      ltt: feed.ltt ?? Date.now(),
+      ltt: feed.ltt ?? undefined, // no exchange time: left unset, never the wall clock (the quote manager stores 0)
       bid: feed.bids[0]?.price ?? null,
       ask: feed.asks[0]?.price ?? null,
       feedTs: normalised.currentTs,
@@ -368,7 +368,8 @@ export class UpstoxStreamClient {
         const ltp = typeof raw?.last_price === "number" && raw.last_price > 0 ? raw.last_price : null;
         if (ltp === null) continue;
         const rawLtt = Number(raw?.last_trade_time);
-        const ltt = Number.isFinite(rawLtt) && rawLtt >= MIN_LTT_EPOCH_MS ? rawLtt : Date.now();
+        // A quote without a valid exchange time is stored with ltt 0: it must not pass the freshness checks.
+        const ltt = Number.isFinite(rawLtt) && rawLtt >= MIN_LTT_EPOCH_MS ? rawLtt : undefined;
         quoteManager.ingestTick({
           instrumentKey: key,
           symbol,
