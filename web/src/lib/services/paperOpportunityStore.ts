@@ -145,6 +145,7 @@ export interface PaperOpportunity {
   oi: number | null;
   volume: number | null;
   spread: number | null;          // bid-ask spread %
+  lotSize?: number | null;        // one lot's units as the provider supplied them; null on records made before this field
   // Candidate-time values, written at creation. Mirrored to paper_opportunities columns for recommendation grading only;
   // trade-level readiness reads trades.json (entryQuoteAgeMs / entrySpreadPct / filterVersion on the trade).
   filterVersion?: string | null;  // exec-v1.2 entry windows apply only to exec-v1.2 candidates

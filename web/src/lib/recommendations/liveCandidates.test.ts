@@ -76,6 +76,9 @@ describe("candidateFromRow", () => {
     assert.equal(nifty.instrumentKey, "NSE_FO|12345");
     assert.equal(nifty.lotSize, 65);
     assert.equal(nifty.liveLtp, null, "no quote until the page asks for one");
+    assert.equal(candidateFromRow({ ...base, underlying: "FINNIFTY", raw_json: "{}" }).lotSize, 60, "FINNIFTY fallback is 60, not 65");
+    assert.equal(candidateFromRow({ ...base, underlying: "NIFTY", raw_json: JSON.stringify({ lotSize: 40 }) }).lotSize, 40, "the provider's lot on the record wins over the fallback");
+    assert.equal(candidateFromRow({ ...base, underlying: "NIFTY", raw_json: JSON.stringify({ lotSize: 0 }) }).lotSize, 65, "a non-positive stored lot falls back");
     const sensex = candidateFromRow({ ...base, underlying: "SENSEX", raw_json: "{}" });
     assert.equal(sensex.lotSize, null, "no lot for an underlying outside the calibration set: no BUY");
     assert.equal(sensex.instrumentKey, null);

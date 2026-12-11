@@ -456,6 +456,7 @@ interface CreatePaperOpportunityInput {
   volume?: number | null;
   spread?: number | null;
   filterVersion?: string | null;
+  lotSize?: number | null;
   entryQuoteAgeMs?: number | null;
   atr?: number | null;
   score: number;
@@ -522,6 +523,7 @@ export function createPaperOpportunity(
     volume: input.volume ?? null,
     spread: input.spread ?? null,
     filterVersion: input.filterVersion ?? null,
+    lotSize: input.lotSize ?? null,
     entryQuoteAgeMs: input.entryQuoteAgeMs ?? null,
     atr: input.atr ?? null,
     score: input.score,

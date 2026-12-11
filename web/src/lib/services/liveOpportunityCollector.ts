@@ -192,6 +192,7 @@ function optionToPaper(
   underlying: string,
   spot: number,
   regime: string,
+  lotSize: number | null,
 ): PaperOpportunity {
   const multiLeg = isMultiLegCandidate(c);
   if (multiLeg) {
@@ -237,6 +238,7 @@ function optionToPaper(
     volume: c.volume,
     spread: c.spreadPct,
     filterVersion: ACTIVE_FILTER_VERSION,
+    lotSize,
     score: c.opportunityScore,
     confidence: c.confidence,
     grade: c.grade,
@@ -530,7 +532,7 @@ export async function runLiveOpportunityCollection(
         }
         result.accepted++;
         let paper: PaperOpportunity;
-        try { paper = optionToPaper(c, label, r.spot, r.marketRegime); }
+        try { paper = optionToPaper(c, label, r.spot, r.marketRegime, r.lotSize ?? null); }
         catch (e) { rejectCandidate("BUILD_FAILED", `${label} ${c.strike}${c.optionType}: ${(e as Error).message}`); continue; }
         scan.passed++;
         const stamp = candidateDepthStamp(paper.legs ? paper.legs.map((l) => l.instrumentKey) : [paper.instrumentKey], now);

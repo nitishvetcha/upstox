@@ -9,9 +9,10 @@ import type { RawCandidate } from "./candidates.ts";
 // TODO: after Commit 3g lands, live DB rows will populate entry_spread_pct and entry_quote_age_ms.
 // Until then, all rows grade Rejected/MISSING_TELEMETRY.
 
-// The lot sizes the live collector falls back to (liveOpportunityCollector lotSizeForLabel). The opportunity record does not
-// store its lot, so /scan reads them here. Real-money indexes only: any other underlying has no lot, so no Max Entry and no BUY.
-export const CALIBRATION_LOT_SIZE: Readonly<Record<string, number>> = { NIFTY: 65, BANKNIFTY: 30, FINNIFTY: 65 };
+// Fallback lot sizes for records stored before the provider's lot was kept. NSE circular NSE/FAOP/70616 (2026 contracts):
+// NIFTY 65, BANKNIFTY 30, FINNIFTY 60. The provider's lot on the stored opportunity wins whenever it is present.
+// Real-money indexes only: any other underlying has no lot, so no Max Entry and no BUY.
+export const CALIBRATION_LOT_SIZE: Readonly<Record<string, number>> = { NIFTY: 65, BANKNIFTY: 30, FINNIFTY: 60 };
 
 export interface CandidateRow {
   id: string;
@@ -27,20 +28,24 @@ export interface CandidateRow {
   raw_json?: string | null;
 }
 
-// The stored opportunity is JSON (sqliteLedger writes JSON.stringify(opp)); the instrument key lives there, not in a column.
-function instrumentKeyOf(raw: string | null | undefined): string | null {
-  if (!raw) return null;
+// The stored opportunity is JSON (sqliteLedger writes JSON.stringify(opp)): the instrument key and the provider's lot live there.
+function storedOf(raw: string | null | undefined): { instrumentKey: string | null; lotSize: number | null } {
+  if (!raw) return { instrumentKey: null, lotSize: null };
   try {
-    const key = (JSON.parse(raw) as { instrumentKey?: unknown }).instrumentKey;
-    return typeof key === "string" && key.length > 0 ? key : null;
+    const o = JSON.parse(raw) as { instrumentKey?: unknown; lotSize?: unknown };
+    return {
+      instrumentKey: typeof o.instrumentKey === "string" && o.instrumentKey.length > 0 ? o.instrumentKey : null,
+      lotSize: typeof o.lotSize === "number" && Number.isFinite(o.lotSize) && o.lotSize > 0 ? o.lotSize : null,
+    };
   } catch {
-    return null;
+    return { instrumentKey: null, lotSize: null };
   }
 }
 
 // Pure: maps a row to the candidate shape. Null telemetry stays null so the grader fails closed.
 export function candidateFromRow(row: CandidateRow): RawCandidate {
-  const lotSize = CALIBRATION_LOT_SIZE[row.underlying.toUpperCase()] ?? null;
+  const stored = storedOf(row.raw_json);
+  const lotSize = stored.lotSize ?? CALIBRATION_LOT_SIZE[row.underlying.toUpperCase()] ?? null;
   return {
     id: row.id,
     symbol: row.underlying,
@@ -53,7 +58,7 @@ export function candidateFromRow(row: CandidateRow): RawCandidate {
     grade: row.grade,
     entry_spread_pct: row.entry_spread_pct ?? null,
     entry_quote_age_ms: row.entry_quote_age_ms ?? null,
-    instrumentKey: instrumentKeyOf(row.raw_json),
+    instrumentKey: stored.instrumentKey,
     lotSize,
     liveLtp: null,
     liveLtpAt: null,
