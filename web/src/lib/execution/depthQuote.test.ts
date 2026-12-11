@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { depthQuoteGate, MAX_FUTURE_SKEW_MS } from "./depthQuote.ts";
+import { depthQuoteGate, MAX_FUTURE_SKEW_MS, worstLegDepth } from "./depthQuote.ts";
 
 const NOW = Date.parse("2026-12-11T06:00:00Z");
 
@@ -39,5 +39,26 @@ describe("depth quote gate (WebSocket book, feed currentTs)", () => {
     assert.equal(low.ok && low.freshnessFlag, "LOW_FRESHNESS");
     const fresh = depthQuoteGate({ bid: 100, ask: 102, depthFeedTs: NOW - 5_000 }, NOW);
     assert.equal(fresh.ok && fresh.freshnessFlag, null);
+  });
+});
+
+describe("candidate depth stamp (worst leg)", () => {
+  it("takes the oldest book age and the widest spread across legs", () => {
+    const stamp = worstLegDepth([{ bid: 99, ask: 101, depthFeedTs: NOW - 1_000 }, { bid: 100, ask: 102, depthFeedTs: NOW - 8_000 }], NOW);
+    assert.deepEqual(stamp, { entryQuoteAgeMs: 8_000, entrySpreadPct: 2 });
+  });
+
+  it("keeps a stale book's real age, so the grade can reject it on age", () => {
+    assert.deepEqual(worstLegDepth([{ bid: 100, ask: 102, depthFeedTs: NOW - 45_000 }], NOW), { entryQuoteAgeMs: 45_000, entrySpreadPct: 1.98 });
+  });
+
+  it("gives null for both when any leg has no book, no feed stamp, a zero stamp, or a future stamp", () => {
+    const none = { entryQuoteAgeMs: null, entrySpreadPct: null };
+    assert.deepEqual(worstLegDepth([], NOW), none);
+    assert.deepEqual(worstLegDepth([{ bid: 100, ask: 102, depthFeedTs: NOW }, null], NOW), none);
+    assert.deepEqual(worstLegDepth([{ bid: 100, ask: 102, depthFeedTs: null }], NOW), none);
+    assert.deepEqual(worstLegDepth([{ bid: 100, ask: 102, depthFeedTs: 0 }], NOW), none);
+    assert.deepEqual(worstLegDepth([{ bid: 100, ask: 102, depthFeedTs: NOW + MAX_FUTURE_SKEW_MS + 1 }], NOW), none);
+    assert.deepEqual(worstLegDepth([{ bid: null, ask: 102, depthFeedTs: NOW }], NOW), none);
   });
 });

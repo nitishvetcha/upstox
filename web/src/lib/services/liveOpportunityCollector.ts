@@ -6,6 +6,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { ACTIVE_FILTER_VERSION, COLLECTOR_FILTER_VERSION, executionBlockFor, laneEntryWindow } from "./executionFilters.ts";
 import { logEvent } from "../ops/structuredLog.ts";
+import { worstLegDepth, type EntryDepthStamp } from "../execution/depthQuote.ts";
+import { quoteManager } from "./streamingQuoteManager.ts";
+import { upstoxStreamClient } from "./upstoxStreamClient.ts";
 import { marketStatus } from "./liveSessionController.ts";
 import { notifyOpportunitySignal } from "./notificationService.ts";
 import {
@@ -158,6 +161,15 @@ function isMultiLegCandidate(c: ContractOpportunity): boolean {
     Boolean(c.isMultiLeg) ||
     ((c.legs?.length ?? 0) > 1)
   );
+}
+
+// Candidate-time depth stamp from the live book the paper engine's gate reads (the same quoteManager). Subscribes the
+// legs first, so a key first seen this scan has no book yet and stamps null until a later scan sees it.
+export function candidateDepthStamp(keys: Array<string | null | undefined>, now: Date): EntryDepthStamp {
+  if (!keys.length || keys.some((k) => !k)) return { entryQuoteAgeMs: null, entrySpreadPct: null };
+  const ids = keys as string[];
+  upstoxStreamClient.subscribeInstruments(ids, now);
+  return worstLegDepth(ids.map((k) => quoteManager.getQuote(k)), now.getTime());
 }
 
 // ── Option opportunity → PaperOpportunity ────────────────────────────────────
@@ -505,6 +517,7 @@ export async function runLiveOpportunityCollection(
         try { paper = optionToPaper(c, label, r.spot, r.marketRegime); }
         catch (e) { rejectCandidate("BUILD_FAILED", `${label} ${c.strike}${c.optionType}: ${(e as Error).message}`); continue; }
         scan.passed++;
+        Object.assign(paper, candidateDepthStamp(paper.legs ? paper.legs.map((l) => l.instrumentKey) : [paper.instrumentKey], now));
         const key = buildIdentityKey(paper);
 
         if (openKeys.has(key)) {

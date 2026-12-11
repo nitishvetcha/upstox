@@ -196,7 +196,7 @@ export function saveOpportunityToSqlite(
     opp.provenance ?? null,
     JSON.stringify(opp),
     opp.filterVersion ?? null,
-    opp.spread ?? null,
+    opp.entrySpreadPct ?? null,
     opp.entryQuoteAgeMs ?? null,
   );
 

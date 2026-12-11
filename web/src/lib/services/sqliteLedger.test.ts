@@ -217,7 +217,7 @@ describe("sqliteLedger — candidate-time columns", () => {
   it("writes the candidate filter version and spread to their columns", () => {
     const db = new DatabaseSync(":memory:");
     initSchema(db);
-    const opp = createMockOpportunity({ filterVersion: "exec-v1.2 (2026-12-12)", spread: 1.25, entryQuoteAgeMs: null });
+    const opp = createMockOpportunity({ filterVersion: "exec-v1.2 (2026-12-12)", spread: 0.8, entrySpreadPct: 1.25, entryQuoteAgeMs: null });
     saveOpportunityToSqlite(opp, db);
     const row = db.prepare("SELECT filter_version, entry_spread_pct, entry_quote_age_ms FROM paper_opportunities WHERE id = ?").get(opp.id) as Record<string, unknown>;
     assert.deepEqual({ ...row }, { filter_version: "exec-v1.2 (2026-12-12)", entry_spread_pct: 1.25, entry_quote_age_ms: null });

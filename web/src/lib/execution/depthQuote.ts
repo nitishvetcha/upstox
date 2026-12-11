@@ -34,3 +34,23 @@ export function depthQuoteGate(q: DepthSnapshot | null | undefined, now: number)
     freshnessFlag: quoteAgeMs > LOW_FRESHNESS_AGE_MS ? "LOW_FRESHNESS" : null,
   };
 }
+
+export interface EntryDepthStamp { entryQuoteAgeMs: number | null; entrySpreadPct: number | null }
+
+// Candidate-time stamp over every leg of a candidate, worst leg wins: oldest book age, widest spread (percent of mid).
+// Any leg without a usable book (missing, no feed stamp, or stamped in the future) gives null for both fields.
+export function worstLegDepth(books: Array<DepthSnapshot | null | undefined>, now: number): EntryDepthStamp {
+  const none: EntryDepthStamp = { entryQuoteAgeMs: null, entrySpreadPct: null };
+  if (!books.length) return none;
+  let age = 0;
+  let spread = 0;
+  for (const b of books) {
+    const s = b ? midSpreadPct(b.bid, b.ask) : null;
+    if (!b || s === null || b.depthFeedTs === null || !(b.depthFeedTs > 0)) return none;
+    const legAge = now - b.depthFeedTs;
+    if (legAge < -MAX_FUTURE_SKEW_MS) return none;
+    age = Math.max(age, legAge);
+    spread = Math.max(spread, s);
+  }
+  return { entryQuoteAgeMs: Math.max(0, Math.round(age)), entrySpreadPct: Math.round(spread * 10_000) / 100 };
+}

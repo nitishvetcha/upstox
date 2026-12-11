@@ -148,7 +148,8 @@ export interface PaperOpportunity {
   // Candidate-time values, written at creation. Mirrored to paper_opportunities columns for recommendation grading only;
   // trade-level readiness reads trades.json (entryQuoteAgeMs / entrySpreadPct / filterVersion on the trade).
   filterVersion?: string | null;  // exec-v1.2 entry windows apply only to exec-v1.2 candidates
-  entryQuoteAgeMs?: number | null; // null when the candidate has no depth-feed stamp
+  entryQuoteAgeMs?: number | null; // worst leg: now − depth book feed stamp, ms; null when any leg has no usable book
+  entrySpreadPct?: number | null;  // worst leg: (ask − bid) / mid, percent; null when any leg has no usable book
   atr: number | null;
 
   // Scoring (immutable snapshot)
