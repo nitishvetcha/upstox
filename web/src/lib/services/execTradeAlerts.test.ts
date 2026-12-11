@@ -1,9 +1,29 @@
-import { describe, it } from "node:test";
+import { describe, it, before } from "node:test";
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { dispatchPendingTradeAlerts, entryAlertFor, execAlertChannel, EXEC_V12_LANE } from "./execTradeAlerts.ts";
 import { renderEntryAlert } from "../lab/labAlertMessages.ts";
 import { EXEC_V1_2_FILTER_VERSION } from "./executionFilters.ts";
+import { createPaperOpportunity } from "./paperOpportunityMonitor.ts";
+import { savePaperOpportunity, type PaperOpportunity } from "./paperOpportunityStore.ts";
+import { OPPORTUNITY_ENGINE_VERSION } from "../engine/opportunityEngine.ts";
 import type { PaperTrade } from "../paperTypes.ts";
+
+// Linked opportunities carry the conviction grade the verdict reads. Seeded once into a temp store.
+before(() => {
+  process.env.PAPER_OPPORTUNITY_DIR = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "exec-alerts-")), "paper-opps");
+  for (const [id, grade] of [["opp_aplus", "A+"], ["opp_b", "B"]] as const) {
+    const opp = createPaperOpportunity({
+      instrumentType: "OPTION", underlying: "NIFTY", symbol: null, instrumentKey: "NSE_FO|TEST", optionType: "CE",
+      strike: 24500, expiry: "2026-12-17", strategyType: "BREAKOUT", direction: "BULLISH",
+      entry: 142.5, stop: 116.85, target1: 178, target2: 210, spotAtEntry: 24500, score: 80, confidence: 75, grade,
+      reasons: [], regime: "BULLISH_TREND", strategyVersion: OPPORTUNITY_ENGINE_VERSION, source: "LIVE",
+    });
+    savePaperOpportunity({ ...opp, id, grade } as PaperOpportunity);
+  }
+});
 
 const trade = (over: Record<string, unknown> = {}) =>
   ({
@@ -11,7 +31,8 @@ const trade = (over: Record<string, unknown> = {}) =>
     legs: [{ side: "BUY", type: "CE", strike: 24500 }], entryPrice: 142.5, entryTimestamp: "2026-12-11T05:00:00.000Z",
     exitTimestamp: null, exitPrice: null, exitReason: null, stopLoss: 116.85, target1: 178, target2: 210,
     quantity: 75, lots: 1, realizedPnL: null, riskAmount: 1000, peakNetR: null, entrySpreadPct: 0.8,
-    entryQuoteAgeMs: 1200, strategy: "ORB", entryAlertStatus: null, exitAlertStatus: null, ...over,
+    entryQuoteAgeMs: 1200, strategy: "ORB", entryAlertStatus: null, exitAlertStatus: null,
+    opportunityId: "opp_aplus", ...over,
   }) as unknown as PaperTrade;
 
 // Mirrors PaperTradingEngine.recordAlertStatus: writes the field on the trade and reports success.
@@ -27,16 +48,18 @@ function fakeLedger(trades: PaperTrade[]) {
   };
 }
 
-const now = new Date("2026-12-11T06:00:00.000Z");
+// 10 minutes after the trade's entry: inside the 30-minute entry window.
+const now = new Date("2026-12-11T05:10:00.000Z");
 const okSender = (sent: string[]) => async (text: string) => { sent.push(text); return true; };
 
 describe("dispatchPendingTradeAlerts", () => {
-  it("sends the entry alert once for an open exec-v1.2 trade and records SENT", async () => {
+  it("sends the entry alert once for an A+ open exec-v1.2 trade and records SENT", async () => {
     const t = trade();
     const ledger = fakeLedger([t]);
     const sent: string[] = [];
     assert.equal(await dispatchPendingTradeAlerts(ledger, now, okSender(sent)), 1);
     assert.equal(sent.length, 1);
+    assert.equal(sent[0].split("\n")[0], "🔵 NOT ACTIONABLE · WAIT (NO LIVE PRICE)");
     assert.match(sent[0], /STRATEGY LAB ENTRY/);
     assert.match(sent[0], /Trade ID: pt_1/);
     assert.equal(t.entryAlertStatus, "SENT");
@@ -57,12 +80,38 @@ describe("dispatchPendingTradeAlerts", () => {
     assert.equal(pending.entryAlertStatus, null);
   });
 
+  it("holds back the exit of a trade whose entry was never announced", async () => {
+    const closed = trade({ id: "pt_5", status: "STOPPED_OUT", exitTimestamp: "2026-12-11T05:40:00.000Z", exitPrice: 116.85, exitReason: "STOP_LOSS", realizedPnL: -1000 });
+    const sent: string[] = [];
+    assert.equal(await dispatchPendingTradeAlerts(fakeLedger([closed]), now, okSender(sent)), 0);
+    assert.equal(sent.length, 0);
+    assert.equal(closed.exitAlertStatus, null);
+  });
+
   it("sends nothing and records nothing for a trade with no trade_id", async () => {
     const t = trade({ id: "" });
     const sent: string[] = [];
     assert.equal(await dispatchPendingTradeAlerts(fakeLedger([t]), now, okSender(sent)), 0);
     assert.equal(sent.length, 0);
     assert.equal(t.entryAlertStatus, null);
+  });
+
+  it("never sends B-grade entries or Rejected fills, and records nothing for them", async () => {
+    const bGrade = trade({ id: "pt_b", opportunityId: "opp_b" });
+    const wide = trade({ id: "pt_wide", entrySpreadPct: 3.5 });
+    const sent: string[] = [];
+    assert.equal(await dispatchPendingTradeAlerts(fakeLedger([bGrade, wide]), now, okSender(sent)), 0);
+    assert.equal(sent.length, 0);
+    assert.equal(bGrade.entryAlertStatus, null);
+    assert.equal(wide.entryAlertStatus, null);
+  });
+
+  it("does not send an entry older than the 30-minute window", async () => {
+    const stale = trade({ id: "pt_stale", entryTimestamp: "2026-12-11T04:00:00.000Z" });
+    const sent: string[] = [];
+    assert.equal(await dispatchPendingTradeAlerts(fakeLedger([stale]), now, okSender(sent)), 0);
+    assert.equal(sent.length, 0);
+    assert.equal(stale.entryAlertStatus, null);
   });
 
   // Last on purpose: the channel is a module singleton, so this failure pauses the lane for the rest of the file.
@@ -85,16 +134,16 @@ describe("exec-v1.2 entry verdict", () => {
   const firstLine = (t: PaperTrade, ctx?: { grade?: string | null; lockedOut?: boolean | null }) => renderEntryAlert(entryAlertFor(t, ctx)).split("\n")[0];
 
   it("reads BUY only for A+ or A, Prime fill, LTP within Max Entry, breaker normal", () => {
-    assert.equal(firstLine(priced(139.5), { grade: "A+", lockedOut: false }), "🟢 BUY · ACTIONABLE (1 LOT)");
-    assert.equal(firstLine(priced(139.5), { grade: "A", lockedOut: false }), "🟢 BUY · ACTIONABLE (1 LOT)");
+    assert.equal(firstLine(priced(139.5), { grade: "A+", lockedOut: false }), "🟢 ACTIONABLE · BUY (1 LOT)");
+    assert.equal(firstLine(priced(139.5), { grade: "A", lockedOut: false }), "🟢 ACTIONABLE · BUY (1 LOT)");
   });
 
   it("waits above Max Entry", () => {
-    assert.equal(firstLine(priced(142.5), { grade: "A+", lockedOut: false }), "🔵 WAIT · ABOVE MAX ENTRY");
+    assert.equal(firstLine(priced(142.5), { grade: "A+", lockedOut: false }), "🔵 NOT ACTIONABLE · WAIT (ABOVE MAX ENTRY)");
   });
 
   it("skips low conviction and blocks on lockout", () => {
-    assert.equal(firstLine(priced(139.5), { grade: "B", lockedOut: false }), "🟡 SKIP · LOW CONVICTION");
+    assert.equal(firstLine(priced(139.5), { grade: "B", lockedOut: false }), "🟡 NOT ACTIONABLE · SKIP (LOW CONVICTION)");
     assert.equal(firstLine(priced(139.5), { grade: "A+", lockedOut: true }), "🔴 DO NOT BUY · BLOCKED");
   });
 
@@ -106,5 +155,14 @@ describe("exec-v1.2 entry verdict", () => {
   it("a Rejected fill (spread above the gate) blocks even at A+", () => {
     const wide = trade({ legs: [{ side: "BUY", type: "CE", strike: 24500, entryLtp: 139.5 }], entrySpreadPct: 3.5 });
     assert.equal(firstLine(wide, { grade: "A+", lockedOut: false }), "🔴 DO NOT BUY · BLOCKED");
+  });
+
+  it("fills the grade, fill, Max Entry, LTP and 1-lot fields the alert shows", () => {
+    const a = entryAlertFor(priced(139.5), { grade: "A+", lockedOut: false });
+    assert.equal(a.grade, "A+");
+    assert.equal(a.fillGrade, "Prime");
+    assert.equal(a.maxEntry, 139.96);
+    assert.equal(a.ltp, 139.5);
+    assert.equal(a.capital1Lot, 10687.5);
   });
 });

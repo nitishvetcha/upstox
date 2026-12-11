@@ -11,6 +11,7 @@ import { gradeCandidate } from "../recommendations/grade.ts";
 import { labCardMoney } from "../lab/cardMoney.ts";
 import { dailyRisk } from "../execution/guardState.ts";
 import { getPaperOpportunity } from "./paperOpportunityStore.ts";
+import { LAB_ALERT_FRESH_MS } from "../lab/labAlerts.ts";
 
 export const EXEC_V12_LANE = "exec-v1.2";
 export const execAlertChannel = new LabAlertChannel();
@@ -36,14 +37,15 @@ export interface EntryContext { grade?: string | null; lockedOut?: boolean | nul
 export function entryAlertFor(t: PaperTrade, ctx: EntryContext = {}): LabEntryAlert {
   const leg = t.legs[0];
   const entry = t.entryPrice;
-  const maxEntry = labCardMoney({ entry, stop: t.stopLoss, target1: t.target1, lotSize: t.quantity }).maxEntry;
+  const money = labCardMoney({ entry, stop: t.stopLoss, target1: t.target1, lotSize: t.quantity });
+  const fill = gradeCandidate({ entry_spread_pct: finite(t.entrySpreadPct), entry_quote_age_ms: t.entryQuoteAgeMs ?? null });
   const verdict: ActionVerdict = actionVerdict({
     lane: "EXEC_V1",
     underlying: String(t.index),
     conviction: ctx.grade ?? null,
-    fill: gradeCandidate({ entry_spread_pct: finite(t.entrySpreadPct), entry_quote_age_ms: t.entryQuoteAgeMs ?? null }),
+    fill,
     ltp: leg?.entryLtp ?? null, // the LTP at entry: the price the fill was taken from
-    maxEntry,
+    maxEntry: money.maxEntry,
     lockedOut: ctx.lockedOut ?? null,
   });
   return {
@@ -70,6 +72,12 @@ export function entryAlertFor(t: PaperTrade, ctx: EntryContext = {}): LabEntryAl
     beFloor: null, // populate as v1.2.1 fills
     setupReason: t.strategy ?? null,
     rvol: null,
+    grade: ctx.grade ?? null,
+    fillGrade: fill,
+    maxEntry: money.maxEntry,
+    ltp: leg?.entryLtp ?? null,
+    capital1Lot: entry * t.quantity, // quantity is one lot's units, the same basis labCardMoney uses
+    netT1: money.netAtTarget1,
     verdict,
   };
 }
@@ -110,19 +118,30 @@ export function execEntryBlockedByAlerts(): string | null {
 }
 
 // Sends each pending entry and exit alert once. Returns how many outcomes were recorded this call.
+// Only A/A+ entries with a green or blue verdict reach Telegram; a suppressed entry records nothing, and its exit is held
+// back too (entryAlertStatus must be SENT), so no exit goes out for a trade the channel never announced.
 export async function dispatchPendingTradeAlerts(ledger: AlertLedger, now: Date, send: AlertSender = telegramSender): Promise<number> {
   let recorded = 0;
   const lockedOut = dailyRisk(ledger.getTrades(), now)?.lockedOut ?? null;
+  const nowMs = now.getTime();
+  const fresh = (iso: string | null) => iso !== null && nowMs - Date.parse(iso) >= 0 && nowMs - Date.parse(iso) <= LAB_ALERT_FRESH_MS;
   for (const t of ledger.getTrades()) {
     if (t.filterVersion !== EXEC_V1_2_FILTER_VERSION || inFlight.has(t.id)) continue;
-    const pendingEntry = t.status === "OPEN" && !t.entryAlertStatus;
-    const pendingExit = t.status !== "OPEN" && t.status !== "PENDING" && !!t.exitTimestamp && !t.exitAlertStatus;
+    const pendingEntry = t.status === "OPEN" && !t.entryAlertStatus && fresh(t.entryTimestamp);
+    const pendingExit = t.status !== "OPEN" && t.status !== "PENDING" && !!t.exitTimestamp && !t.exitAlertStatus && t.entryAlertStatus === "SENT";
     if (!pendingEntry && !pendingExit) continue;
     inFlight.add(t.id);
     try {
       const field = pendingEntry ? "entryAlertStatus" : "exitAlertStatus";
-      const grade = t.opportunityId ? getPaperOpportunity(t.opportunityId)?.grade ?? null : null;
-      const text = pendingEntry ? renderEntryAlert(entryAlertFor(t, { grade, lockedOut })) : renderExitAlert(exitAlertFor(t, ledger, now));
+      let text: string;
+      if (pendingEntry) {
+        const grade = t.opportunityId ? getPaperOpportunity(t.opportunityId)?.grade ?? null : null;
+        const alert = entryAlertFor(t, { grade, lockedOut });
+        if (!alert.verdict?.sendTelegram) continue; // B/C, Rejected and fail-closed states never reach Telegram
+        text = renderEntryAlert(alert);
+      } else {
+        text = renderExitAlert(exitAlertFor(t, ledger, now));
+      }
       const status: AlertStatus = await execAlertChannel.send(EXEC_V12_LANE, text, send);
       if (ledger.recordAlertStatus(t.id, field, status)) recorded++;
     } catch {
