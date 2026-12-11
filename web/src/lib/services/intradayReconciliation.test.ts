@@ -14,6 +14,7 @@ const g = globalThis as unknown as { __upstoxPaperEngine?: unknown };
 const OPEN_AT = new Date("2099-01-05T06:30:00.000Z"); // 12:00 IST
 const SWEEP_AT = new Date("2099-01-05T07:50:00.000Z"); // 13:20 IST: 80 minutes after entry
 const SQUARE_OFF_AT = new Date("2099-01-05T09:50:00.000Z"); // 15:20 IST: past the NSE 15:15 square-off
+const EXPIRY_AT = new Date("2099-01-05T09:00:00.000Z"); // 14:30 IST on the expiry day used below
 const MCX_SQUARE_OFF_AT = new Date("2099-01-05T17:50:00.000Z"); // 23:20 IST: past the MCX 23:15 square-off
 
 function liveSnapshot(now: Date): Snapshot {
@@ -168,5 +169,15 @@ describe("reconcile never closes a linked row when the ledger is not authoritati
     assert.equal(closeStalePaperOptionOpportunities(SQUARE_OFF_AT, null), 1);
     assert.equal(store.getPaperOpportunity(linked.id)!.status, "OPEN");
     assert.equal(store.getPaperOpportunity(free.id)!.status, "EOD_UNPRICED");
+  });
+
+  it("closes an exec-v1.2 signal that expires today once it is past 14:30 IST, and leaves an exec-v1.1 signal open", async () => {
+    const { closeStalePaperOptionOpportunities } = await import("./paperOpportunitySync.ts");
+    const store = await import("./paperOpportunityStore.ts");
+    const v12 = await signal("NIFTY", OPEN_AT, { expiry: "2099-01-05", filterVersion: "exec-v1.2 (2026-12-12)" });
+    const v11 = await signal("NIFTY", OPEN_AT, { expiry: "2099-01-05", filterVersion: "exec-v1.1 (2026-12-10)" });
+    closeStalePaperOptionOpportunities(EXPIRY_AT, null);
+    assert.equal(store.getPaperOpportunity(v12.id)!.status, "EOD_UNPRICED");
+    assert.equal(store.getPaperOpportunity(v11.id)!.status, "OPEN");
   });
 });

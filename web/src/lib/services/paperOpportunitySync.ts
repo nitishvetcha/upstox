@@ -96,11 +96,12 @@ export function closeStalePaperOptionOpportunities(now: Date, knownTradeIds: Rea
     let reason: string;
     if (linkedId) {
       if (knownTradeIds === null || knownTradeIds.has(linkedId)) continue;
-      const deadline = intradayTimeExit({ index, entryTimestamp: listed.openedAt ?? listed.createdAt }, now);
+      const deadline = intradayTimeExit({ index, entryTimestamp: listed.openedAt ?? listed.createdAt, expiry: listed.expiry, filterVersion: listed.filterVersion ?? null }, now);
       if (!deadline) continue;
       reason = `linked trade ${linkedId} is missing from the paper ledger; closed unpriced at ${deadline}`;
     } else {
-      if (intradayTimeExit({ index, entryTimestamp: listed.createdAt }, now) !== "EOD_SQUARE_OFF") continue;
+      const exit = intradayTimeExit({ index, entryTimestamp: listed.createdAt, expiry: listed.expiry, filterVersion: listed.filterVersion ?? null }, now);
+      if (exit !== "EOD_SQUARE_OFF" && exit !== "EXPIRY_SQUAREOFF") continue;
       reason = "option signal never opened; closed unpriced at session square-off";
     }
     // Re-read the stored record: a link, status or open claim written since the list was loaded must win.
