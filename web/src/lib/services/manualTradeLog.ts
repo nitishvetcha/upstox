@@ -24,6 +24,9 @@ export interface ManualTrade {
   openedAt: string; // ISO
   closedAt: string | null; // ISO once squared off
   netPnlRs: number | null; // realised rupees after charges, set when closed
+  // IST YYYY-MM-DD. Optional because the operator may not record it; when present it moves the manual exit
+  // reminder to the 14:20 expiry-day slot, ahead of the broker's auto-square-off.
+  expiry?: string | null;
 }
 
 // --- pure helpers (the testable core) ---
@@ -83,6 +86,7 @@ export interface ManualTradeInput {
   lane: string;
   contract: string;
   lots: number;
+  expiry?: string | null; // IST YYYY-MM-DD
   netPnlRs?: number | null; // supply it to log a trade that is already closed
   openedAt?: string;
   closedAt?: string | null;
@@ -104,6 +108,7 @@ export function recordManualTrade(input: ManualTradeInput, now = new Date(), fil
     lane: input.lane?.trim() || "EXEC_V1",
     contract: input.contract?.trim() || underlying,
     lots: input.lots,
+    expiry: /^\d{4}-\d{2}-\d{2}$/.test(input.expiry ?? "") ? input.expiry! : null,
     openedAt: input.openedAt ?? now.toISOString(),
     closedAt: closed,
     netPnlRs: input.netPnlRs ?? null,

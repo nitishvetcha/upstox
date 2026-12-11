@@ -344,7 +344,20 @@ The daily loss breaker reads two books, not one:
 
 Once today's combined realised loss reaches ₹5,000, every entry verdict flips to `🔴 DO NOT BUY · BLOCKED` and no Telegram entry alert is sent. A real-money win raises the remaining room again. If the journal file exists but cannot be read, the breaker fails closed.
 
-Each record holds the underlying (NIFTY, BANKNIFTY or FINNIFTY only), the lane, the contract, the lots, and the realised net after charges once closed. An open record also drives the one-position-per-index warning on `/opportunities`. Writing to the journal never places, changes or cancels an order.
+Each record holds the underlying (NIFTY, BANKNIFTY or FINNIFTY only), the lane, the contract, the lots, an optional expiry (`YYYY-MM-DD`), and the realised net after charges once closed. An open record also drives the one-position-per-index warning on `/opportunities`. Writing to the journal never places, changes or cancels an order.
+
+### 3.0a Manual exit reminder on Telegram (14:20 expiry / 15:05 daily)
+
+While any real-money position is open, the bot sends `⏰ MANUAL EXIT REMINDER · SQUARE OFF BEFORE AUTO-CLOSE` so you close it yourself instead of paying Upstox to auto-square-off:
+
+- **14:20 IST** when an open position expires today. The broker closes expiring contracts well before the bell and bills the charges to you.
+- **15:05 IST** for every other open position, leaving 25 minutes before the 15:30 close.
+
+Both can fire on the same day if you hold an expiring and a non-expiring contract at once; each message lists only its own contracts. Each slot sends at most once per IST day. A failed send releases the slot, so the next 20-second tick retries rather than losing the reminder. Nothing is sent on a non-trading day or when nothing is open.
+
+**What counts as open.** An un-closed entry in your real-money journal, and any still-open Exec-V1 or Option Runner paper position on NIFTY, BANKNIFTY or FINNIFTY (you mirror those alerts by hand, so an open paper position usually means an open real one). Record the `expiry` on your journal entry to get the 14:20 slot; without it the entry falls to 15:05.
+
+**Log the exit.** The reminder cannot see your Upstox account. After you square off, record it in the journal so the ₹5,000 breaker stays accurate.
 
 ### 3.1 One-lot manual calibration rules
 
@@ -438,6 +451,9 @@ The sidebar is set in `src/lib/navigation.ts`. The first group is the daily work
 - **Opportunities (`/opportunities`).** Option cards for the day. A card shows `⚠️ ALREADY EXPOSED ON THIS INDEX` when your real-money journal has an open position on the same underlying, so overlapping Exec-V1 and Option Runner alerts cannot be taken twice on one index. It is a warning, not a block: the app cannot see your real Upstox book, only what you recorded. Each card shows the money: entry, `Max entry`, stop, target, and net ₹ at target and at stop after 2026 charges. The lab panel and research scanners are collapsed by default.
 - **Paper Trading (`/paper-trading`).** The virtual account: open and closed trades, the simulated fills and the realised P&L. This is the ledger; nothing here is a live position.
 - **Opportunity Journal (`/opportunity-journal`).** A record of every opportunity the app saw, what it decided, and why. Use it to check a decision after the fact.
+  - **Market session audit table.** One row per IST session date. Two columns worth watching:
+    - **Auth-skipped.** Collect cycles that made no Upstox call at all because the credential did not verify. The cycle checks auth once at the start, so a broken session costs one line here instead of a hundred identical API errors. Amber when non-zero: reconnect Upstox.
+    - **No LTT.** Contracts rejected *only* because Upstox omitted `lastTradeTime` while the depth book was fresh. The rejection still stands (the app will not trade an unverifiable quote), but this column tells you whether missing trade timestamps alone are silencing your alerts.
 - **Strategy Readiness (`/readiness`).** The progress toward the sample size for each rule set. The exec-v1.2 readiness count counts **closed** trades only, against a milestone of 250.
 - **Long-Term Stocks (`/long-term`).** The long-term stock screen. Research output, not a trading signal. Badged `MANUAL INVESTING RESEARCH ONLY — NOT AUTOMATED TRADING`.
   - **My Portfolio Health** (above the screen). Read-only, from your Upstox long-term holdings. If Upstox is unavailable, it falls back to `.data/stock-holdings.csv` (`symbol,quantity,avg_price`). If neither is available, it says so and shows no ratings.
