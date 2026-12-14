@@ -218,7 +218,9 @@ export default async function OpportunityJournalPage({ searchParams }: { searchP
   const lastMonitor = monitorRuns.length > 0 ? monitorRuns[0].timestamp : null;
 
   const open = all.filter((o) => o.status === "OPEN");
-  const completed = all.filter((o) => o.status !== "OPEN").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  // Priced closures only: EOD_UNPRICED has no verified exit, so it is kept out of the completed list and win rate.
+  const completed = all.filter((o) => o.status !== "OPEN" && o.status !== "EOD_UNPRICED").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const eodUnpriced = all.filter((o) => o.status === "EOD_UNPRICED").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -253,7 +255,7 @@ export default async function OpportunityJournalPage({ searchParams }: { searchP
 
       <section className="mb-8">
         <h2 className="mb-3 text-lg font-semibold text-zinc-100">
-          Completed trades <span className="text-sm font-normal text-zinc-500">({completed.length})</span>
+          Completed (priced) <span className="text-sm font-normal text-zinc-500">({completed.length})</span>
         </h2>
         {completed.length === 0 ? (
           <p className="text-sm text-zinc-500">No completed paper trades yet.</p>
@@ -281,6 +283,23 @@ export default async function OpportunityJournalPage({ searchParams }: { searchP
           </div>
         )}
       </section>
+
+      <details className="app-surface mb-8 rounded-2xl p-4">
+        <summary className="cursor-pointer text-sm font-semibold text-zinc-300">
+          EOD unpriced <span className="font-normal text-zinc-500">({eodUnpriced.length}, no verified exit, excluded from win rate)</span>
+        </summary>
+        {eodUnpriced.length === 0 ? (
+          <p className="mt-3 text-sm text-zinc-500">No end-of-day unpriced trades.</p>
+        ) : (
+          <div className="mt-3 max-h-[70vh] overflow-auto rounded-2xl border border-zinc-800 bg-zinc-900/60">
+            <table className="w-full min-w-215 text-sm tabular-nums">
+              <tbody>
+                {eodUnpriced.map((o) => <CompletedRow key={o.id} opp={o} />)}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </details>
 
       <details className="app-surface rounded-2xl p-4">
         <summary className="cursor-pointer text-sm font-semibold text-zinc-300">

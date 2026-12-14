@@ -28,6 +28,8 @@ import {
 } from "../engine/opportunityEngine.ts";
 import { COMMODITIES, isCommodityId } from "./instrumentRegistry.ts";
 import { resolveIndexLot } from "./indexLotSizes.ts";
+import { getRiskConfig } from "./risk/riskConfig.ts";
+import { oneLotBlock } from "./oneLotAffordability.ts";
 import type { StockOpportunityResult } from "../engine/stockOpportunityEngine.ts";
 import { commodityMarketStatus, tradeFreshnessOf } from "../time.ts";
 import { pruneRunFiles } from "./runLogRetention.ts";
@@ -476,7 +478,11 @@ export async function runLiveOpportunityCollection(
   let hasAuthUnavailable = false;
   // Exec-V1 scan diagnostics (scanStatus.ts): each candidate ends as passed or in exactly one rejection code.
   const scan = { evaluated: 0, passed: 0, reasons: {} as Record<string, number> };
-  let windowLogged = false; // the window log is written once per scan; per-candidate counts stay in the rejection tally
+  let windowLogged = false;
+  // 1-lot affordability uses the configured account. Opt-in: ONE_LOT_CAPITAL_GATE=on blocks candidates whose 1 lot
+  // costs more than the account or whose 1-lot stop-loss is above the per-trade cap. Off by default.
+  const risk = getRiskConfig();
+  const oneLotGateOn = process.env.ONE_LOT_CAPITAL_GATE === "on"; // the window log is written once per scan; per-candidate counts stay in the rejection tally
   let stampTotal = 0; // candidates that reached the depth stamp this scan
   let stampNull = 0; // ...and stamped NULL (no usable book on first sight, or a missing leg)
   const rejectCandidate = (code: string, message: string) => {
@@ -584,6 +590,13 @@ export async function runLiveOpportunityCollection(
           result.executionBlocked![exec.code] = (result.executionBlocked![exec.code] ?? 0) + 1;
           rejectCandidate(exec.code, `${label} ${c.strike}${c.optionType}: ${exec.message}`);
           continue;
+        }
+        if (oneLotGateOn) {
+          const afford = oneLotBlock({ entry: c.entry, stop: c.stop, lotSize: lotSizeForLabel(label, r.lotSize), accountCapital: risk.accountCapital, riskPerTradePercent: risk.riskPerTradePercent });
+          if (afford) {
+            rejectCandidate(afford.code, `${label} ${c.strike}${c.optionType}: ${afford.detail}`);
+            continue;
+          }
         }
         if (c.delta === null || !Number.isFinite(c.delta) || Math.abs(c.delta) < 0.10 || Math.abs(c.delta) > 0.80) {
           rejectCandidate("DELTA_OUT_OF_RANGE", `${label} ${c.strike}${c.optionType}: delta ${c.delta} invalid or outside [0.10, 0.80]`);
