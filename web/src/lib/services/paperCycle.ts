@@ -10,6 +10,7 @@
 //   6. Market stages run only inside an open exchange window (NSE to its 15:30 close, MCX to 23:30) with a usable Upstox
 //      token. A stage that cannot run is recorded as skipped with its reason; the local stages still run.
 // It places no orders. Dependencies are injected so these rules can be tested without a database or market data.
+import { summarizeCollectErrors } from "./liveOpportunityCollector.ts";
 import { logEvent } from "../ops/structuredLog.ts";
 import { recordPremiumObservations, tradeObservations } from "../lab/premiumObservations.ts";
 import { commodityMarketStatus, istMinutes, istToday, isFullExchangeHoliday, marketStatus, MCX_REGULAR_SESSION } from "../time.ts";
@@ -173,6 +174,9 @@ async function executeCycle(now: Date, deps: PaperCycleDeps): Promise<PaperCycle
         async () => {
           const response = await deps.collect();
           const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+          const collectErrors = Array.isArray(body.errors) ? body.errors.filter((x): x is string => typeof x === "string") : [];
+          const errorSummary = summarizeCollectErrors(collectErrors);
+          if (errorSummary) console.log(`[PAPER-CYCLE] Collect errors: ${errorSummary}`);
           createdIds = Array.isArray(body.createdOpenableOpportunityIds)
             ? body.createdOpenableOpportunityIds.filter((x): x is string => typeof x === "string")
             : [];

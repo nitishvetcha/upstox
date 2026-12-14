@@ -2,7 +2,8 @@
 // stale print is refused with its age. Also covers the one-line error summary the bot logs per scan.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { contractFreshnessRefusal, summarizeCollectErrors } from "./liveOpportunityCollector.ts";
+import { contractFreshnessRefusal, entryWindowShutForDay, summarizeCollectErrors } from "./liveOpportunityCollector.ts";
+import { EXEC_V1_2_FILTER_VERSION } from "./executionFilters.ts";
 
 type Candidate = Parameters<typeof contractFreshnessRefusal>[0];
 const NOW = new Date("2026-12-14T09:30:00Z");
@@ -38,5 +39,29 @@ describe("summarizeCollectErrors", () => {
 
   it("counts total, distinct and the most frequent messages", () => {
     assert.equal(summarizeCollectErrors(["a", "a", "b"]), "3 total, 2 distinct | 2x a | 1x b");
+  });
+});
+
+describe("entryWindowShutForDay", () => {
+  // IST is UTC+05:30, so 14:45 IST is 09:15Z.
+  const at = (utc: string) => new Date(utc);
+  it("is shut from 14:45 IST, the exec-v1 scanEnd", () => {
+    assert.equal(entryWindowShutForDay(at("2026-12-14T09:15:00Z"), EXEC_V1_2_FILTER_VERSION), true);
+  });
+
+  it("is not shut at 14:44 IST (last-entry rule applies, not the day close)", () => {
+    assert.equal(entryWindowShutForDay(at("2026-12-14T09:14:00Z"), EXEC_V1_2_FILTER_VERSION), false);
+  });
+
+  it("is not shut before the scan opens at 09:35 IST", () => {
+    assert.equal(entryWindowShutForDay(at("2026-12-14T04:05:00Z"), EXEC_V1_2_FILTER_VERSION), false);
+  });
+
+  it("is still shut at the 15:15 IST slot", () => {
+    assert.equal(entryWindowShutForDay(at("2026-12-14T09:45:00Z"), EXEC_V1_2_FILTER_VERSION), true);
+  });
+
+  it("never shuts under exec-v1.1, which has no entry windows", () => {
+    assert.equal(entryWindowShutForDay(at("2026-12-14T09:45:00Z"), "exec-v1.1 (2026-12-10)"), false);
   });
 });

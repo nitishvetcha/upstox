@@ -4,7 +4,7 @@
 // Idempotent: duplicate identities are skipped, not re-created.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { ACTIVE_FILTER_VERSION, COLLECTOR_FILTER_VERSION, executionBlockFor, laneEntryWindow } from "./executionFilters.ts";
+import { ACTIVE_FILTER_VERSION, COLLECTOR_FILTER_VERSION, LANE_V12_WINDOWS, executionBlockFor, laneEntryWindow } from "./executionFilters.ts";
 import { logEvent } from "../ops/structuredLog.ts";
 import { worstLegDepth, type EntryDepthStamp } from "../execution/depthQuote.ts";
 import type { ChainSnapshotRow } from "../engine/opportunityEngine.ts";
@@ -171,6 +171,15 @@ export function contractFreshnessRefusal(c: ContractOpportunity, now: Date, mktS
   if (tradeFreshnessOf(c.lastTradeTime, now, 1, mktStat as never).freshness === "LIVE") return null;
   const ageMin = Math.round((now.getTime() - Date.parse(c.lastTradeTime)) / 60_000);
   return { code: "STALE_CONTRACT_OLD_PRINT", detail: `last print ${ageMin} min old` };
+}
+
+// True once the exec-v1 scan window has ended for the day (IST at or after its scanEnd). From then on no candidate can
+// open, so the candidate loop skips them instead of recording one OUTSIDE_SCAN_WINDOW error per candidate per cycle.
+export function entryWindowShutForDay(now: Date, filterVersion: string = ACTIVE_FILTER_VERSION): boolean {
+  const w = laneEntryWindow({ lane: "exec-v1", expiry: null, now, filterVersion });
+  if (w?.reason !== "OUTSIDE_SCAN_WINDOW") return false;
+  const [h, m] = w.istTime.split(":").map(Number);
+  return h * 60 + m >= LANE_V12_WINDOWS["exec-v1"].scanEnd;
 }
 
 // One line for the bot log per scan: total refusals/errors, distinct messages, and the five most frequent.
@@ -516,6 +525,13 @@ export async function runLiveOpportunityCollection(
       hasLive = true;
       persistIvCycle(label, r, now);
 
+      if (entryWindowShutForDay(now)) {
+        // Counted in the scan diagnostics, never written to errors: the window closing is expected, not a failure.
+        scan.evaluated += candidates.length;
+        scan.reasons.OUTSIDE_SCAN_WINDOW = (scan.reasons.OUTSIDE_SCAN_WINDOW ?? 0) + candidates.length;
+        result.rejected += candidates.length;
+        continue;
+      }
       for (const c of candidates) {
         const multiLeg = isMultiLegCandidate(c);
         if (multiLeg && isCommodity) {
