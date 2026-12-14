@@ -9,6 +9,10 @@ import { ALL_UNDERLYINGS, getActiveUnderlyingKey, INSTRUMENTS, COMMODITIES, isIn
 import { commodityMarketStatus, istToday, marketStatus, MIN_LTT_EPOCH_MS } from "../time.ts";
 import { logEvent } from "../ops/structuredLog.ts";
 import { UPSTOX_API_BASE } from "./upstoxEndpoints.ts";
+import { assertUpstoxNetworkAllowed } from "./upstoxNetworkGate.ts";
+
+// Upstox retired the V2 authorize endpoint (HTTP 410 Gone). V3 returns the same authorizedRedirectUri shape.
+export const FEED_AUTHORIZE_PATH = "/v3/feed/market-data-feed/authorize";
 
 // Upstox V3 Full mode, individual limit: 2000 keys (the doc's 1500 is the combined limit, which applies only when
 // categories are mixed). This client sends a single mode, "full", so the individual figure applies. The doc does not
@@ -184,15 +188,13 @@ export class UpstoxStreamClient {
     this.status = "CONNECTING";
     try {
       // 1. Request Authorized WebSocket Redirect URI from Upstox API
-      const authRes = await fetch(
-        "https://api.upstox.com/v2/feed/market-data-feed/authorize",
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/json",
-          },
-        }
-      );
+      assertUpstoxNetworkAllowed(FEED_AUTHORIZE_PATH); // SAFETY-03: every Upstox request passes the provider gate
+      const authRes = await fetch(`${UPSTOX_API_BASE}${FEED_AUTHORIZE_PATH}`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
+      });
 
       if (!authRes.ok) {
         throw new Error(`Feed authorization failed with HTTP ${authRes.status}`);
