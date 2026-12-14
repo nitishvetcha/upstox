@@ -277,9 +277,10 @@ export interface CollectionResult {
   // 1 when the cycle short-circuited because the Upstox credential does not verify, so no chain or quote call
   // was made. Counted in the session audit log instead of 100+ repeated API errors.
   skippedUnverified?: number;
-  // Contracts rejected ONLY because Upstox omitted lastTradeTime while a fresh depth book was available. Shows
-  // whether missing trade timestamps alone are silencing Telegram alerts.
-  rejectedMissingTradeTime?: number;
+  // Contracts Upstox returned with NO lastTradeTime that were accepted anyway because their own two-sided book
+  // vouched for the quote (see depthVouchedFresh). Before 2026-12-14 these were rejected and silently silenced
+  // valid setups; they are still counted so the substitution stays visible in the session audit log.
+  depthVouchedQuotes?: number;
   createdOpenableOpportunityIds?: string[];
   filterVersion?: string;
   executionBlocked?: Record<string, number>;
@@ -554,16 +555,12 @@ export async function runLiveOpportunityCollection(
         }
         if (c.lastTradeTime !== undefined) {
           const mktStat = isCommodity ? commodityMarketStatus(now) : marketStatus(now);
-          if (!c.lastTradeTime || tradeFreshnessOf(c.lastTradeTime, now, 1, mktStat as never).freshness !== "LIVE") {
-            // Rejected solely because Upstox omitted lastTradeTime, while the depth book itself was fresh. The
-            // rejection stands (fail closed), but it is counted separately so Monday's session shows whether
-            // missing trade timestamps alone are silencing alerts.
-            if (!c.lastTradeTime) {
-              const keys = c.legs ? c.legs.map((l) => l.instrumentKey) : [c.instrumentKey];
-              if (candidateDepthStamp(keys, now).entryQuoteAgeMs !== null) {
-                result.rejectedMissingTradeTime = (result.rejectedMissingTradeTime ?? 0) + 1;
-              }
-            }
+          // No print, but the contract's own two-sided book vouched for the quote (positive LTP, spread within
+          // 2.5% of mid, fetch under 30s): accepted and counted, instead of failing closed and silencing a valid
+          // setup. Counting it keeps the substitution visible in the session audit log.
+          if (!c.lastTradeTime && c.depthVouched === true) {
+            result.depthVouchedQuotes = (result.depthVouchedQuotes ?? 0) + 1;
+          } else if (!c.lastTradeTime || tradeFreshnessOf(c.lastTradeTime, now, 1, mktStat as never).freshness !== "LIVE") {
             rejectCandidate("STALE_CONTRACT_QUOTE", `${label} ${c.strike}${c.optionType}: unverified contract quote freshness`);
             continue;
           }

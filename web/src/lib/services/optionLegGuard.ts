@@ -48,7 +48,7 @@ export function checkPlanLegs(s: Snapshot, legs: PlanLeg[]): LegGuardResult {
     else if (!q?.instrumentKey) reason = "canonical instrument key is missing";
     else if (q.contractPriceQuality !== "CONTRACT_PRICE_LIVE") reason = `contract quote is ${q.contractPriceQuality ?? "UNVERIFIED"}`;
     else if (q.ltpConsistent !== true) reason = "independent LTP check did not confirm the chain price";
-    else if (!q.lastTradeTime) reason = "no exchange last-trade time";
+    else if (!q.lastTradeTime && q.depthVouched !== true) reason = "no exchange last-trade time and no vouching order book";
     return { ...leg, instrumentKey: q?.instrumentKey ?? null, ok: reason === null, reason };
   });
   const blockers = verdicts

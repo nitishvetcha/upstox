@@ -135,6 +135,8 @@ export interface ContractOpportunity {
   grade: OpportunityGrade;
   gradeReasons?: string[];
   lastTradeTime?: string | null;
+  /** Upstox omitted lastTradeTime but the contract's own two-sided book vouched for the quote. */
+  depthVouched?: boolean;
   independentQuoteLtp?: number | null;
   ltpDiscrepancy?: number | null;
   ltpConsistent?: boolean | null;
@@ -762,7 +764,7 @@ export function evaluateOptionsOpportunity(
       if (
         q.contractPriceQuality !== "CONTRACT_PRICE_LIVE" ||
         q.ltpConsistent !== true ||
-        !q.lastTradeTime
+        (!q.lastTradeTime && q.depthVouched !== true)
       ) {
         rej("Independent V3 contract price unavailable or unverified"); continue;
       }
@@ -911,11 +913,15 @@ export function evaluateOptionsOpportunity(
     // Contract freshness must be strictly evaluated independently.
     // A contract without its own valid exchange trade timestamp must NEVER inherit freshness from:
     // another strike, another option type, the underlying index, the chain's maximum timestamp, or local quote receipt time.
-    const contractFreshness = q.lastTradeTime ? tradeFreshnessOf(q.lastTradeTime, now, 1, mktStatus).freshness : null;
+    // No print, but the contract's own two-sided book vouched for the quote: treated as LIVE (depthVouchedFresh
+    // already bounded the fetch to 30s and the spread to 2.5%). Never inherited from another strike or the chain.
+    const contractFreshness = q.lastTradeTime
+      ? tradeFreshnessOf(q.lastTradeTime, now, 1, mktStatus).freshness
+      : q.depthVouched === true ? "LIVE" : null;
     const hasIndependentVerification = Boolean(s.optionPriceVerification);
     const isContractLive = hasIndependentVerification
       ? q.contractPriceQuality === "CONTRACT_PRICE_LIVE" && q.ltpConsistent === true && contractFreshness === "LIVE"
-      : Boolean(q.lastTradeTime && contractFreshness === "LIVE");
+      : Boolean((q.lastTradeTime || q.depthVouched === true) && contractFreshness === "LIVE");
     let finalGrade = (!isChainAnalyticsUsable || !isContractLive || !greeksUsable || !ivUsable) ? "REJECT" : rawGrade;
     const gradeReasons: string[] = [];
     if (!isChainAnalyticsUsable) {
@@ -1042,6 +1048,7 @@ export function evaluateOptionsOpportunity(
       grade: finalGrade,
       gradeReasons,
       lastTradeTime: q.lastTradeTime ?? null,
+      depthVouched: q.depthVouched === true,
       quoteResponseTime: q.quoteResponseTime ?? null,
       depth: q.depth ?? null,
       independentQuoteLtp: q.independentQuoteLtp ?? null,
@@ -1263,6 +1270,8 @@ export function evaluateOptionsOpportunity(
               grade: finalSpreadGrade,
               gradeReasons: spreadGradeReasons,
               lastTradeTime: longQuote.lastTradeTime ?? null,
+              // A spread is only as vouched as its weaker leg.
+              depthVouched: longQuote.depthVouched === true && shortQuote.depthVouched === true,
               independentQuoteLtp: longQuote.independentQuoteLtp ?? null,
               ltpDiscrepancy: longQuote.ltpDiscrepancy ?? null,
               ltpConsistent: longQuote.ltpConsistent ?? null,

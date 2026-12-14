@@ -301,7 +301,7 @@ export default async function OpportunityJournalPage({ searchParams }: { searchP
                   <th className={`${TH} text-right`}>Created</th>
                   <th className={`${TH} text-right`}>Duplicates</th>
                   <th className={`${TH} text-right`} title="Cycles that made no Upstox call because the credential did not verify">Auth-skipped</th>
-                  <th className={`${TH} text-right`} title="Contracts rejected only because Upstox omitted lastTradeTime while depth was fresh">No LTT</th>
+                  <th className={`${TH} text-right`} title="Contracts with no exchange last-trade time that were accepted because their own two-sided book vouched for the quote">No LTT (vouched)</th>
                   <th className={`${TH} text-right`}>Errors</th>
                 </tr>
               </thead>
@@ -316,7 +316,7 @@ export default async function OpportunityJournalPage({ searchParams }: { searchP
                     <td className="px-2 py-2 text-right font-mono font-semibold text-emerald-400">{String(s.paperOpportunitiesCreated)}</td>
                     <td className="px-2 py-2 text-right font-mono text-zinc-300">{String(s.duplicateOpportunitiesSkipped)}</td>
                     <td className={`px-2 py-2 text-right font-mono ${(s.skippedUnverified ?? 0) > 0 ? "font-semibold text-amber-400" : "text-zinc-300"}`}>{String(s.skippedUnverified ?? 0)}</td>
-                    <td className={`px-2 py-2 text-right font-mono ${(s.rejectedMissingTradeTime ?? 0) > 0 ? "font-semibold text-amber-400" : "text-zinc-300"}`}>{String(s.rejectedMissingTradeTime ?? 0)}</td>
+                    <td className={`px-2 py-2 text-right font-mono ${(s.depthVouchedQuotes ?? 0) > 0 ? "font-semibold text-sky-400" : "text-zinc-300"}`}>{String(s.depthVouchedQuotes ?? 0)}</td>
                     <td className="px-2 py-2 text-right font-mono text-zinc-300">{String((s.sessionErrors ?? []).length)}</td>
                   </tr>
                 ))}

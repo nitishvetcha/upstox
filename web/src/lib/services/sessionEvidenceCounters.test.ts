@@ -1,6 +1,6 @@
-// The two session-audit counters added for Monday's live session: skippedUnverified (cycles that made no Upstox
-// call because the credential did not verify) and rejectedMissingTradeTime (contracts rejected only because
-// Upstox omitted lastTradeTime while depth was fresh).
+// The two session-audit counters: skippedUnverified (cycles that made no Upstox call because the credential did
+// not verify) and depthVouchedQuotes (contracts with no exchange lastTradeTime that were accepted anyway because
+// their own two-sided book vouched for the quote).
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -41,12 +41,12 @@ describe("session audit counters", () => {
     assert.deepEqual(r.sessionErrors, [], "a skipped cycle logs no per-call API errors");
   });
 
-  it("accumulates rejectedMissingTradeTime and leaves it at zero when nothing was rejected for that reason", () => {
-    const before = getSessionRecord(day)!.rejectedMissingTradeTime;
-    recordCollectionCycle(cycle({ rejected: 3, rejectedMissingTradeTime: 2 }), "CONNECTED", now);
-    assert.equal(getSessionRecord(day)!.rejectedMissingTradeTime, before + 2);
+  it("accumulates depthVouchedQuotes and leaves it alone when no quote needed vouching", () => {
+    const before = getSessionRecord(day)!.depthVouchedQuotes;
+    recordCollectionCycle(cycle({ rejected: 3, depthVouchedQuotes: 2 }), "CONNECTED", now);
+    assert.equal(getSessionRecord(day)!.depthVouchedQuotes, before + 2);
     recordCollectionCycle(cycle({ rejected: 1 }), "CONNECTED", now);
-    assert.equal(getSessionRecord(day)!.rejectedMissingTradeTime, before + 2, "an absent counter adds nothing");
+    assert.equal(getSessionRecord(day)!.depthVouchedQuotes, before + 2, "an absent counter adds nothing");
   });
 
   it("carries both counters through a monitoring cycle, which does not own them", () => {
@@ -54,6 +54,6 @@ describe("session audit counters", () => {
     recordMonitoringCycle({ checked: 0, updated: 0, closed: 0, errors: [] } as never, "CONNECTED", now);
     const r = getSessionRecord(day)!;
     assert.equal(r.skippedUnverified, b.skippedUnverified);
-    assert.equal(r.rejectedMissingTradeTime, b.rejectedMissingTradeTime);
+    assert.equal(r.depthVouchedQuotes, b.depthVouchedQuotes);
   });
 });

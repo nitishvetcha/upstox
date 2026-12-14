@@ -49,6 +49,9 @@ export interface Quote {
   instrumentKey?: string | null;
   /** Exchange trade time for this individual contract side (ISO string). Null when absent/unverified. */
   lastTradeTime?: string | null;
+  /** True when Upstox omitted lastTradeTime but the contract's own two-sided book vouched for the quote
+   *  (see depthVouchedFresh). Recorded so the substitution stays auditable; lastTradeTime is never faked. */
+  depthVouched?: boolean;
   /** Independently fetched contract LTP. It never replaces the chain LTP above. */
   independentQuoteLtp?: number | null;
   ltpDiscrepancy?: number | null;

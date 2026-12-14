@@ -51,8 +51,8 @@ export interface MarketSessionRecord {
   // Cycles that made no Upstox call because the credential did not verify. One line per cycle instead of 100+
   // identical API errors in sessionErrors.
   skippedUnverified: number;
-  // Contracts rejected only because Upstox omitted lastTradeTime while depth was fresh.
-  rejectedMissingTradeTime: number;
+  // Contracts with no lastTradeTime that were accepted on the strength of their own two-sided book.
+  depthVouchedQuotes: number;
   liveOpportunitiesGenerated: number;
   acceptedOpportunities: number;
   rejectedOpportunities: number;
@@ -138,7 +138,8 @@ export function recordCollectionCycle(
     collectionCycles: (existing?.collectionCycles ?? 0) + 1,
     monitoringCycles: existing?.monitoringCycles ?? 0,
     skippedUnverified: (existing?.skippedUnverified ?? 0) + (result.skippedUnverified ?? 0),
-    rejectedMissingTradeTime: (existing?.rejectedMissingTradeTime ?? 0) + (result.rejectedMissingTradeTime ?? 0),
+    // The old key is read as a fallback so a session file written before the rename keeps its count.
+    depthVouchedQuotes: (existing?.depthVouchedQuotes ?? (existing as { rejectedMissingTradeTime?: number } | null)?.rejectedMissingTradeTime ?? 0) + (result.depthVouchedQuotes ?? 0),
     liveOpportunitiesGenerated: (existing?.liveOpportunitiesGenerated ?? 0) + result.generated,
     acceptedOpportunities: (existing?.acceptedOpportunities ?? 0) + result.accepted,
     rejectedOpportunities: (existing?.rejectedOpportunities ?? 0) + result.rejected,
@@ -187,7 +188,7 @@ export function recordMonitoringCycle(
     acceptedOpportunities: existing?.acceptedOpportunities ?? 0,
     rejectedOpportunities: existing?.rejectedOpportunities ?? 0,
     skippedUnverified: existing?.skippedUnverified ?? 0,
-    rejectedMissingTradeTime: existing?.rejectedMissingTradeTime ?? 0,
+    depthVouchedQuotes: existing?.depthVouchedQuotes ?? 0,
     paperOpportunitiesCreated: existing?.paperOpportunitiesCreated ?? 0,
     duplicateOpportunitiesSkipped: existing?.duplicateOpportunitiesSkipped ?? 0,
     niftyCount: existing?.niftyCount ?? 0,

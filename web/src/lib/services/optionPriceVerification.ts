@@ -3,6 +3,7 @@ import { tradeFreshnessOf, commodityMarketStatus, marketStatus } from "../time.t
 import { isCommodityId } from "./instrumentRegistry.ts";
 import { bs } from "./mock.ts";
 import { candidateWindow, CANDIDATE_MAX_STRIKES_ATM } from "./optionCandidateWindow.ts";
+import { midSpreadPct } from "./executionFilters.ts";
 
 export const OPTION_QUOTE_BATCH_SIZE = 500;
 export const OPTION_LTP_CONSISTENCY_THRESHOLD_PCT = 0.02;
@@ -31,6 +32,46 @@ export const OPTION_MODEL_DIVIDEND_YIELD = 0;
  * These outputs are INDEPENDENTLY_DERIVED, never exchange-verified. Invalid inputs,
  * expired contracts and non-convergent prices leave IV/Greeks unavailable.
  */
+
+// Observed live on 2026-12-14: Upstox omits last_trade_time on option contracts that are plainly trading, which
+// failed them closed and silenced valid Exec-V1 setups. A genuine two-sided book with a positive LTP and a tight
+// spread is independent evidence the contract is live, so the REST fetch time stands in for the missing print.
+export const DEPTH_VOUCH_MAX_SPREAD_PCT = 2.5;
+export const DEPTH_VOUCH_MAX_FETCH_AGE_MS = 30_000;
+export const DEPTH_VOUCH_MAX_FUTURE_SKEW_MS = 2_000;
+
+export interface DepthVouchInput {
+  ltp: number | null | undefined;
+  bid: number | null | undefined;
+  ask: number | null | undefined;
+  lastTradeTime: string | null | undefined;
+  quoteResponseTime: string | null | undefined;
+}
+
+/**
+ * True when a contract quote carrying NO exchange last-trade time may still be treated as live, because its own
+ * order book vouches for it. Every one of these must hold, so the gate still fails closed:
+ *   - no last-trade time at all (a real print is present -> this path does not apply, use the print)
+ *   - a positive LTP
+ *   - a genuine two-sided book, best bid and best ask both above zero and not crossed (midSpreadPct returns null
+ *     otherwise, which is the zero-bid/zero-ask rejection)
+ *   - a spread inside DEPTH_VOUCH_MAX_SPREAD_PCT of mid
+ *   - a REST fetch timestamp no older than DEPTH_VOUCH_MAX_FETCH_AGE_MS and not in the future
+ *
+ * shortcut: the fetch time bounds how old the SNAPSHOT is, not how long ago the contract last traded. A contract
+ * that stopped trading minutes ago but still shows a tight quoted book passes this gate. Upgrade to the
+ * WebSocket per-contract ltpc.ltt (see optionContractLTT.ts) when that feed is enabled.
+ */
+export function depthVouchedFresh(q: DepthVouchInput, now: Date): boolean {
+  if (q.lastTradeTime) return false;
+  if (!(typeof q.ltp === "number" && q.ltp > 0)) return false;
+  const spread = midSpreadPct(q.bid, q.ask);
+  if (spread === null || spread * 100 > DEPTH_VOUCH_MAX_SPREAD_PCT) return false;
+  const fetched = q.quoteResponseTime ? Date.parse(q.quoteResponseTime) : NaN;
+  if (!Number.isFinite(fetched)) return false;
+  const age = now.getTime() - fetched;
+  return age >= -DEPTH_VOUCH_MAX_FUTURE_SKEW_MS && age <= DEPTH_VOUCH_MAX_FETCH_AGE_MS;
+}
 
 export type ContractPriceQuality =
   | "CONTRACT_PRICE_LIVE"
@@ -157,7 +198,9 @@ function verifyQuote(
   const rawLtt = Number(raw.last_trade_time);
   const lastTradeTime = Number.isFinite(rawLtt) && rawLtt > 0 ? new Date(rawLtt).toISOString() : null;
   const quoteResponseTime = now.toISOString();
-  if (quoteLtp === null || !lastTradeTime) return {
+  // A quote with no print but a live, tight, two-sided book is priced from the book instead of failing closed.
+  const depthVouched = depthVouchedFresh({ ltp: quoteLtp, bid, ask, lastTradeTime, quoteResponseTime }, now);
+  if (quoteLtp === null || (!lastTradeTime && !depthVouched)) return {
     ...q,
     bid: bid ?? q.bid,
     ask: ask ?? q.ask,
@@ -166,6 +209,7 @@ function verifyQuote(
     chgOi: oiAnalyticsAvailable ? oi - previousOi : null,
     volume: volume ?? q.volume,
     lastTradeTime,
+    depthVouched: false,
     independentQuoteLtp: quoteLtp,
     ltpDiscrepancy: null,
     ltpConsistent: null,
@@ -180,14 +224,14 @@ function verifyQuote(
 
   const isComm = index && isCommodityId(index);
   const mktStatus = isComm ? commodityMarketStatus(now) : marketStatus(now);
-  const freshness = tradeFreshnessOf(lastTradeTime, now, 1, mktStatus);
+  const freshness = lastTradeTime ? tradeFreshnessOf(lastTradeTime, now, 1, mktStatus).freshness : "LIVE";
   const discrepancy = Math.abs(q.ltp - quoteLtp);
   const consistent = optionPricesConsistent(q.ltp, quoteLtp);
   const quality: ContractPriceQuality = !consistent
     ? "CONTRACT_PRICE_MISMATCH"
-    : freshness.freshness === "LIVE"
+    : freshness === "LIVE"
       ? "CONTRACT_PRICE_LIVE"
-      : freshness.freshness === "AGING"
+      : freshness === "AGING"
         ? "CONTRACT_PRICE_AGING"
         : "CONTRACT_PRICE_STALE";
   const years = yearsToExpiry(expiry, now);
@@ -208,6 +252,7 @@ function verifyQuote(
     theta: model === null ? q.theta ?? null : (type === "CE" ? model.callTheta : model.putTheta),
     vega: model?.vega ?? q.vega ?? null,
     lastTradeTime,
+    depthVouched,
     independentQuoteLtp: quoteLtp,
     ltpDiscrepancy: discrepancy,
     ltpConsistent: consistent,

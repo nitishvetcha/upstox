@@ -87,7 +87,9 @@ describe("Options completion — Full Quotes V3 canonical reconstruction", () =>
     }), 7, EXPIRY);
     assert.equal(result.summary.chainAnalytics, "CHAIN_ANALYTICS_VERIFIED_BOUNDED");
     assert.equal(result.rows[1].call.contractPriceQuality, "CONTRACT_PRICE_STALE");
-    assert.equal(result.rows[1].put.contractPriceQuality, "CONTRACT_PRICE_UNAVAILABLE");
+    // No print on the put, but its live two-sided book (0.2% spread, fetched now) vouches it.
+    assert.equal(result.rows[1].put.depthVouched, true);
+    assert.equal(result.rows[1].put.contractPriceQuality, "CONTRACT_PRICE_LIVE");
     assert.equal(result.rows[1].put.chgOi, 20);
     assert.equal(result.rows[1].put.analyticsProvenance, "UPSTOX_FULL_QUOTES_V3_BOUNDED_REST_SNAPSHOT");
   });
