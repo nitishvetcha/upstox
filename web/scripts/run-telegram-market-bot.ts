@@ -20,6 +20,7 @@ import { tickBotDepthHealth } from "../src/lib/services/botDepthHealthWriter.ts"
 import { runPreMarketDigestLive } from "../src/lib/services/preMarketDigestLive.ts";
 import { runStockDigestLive } from "../src/lib/services/stockDigestLive.ts";
 import { runManualExitReminderLive } from "../src/lib/services/manualExitReminderLive.ts";
+import { ACTIVE_FILTER_VERSION } from "../src/lib/services/executionFilters.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -105,6 +106,7 @@ async function main() {
   console.log(`[BOT-RUNNER] Notifications Enabled: ${cfg.enabled}`);
   console.log(`[BOT-RUNNER] Target Chat IDs: ${cfg.telegramChatId || "(none)"}`);
   console.log(`[BOT-RUNNER] Minimum Alert Grade: ${cfg.minGrade}`);
+  console.log(`[BOT-RUNNER] Startup: EXEC_FILTER_VERSION=${ACTIVE_FILTER_VERSION} | NOTIFICATION_MIN_GRADE=${cfg.minGrade} | collector=scheduled slots 09:35, 09:45, every 30m to 15:15 IST (Mon-Fri), schedule tick every 20s`);
   console.log("[BOT-RUNNER] Schedule: 09:35 IST, 09:45 IST, and every 30m until 15:15 IST (Mon–Fri).");
   console.log("[BOT-RUNNER] Starting autonomous poll & schedule loop...\n");
 
