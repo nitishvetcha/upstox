@@ -15,6 +15,11 @@ import { UPSTOX_API_BASE } from "./upstoxEndpoints.ts";
 // name the plan for this table: verify the figure on the account.
 export const MAX_SUBSCRIBED_KEYS = 2000;
 const CAP_LOG_INTERVAL_MS = 30 * 60_000;
+// Live mode (MARKET_DATA_PROVIDER=upstox) retries a failed feed on this ladder, then every 60s, until the socket authorizes.
+export const FEED_RETRY_LADDER_MS = [5_000, 15_000, 30_000, 60_000];
+const FEED_DIAG_WINDOW_MS = 60_000;
+// Live mode never substitutes simulated prices: a feed failure is retried, not simulated.
+const upstoxMode = (): boolean => process.env.MARKET_DATA_PROVIDER === "upstox";
 
 // One quote-manager input per feed with a last price. The frame's currentTs travels with the feed so the depth gate can age the book.
 export function tickInputsOf(normalised: { currentTs: number | null; feeds: NormalisedFeed[] }): Parameters<typeof quoteManager.ingestTick>[0][] {
@@ -60,6 +65,8 @@ export class UpstoxStreamClient {
   private refusedKeys = 0; // option keys refused by the cap today
   private capLoggedAtMs: number | null = null; // last SUBSCRIPTION_CAP_REACHED line
   private debugFirstFrameLogged = false; // UPSTOX_WS_DEBUG=1: one first-frame line per connection
+  private feedRetryAttempts = 0; // position on FEED_RETRY_LADDER_MS; reset when a socket opens
+  private diag = { frames: 0, ticks: 0, ticksWithBook: 0, decodeErrors: 0, lastDecodeError: "", windowStartMs: 0 };
   private subscribedInstruments: Set<string> = new Set([
     "NSE_INDEX|Nifty 50",
     "NSE_INDEX|Nifty Bank",
@@ -163,6 +170,8 @@ export class UpstoxStreamClient {
     if (token) {
       this.scheduleFastQuotePoll();
       await this.connectRealFeed(token);
+    } else if (upstoxMode()) {
+      this.scheduleFeedRetry("no Upstox access token");
     } else {
       this.startSimulationFeed();
     }
@@ -210,6 +219,7 @@ export class UpstoxStreamClient {
       ws.onopen = () => {
         this.status = "CONNECTED";
         this.debugFirstFrameLogged = false;
+        this.feedRetryAttempts = 0;
         this.sendSubscriptionFrame();
       };
 
@@ -233,18 +243,22 @@ export class UpstoxStreamClient {
         this.status = "DISCONNECTED";
         this.ws = null;
         if (this.options.autoReconnect) {
-          this.scheduleReconnect();
+          if (upstoxMode()) this.scheduleFeedRetry("feed socket closed");
+          else this.scheduleReconnect();
         }
       };
 
       return true;
-    } catch {
+    } catch (err) {
       this.status = "ERROR";
-      if (process.env.MARKET_DATA_PROVIDER !== "upstox") {
-        // Fallback to simulation feed in offline/dev mode only (never inject mock prices in live upstox mode)
-        this.startSimulationFeed();
-      } else {
+      if (upstoxMode()) {
+        // Live mode: keep the REST quote poll running and retry the socket. Never simulate.
+        const reason = err instanceof Error ? err.message : String(err);
         this.scheduleFastQuotePoll();
+        this.scheduleFeedRetry(reason);
+      } else {
+        // Fallback to simulation feed in offline/dev mode only
+        this.startSimulationFeed();
       }
       return false;
     }
@@ -282,20 +296,60 @@ export class UpstoxStreamClient {
    * Decodes incoming binary Protobuf feed frame and ingests into StreamingQuoteManager.
    */
   public handleBinaryMessage(bytes: Uint8Array): void {
+    let inputs: ReturnType<typeof tickInputsOf>;
     try {
-      const decoded = decodeFeedResponse(bytes);
-      const normalised = normaliseFeeds(decoded);
-      const inputs = tickInputsOf(normalised);
-      if (process.env.UPSTOX_WS_DEBUG === "1" && !this.debugFirstFrameLogged) {
-        this.debugFirstFrameLogged = true;
-        const withBook = inputs.filter((i) => i.bid != null && i.ask != null && i.feedTs != null).length;
-        console.log(`WS_FIRST_FRAME bytes=${bytes.length} ticks=${inputs.length} withBookAndFeedTs=${withBook}`);
-      }
-      for (const input of inputs) quoteManager.ingestTick(input);
-      this.status = "STREAMING";
-    } catch {
-      // Handle quarantine / decode error gracefully
+      inputs = tickInputsOf(normaliseFeeds(decodeFeedResponse(bytes)));
+    } catch (err) {
+      // A frame that does not decode is dropped, but counted and reported so a schema or feed change is visible.
+      this.noteFrame(0, 0, err instanceof Error ? err.message : String(err));
+      return;
     }
+    const withBook = inputs.filter((i) => i.bid != null && i.ask != null && i.feedTs != null).length;
+    if (process.env.UPSTOX_WS_DEBUG === "1" && !this.debugFirstFrameLogged) {
+      this.debugFirstFrameLogged = true;
+      console.log(`WS_FIRST_FRAME bytes=${bytes.length} ticks=${inputs.length} withBookAndFeedTs=${withBook}`);
+    }
+    try {
+      for (const input of inputs) quoteManager.ingestTick(input);
+    } catch (err) {
+      this.noteFrame(0, 0, `ingest: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    this.status = "STREAMING";
+    this.noteFrame(inputs.length, withBook);
+  }
+
+  // One FEED_DIAG line per window: frames, ticks, ticks that carried a book, and the last decode error.
+  // ticks > 0 with ticksWithBook = 0 means the feed is delivering prices but no depth.
+  private noteFrame(ticks: number, withBook: number, decodeError?: string): void {
+    const d = this.diag;
+    const now = Date.now();
+    if (d.windowStartMs === 0) d.windowStartMs = now;
+    d.frames++;
+    d.ticks += ticks;
+    d.ticksWithBook += withBook;
+    if (decodeError) {
+      d.decodeErrors++;
+      d.lastDecodeError = decodeError;
+    }
+    if (now - d.windowStartMs < FEED_DIAG_WINDOW_MS) return;
+    const errorPart = d.lastDecodeError ? ` lastDecodeError="${d.lastDecodeError}"` : "";
+    console.log(`FEED_DIAG window=${Math.round((now - d.windowStartMs) / 1000)}s frames=${d.frames} ticks=${d.ticks} ticksWithBook=${d.ticksWithBook} decodeErrors=${d.decodeErrors} status=${this.status}${errorPart}`);
+    this.diag = { frames: 0, ticks: 0, ticksWithBook: 0, decodeErrors: 0, lastDecodeError: "", windowStartMs: now };
+  }
+
+  // Live mode only: retry the authorized socket on FEED_RETRY_LADDER_MS (5s, 15s, 30s, then 60s). Never simulates.
+  private scheduleFeedRetry(reason: string): void {
+    if (this.stopped || this.reconnectTimer) return;
+    const step = Math.min(this.feedRetryAttempts, FEED_RETRY_LADDER_MS.length - 1);
+    const delayMs = FEED_RETRY_LADDER_MS[step];
+    this.feedRetryAttempts++;
+    console.warn(`[UPSTOX-STREAM] ${reason}; retry ${this.feedRetryAttempts} in ${delayMs / 1000}s`);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      void this.ensureStarted();
+    }, delayMs);
+    this.reconnectTimer.unref?.();
   }
 
   /**
