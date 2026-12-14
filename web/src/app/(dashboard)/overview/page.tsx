@@ -4,6 +4,8 @@ import { PROVISIONAL_PRIME_NOTE } from "@/lib/recommendations/candidates";
 import { PositionalSwingCard } from "@/components/PositionalSwingCard";
 import { readPositionalSnapshot } from "@/lib/services/positionalSwingStore";
 import { istToday } from "@/lib/time";
+import { TradeReadinessBanner } from "@/components/TradeReadinessBanner";
+import { bannerServerInputs, dailyLossCapHitNow, eligibleQuoteAgeNow } from "@/lib/services/readinessInputs";
 
 export const dynamic = "force-dynamic";
 
@@ -16,8 +18,10 @@ export default async function OverviewPage() {
   const completed = s.readiness?.completedTrades ?? null;
   const positional = readPositionalSnapshot();
 
+  const banner = await bannerServerInputs(now);
   return (
     <div className="space-y-6">
+      <TradeReadinessBanner {...banner} dailyLossCapHit={dailyLossCapHitNow(now)} worstQuoteAgeSeconds={await eligibleQuoteAgeNow(now)} />
       <header className="flex flex-wrap items-baseline justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">Lanes &amp; Readiness</h1>
         <p className="text-sm text-zinc-400">

@@ -49,6 +49,9 @@ import { rationaleLine } from "@/lib/recommendations/rationale";
 import { getTradingViewChartUrl } from "@/lib/tradingView";
 import { ExternalLink, BarChart3 } from "lucide-react";
 import { numText, signedText } from "@/lib/displayNumbers";
+import { STALE_QUOTE_MAX_AGE_SECONDS } from "@/lib/tradeReadiness";
+import { TradeReadinessBanner } from "@/components/TradeReadinessBanner";
+import { bannerServerInputs, dailyLossCapHitNow } from "@/lib/services/readinessInputs";
 // ── Decision funnel: real engine counts only. Rejections are reported as one total; the engines do not split them into data-quality, strategy and risk categories. ──
 
 interface StockScanCounts {
@@ -219,9 +222,17 @@ interface BestDisplay {
   dataAgeSeconds: number | null;
   invalidation: string;
   executablePrice: string;
+  // Only a live option quote no older than STALE_QUOTE_MAX_AGE_SECONDS may be called "Best available now".
+  liveExecutable: boolean;
 }
 
-function BestAvailableNow({ candidates }: { candidates: RecommendationCandidate<BestDisplay>[] }) {
+function BestAvailableNow({ candidates: all }: { candidates: RecommendationCandidate<BestDisplay>[] }) {
+  // Stale, unpriced or stock-lane candidates stay on the page but are never picked as the best.
+  const candidates = all.filter((c) => c.item.liveExecutable);
+  const excluded = all.length - candidates.length;
+  const excludedNote = excluded > 0
+    ? `${excluded} candidate(s) excluded from this pick: stale over ${STALE_QUOTE_MAX_AGE_SECONDS}s, no live option quote, or stock lane (not index-executable).`
+    : null;
   const best = selectBestRecommendation(candidates);
   if (best.status === "NO_TRADE") {
     return (
@@ -230,6 +241,7 @@ function BestAvailableNow({ candidates }: { candidates: RecommendationCandidate<
         <div className="mt-2 text-2xl font-bold text-amber-200">NO TRADE</div>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-amber-100/80">{best.reason}</p>
         <p className="mt-3 text-xs text-zinc-400">{best.watchOnlyCount} candidate(s) retained for monitoring only.</p>
+        {excludedNote && <p className="mt-1 text-xs text-zinc-500">{excludedNote}</p>}
       </section>
     );
   }
@@ -257,6 +269,7 @@ function BestAvailableNow({ candidates }: { candidates: RecommendationCandidate<
         <Cell label="Data age" value={age} tone={item.dataAgeSeconds != null && item.dataAgeSeconds <= 60 ? "text-emerald-300" : "text-amber-300"} />
       </div>
       <p className="mt-4 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-sm text-zinc-300"><span className="font-semibold text-zinc-100">Invalidation:</span> {item.invalidation}</p>
+      {excludedNote && <p className="mt-2 text-xs text-zinc-500">{excludedNote}</p>}
       <details className="mt-3 text-xs text-zinc-500">
         <summary className="cursor-pointer hover:text-zinc-300">How this is chosen</summary>
         <p className="mt-1">Selection is grade-first across active engines. Grade C and REJECT are never promoted. No order is placed.</p>
@@ -1412,6 +1425,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   const recommendationCandidates: RecommendationCandidate<BestDisplay>[] = [
     ...indexOptions.flatMap((result) => result.topOpportunities.map((item) => { // primary only
       const tradeAt = item.lastTradeTime ? Date.parse(item.lastTradeTime) : NaN;
+      const dataAge = Number.isFinite(tradeAt) ? Math.max(0, (now.getTime() - tradeAt) / 1000) : null;
       return {
         engine: "OPTIONS" as const,
         grade: item.grade,
@@ -1424,7 +1438,8 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           entry: item.entry, stop: item.stop, target1: item.target1, target2: item.target2,
           grossRr: item.rr,
           netRr: item.estimatedValues?.netRewardToRisk ?? null,
-          dataAgeSeconds: Number.isFinite(tradeAt) ? Math.max(0, (now.getTime() - tradeAt) / 1000) : null,
+          dataAgeSeconds: dataAge,
+          liveExecutable: item.liveLtp != null && dataAge !== null && dataAge <= STALE_QUOTE_MAX_AGE_SECONDS,
           invalidation: item.invalidation,
           executablePrice: item.liveLtp != null
             ? `${fmt(item.liveLtp)} live${item.executablePricing ? ` · exec ${fmt(item.executablePricing.entryPrice)}` : ""}`
@@ -1442,6 +1457,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
         entry: item.entry, stop: item.stop, target1: item.target1, target2: item.target2,
         grossRr: item.rr, netRr: null, dataAgeSeconds: item.dataAgeSeconds ?? null,
         invalidation: item.invalidation,
+        liveExecutable: false,
         executablePrice: "Unavailable — use live bid/ask before manual entry",
       },
     })),
@@ -1489,6 +1505,13 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
 
       <SafetyNotice />
 
+      <TradeReadinessBanner
+        {...(await bannerServerInputs(now))}
+        dailyLossCapHit={dailyLossCapHitNow(now)}
+        worstQuoteAgeSeconds={recommendationCandidates
+          .filter((c) => c.item.liveExecutable && c.item.dataAgeSeconds !== null)
+          .reduce<number | null>((worst, c) => Math.max(worst ?? 0, c.item.dataAgeSeconds ?? 0), null)}
+      />
       <BestAvailableNow candidates={recommendationCandidates} />
 
       <EngineGovernanceBanner />

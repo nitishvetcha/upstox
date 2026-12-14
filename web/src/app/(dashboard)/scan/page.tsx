@@ -10,7 +10,10 @@ import { loadLiveCandidates, withLiveQuote } from "@/lib/recommendations/liveCan
 import { getPaperTradingEngine } from "@/lib/services/paperStore";
 import { dailyRiskWithManual } from "@/lib/execution/guardState";
 import { getAccessToken } from "@/lib/services/upstoxAuth";
-import { fetchOptionLtps } from "@/lib/services/liveOptionLtp";
+import { fetchOptionLtps, type LtpFetchResult } from "@/lib/services/liveOptionLtp";
+import { TradeReadinessBanner } from "@/components/TradeReadinessBanner";
+import { bannerServerInputs, worstEligibleQuoteAge } from "@/lib/services/readinessInputs";
+import { boundedAwait } from "@/lib/boundedAwait";
 
 export const dynamic = "force-dynamic";
 
@@ -21,9 +24,15 @@ export default async function RecommendationsPage({ searchParams }: { searchPara
   const now = new Date();
   // Fresh option LTPs for the candidates, one batched read. No session or a failed read leaves liveLtp null: the card waits.
   const rows = loadLiveCandidates(now);
-  const token = await getAccessToken().catch(() => null);
   const keys = rows.flatMap((c) => (c.instrumentKey ? [c.instrumentKey] : []));
-  const live = token && keys.length ? await fetchOptionLtps(token, keys) : { quotes: new Map(), error: token ? null : "Live LTP unavailable: no connected Upstox session" };
+  // Bounded: the page used to wait on the token read and the LTP batch with no limit, which kept the loading
+  // skeleton on screen after the market closed. Past the bound, the table renders and the quote shows as waiting.
+  const token = keys.length ? await boundedAwait(getAccessToken().catch(() => null), 2_500, null) : null;
+  const live: LtpFetchResult = keys.length === 0
+    ? { quotes: new Map(), error: null }
+    : token
+      ? await boundedAwait(fetchOptionLtps(token, keys), 4_500, { quotes: new Map(), error: "Live quote read timed out" })
+      : { quotes: new Map(), error: "Live LTP unavailable: no connected Upstox session" };
   const at = new Date().toISOString();
   const all = rows.map((c) => toGraded(withLiveQuote(c, live.quotes, at)));
   const lockedOut = dailyRiskWithManual(getPaperTradingEngine().getTrades(), now)?.lockedOut ?? null;
@@ -38,9 +47,12 @@ export default async function RecommendationsPage({ searchParams }: { searchPara
 
   return (
     <div className="space-y-6">
-      <div className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-        Source: paper_opportunities (exec-v1.2, today IST). Entry telemetry fills in when exec-v1.2 Commit 3g lands; until then every row is Rejected (MISSING_TELEMETRY).
-      </div>
+      <TradeReadinessBanner
+        {...(await bannerServerInputs(now))}
+        dailyLossCapHit={Boolean(lockedOut)}
+        worstQuoteAgeSeconds={worstEligibleQuoteAge(shown, new Date())}
+      />
+      <p className="text-xs text-zinc-500">Source: paper_opportunities (exec-v1.2, today IST).</p>
 
       <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">Live Scan</h1>
 
