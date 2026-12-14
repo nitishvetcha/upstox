@@ -1,7 +1,7 @@
 // The one short-lived server-side cache for Upstox data (quotes, chains, candles, futures, news).
 // Kept on globalThis: Next can load modules once per route bundle, and every route must share one cache.
 // Bounded: expired entries are pruned, and the least recently used entries are evicted above MAX_ENTRIES.
-type Entry = { expires: number; value: Promise<unknown> };
+type Entry = { expires: number; value: Promise<unknown>; pinned: boolean };
 const g = globalThis as typeof globalThis & { __upstoxCache?: Map<string, Entry> };
 const cache = (g.__upstoxCache ??= new Map<string, Entry>());
 
@@ -18,13 +18,16 @@ export function upstoxCacheSize() {
 
 function enforceBounds(now: number) {
   for (const [key, entry] of cache) if (entry.expires <= now) cache.delete(key);
-  for (const key of cache.keys()) {
+  // Pinned entries are exempt from LRU eviction (expiry above still removes them). Only a few are ever pinned.
+  for (const [key, entry] of cache) {
     if (cache.size <= MAX_ENTRIES) break;
-    cache.delete(key);
+    if (!entry.pinned) cache.delete(key);
   }
 }
 
-export function cached<T>(key: string, ttl: number, load: () => Promise<T>): Promise<T> {
+// pinned: keep this entry through LRU eviction until it expires, so a burst of other keys cannot push out a
+// lookup that the rest of the boot depends on (for example the day's option contracts).
+export function cached<T>(key: string, ttl: number, load: () => Promise<T>, options: { pinned?: boolean } = {}): Promise<T> {
   const now = Date.now();
   const hit = cache.get(key);
   if (hit && hit.expires > now) {
@@ -34,7 +37,7 @@ export function cached<T>(key: string, ttl: number, load: () => Promise<T>): Pro
   }
   if (hit) cache.delete(key);
   const value = load(); // the promise is cached, so concurrent callers share one request
-  cache.set(key, { expires: now + ttl, value });
+  cache.set(key, { expires: now + ttl, value, pinned: options.pinned === true });
   value.catch(() => cache.get(key)?.value === value && cache.delete(key)); // never cache failures
   enforceBounds(now);
   return value;

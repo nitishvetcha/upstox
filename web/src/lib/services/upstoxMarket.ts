@@ -66,6 +66,19 @@ export function reasonFor(status: number, errorCode: string | null): FallbackRea
   return "UPSTOX_API_ERROR";
 }
 
+// The day's option contracts. A malformed 200 during the boot burst gets one retry after 1.5s. shortcut: a fixed single
+// retry, not a backoff, because the burst clears in seconds; upgrade if malformed responses persist after boot.
+export async function fetchOptionContracts(token: string, underlyingKey: string, index: UnderlyingId | string): Promise<unknown> {
+  const params = { instrument_key: underlyingKey };
+  try {
+    return await get(token, "/v2/option/contract", params, { index });
+  } catch (e) {
+    if (!(e instanceof UpstoxError) || e.reason !== "UPSTOX_BAD_RESPONSE") throw e;
+    await new Promise((r) => setTimeout(r, 1_500));
+    return get(token, "/v2/option/contract", params, { index });
+  }
+}
+
 export async function get(
   token: string,
   endpoint: string,
@@ -98,14 +111,19 @@ export async function get(
         await new Promise((r) => setTimeout(r, (attempt + 1) * 500 + Math.floor(Math.random() * 400)));
         continue;
       }
-      const body = await res.json().catch(() => null);
+      const text = await res.text().catch(() => "");
+      let body: { status?: string; data?: unknown; errors?: { message?: string; errorCode?: string }[] } | null = null;
+      try { body = text ? JSON.parse(text) : null; } catch { body = null; }
       if (!res.ok) {
         const msg = body?.errors?.[0]?.message ?? `HTTP ${status}`;
         const code = typeof body?.errors?.[0]?.errorCode === "string" ? body.errors[0].errorCode : null;
         errorCode = code;
         throw new UpstoxError(reasonFor(status, code), msg, status);
       }
-      if (!body || body.status !== "success" || body.data == null) throw new UpstoxError("UPSTOX_BAD_RESPONSE", "malformed response", status);
+      if (!body || body.status !== "success" || body.data == null) {
+        // The prefix shows what came back without logging a whole payload.
+        throw new UpstoxError("UPSTOX_BAD_RESPONSE", `malformed response: ${text.slice(0, 200)}`, status);
+      }
       log(status, true);
       return body.data as unknown;
     } catch (e) {
@@ -631,10 +649,10 @@ export function upstoxProvider(token: string, now = () => new Date()): MarketDat
     if (!inst) throw new UpstoxError("UPSTOX_INVALID_INSTRUMENT", `Unknown underlying: ${index}`);
     const { symbol, underlyingKey } = inst;
     const all = await cached(`contracts:${symbol}:${istToday(now())}`, TTL_MS.expiries, async () => {
-      const raw = await get(token, "/v2/option/contract", { instrument_key: underlyingKey }, { index });
+      const raw = await fetchOptionContracts(token, underlyingKey, index);
       const norm = normalizeOptionContracts(raw);
       return { ...norm, source: live() };
-    });
+    }, { pinned: true });
     return { expiries: validExpiries(all.expiries, now()), lotSize: all.lotSize, contracts: all.contracts, source: all.source };
   };
 
