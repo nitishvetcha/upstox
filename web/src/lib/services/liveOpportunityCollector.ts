@@ -162,6 +162,26 @@ function isMultiLegCandidate(c: ContractOpportunity): boolean {
   );
 }
 
+// Why a contract's price is not verified for entry, or null when it is. A contract with no print is accepted only when its
+// own book vouched for it; a print outside the freshness window is refused, and its age goes in the message.
+export function contractFreshnessRefusal(c: ContractOpportunity, now: Date, mktStat: string): { code: string; detail: string } | null {
+  if (!c.lastTradeTime) {
+    return c.depthVouched === true ? null : { code: "STALE_CONTRACT_NO_PRINT", detail: "no exchange print and no vouching book" };
+  }
+  if (tradeFreshnessOf(c.lastTradeTime, now, 1, mktStat as never).freshness === "LIVE") return null;
+  const ageMin = Math.round((now.getTime() - Date.parse(c.lastTradeTime)) / 60_000);
+  return { code: "STALE_CONTRACT_OLD_PRINT", detail: `last print ${ageMin} min old` };
+}
+
+// One line for the bot log per scan: total refusals/errors, distinct messages, and the five most frequent.
+export function summarizeCollectErrors(errors: string[]): string | null {
+  if (!errors.length) return null;
+  const counts = new Map<string, number>();
+  for (const e of errors) counts.set(e, (counts.get(e) ?? 0) + 1);
+  const top = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([m, n]) => `${n}x ${m.slice(0, 120)}`);
+  return `${errors.length} total, ${counts.size} distinct | ${top.join(" | ")}`;
+}
+
 // Candidate-time depth stamp from the live book the paper engine's gate reads (the same quoteManager). Subscribes the
 // legs first, so a key first seen this scan has no book yet and stamps null until a later scan sees it.
 export function candidateDepthStamp(keys: Array<string | null | undefined>, now: Date): EntryDepthStamp {
@@ -558,12 +578,12 @@ export async function runLiveOpportunityCollection(
           // No print, but the contract's own two-sided book vouched for the quote (positive LTP, spread within
           // 2.5% of mid, fetch under 30s): accepted and counted, instead of failing closed and silencing a valid
           // setup. Counting it keeps the substitution visible in the session audit log.
-          if (!c.lastTradeTime && c.depthVouched === true) {
-            result.depthVouchedQuotes = (result.depthVouchedQuotes ?? 0) + 1;
-          } else if (!c.lastTradeTime || tradeFreshnessOf(c.lastTradeTime, now, 1, mktStat as never).freshness !== "LIVE") {
-            rejectCandidate("STALE_CONTRACT_QUOTE", `${label} ${c.strike}${c.optionType}: unverified contract quote freshness`);
+          const refusal = contractFreshnessRefusal(c, now, mktStat);
+          if (refusal) {
+            rejectCandidate(refusal.code, `${label} ${c.strike}${c.optionType}: unverified contract quote freshness (${refusal.detail})`);
             continue;
           }
+          if (!c.lastTradeTime) result.depthVouchedQuotes = (result.depthVouchedQuotes ?? 0) + 1;
         }
         result.accepted++;
         let paper: PaperOpportunity;

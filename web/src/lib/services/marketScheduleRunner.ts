@@ -5,7 +5,7 @@
 // - Every 30 minutes thereafter: 10:15, 10:45, 11:15, 11:45, 12:15, 12:45, 13:15, 13:45, 14:15, 14:45, 15:15
 // - Strictly ends at 15:15 IST with final square-off review.
 
-import { runLiveOpportunityCollection } from "./liveOpportunityCollector.ts";
+import { runLiveOpportunityCollection, summarizeCollectErrors } from "./liveOpportunityCollector.ts";
 import { getSnapshot } from "./market.ts";
 import { evaluateVerifiedOptions } from "./optionLegGuard.ts";
 import { scanStocks } from "../engine/stockOpportunityEngine.ts";
@@ -199,6 +199,8 @@ export class MarketScheduleRunner {
         totalGenerated += run.generated;
         totalCreated += run.created;
         if (run.created > 0) requestImmediateCheckpoint();
+        const errorSummary = summarizeCollectErrors(run.errors);
+        if (errorSummary) console.log(`[BOT-RUNNER] Collect errors (${label}): ${errorSummary}`);
         errors.push(...run.errors);
       } catch (e) {
         errors.push((e as Error).message);
