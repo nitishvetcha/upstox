@@ -11,6 +11,7 @@ import {
   layer2,
   layer3,
   OiRing,
+  priorSessionSeed,
   runConfluenceCycle,
   usesNextExpiry,
   HEAVYWEIGHTS,
@@ -401,5 +402,31 @@ describe("runConfluenceCycle", () => {
 
   it("skips an entry at or below Rs 30", () => {
     assert.deepEqual(runConfluenceCycle(input({ front: snapshot("2026-12-22", { ceAsk: 30 }) }).in), { kind: "NONE", reason: "PREMIUM_AT_OR_BELOW_30" });
+  });
+});
+
+describe("priorSessionSeed: the 09:20 volume baseline", () => {
+  const dayBar = (day: string, min: number, volume: number, close = 97): Candle => ({
+    timestamp: `${day}T${pad(Math.floor(min / 60))}:${pad(min % 60)}:00+05:30`, open: close, high: close + 1, low: close - 1, close, volume,
+  });
+  const priorDay = Array.from({ length: 75 }, (_, k) => dayBar("2026-12-14", hm(9, 15) + 5 * k, 1000));
+
+  it("takes the last 10 bars of the last prior session, never today's or an older day's", () => {
+    const seed = priorSessionSeed([dayBar("2026-12-11", hm(9, 15), 1), ...priorDay, dayBar("2026-12-15", hm(9, 20), 5000)], "2026-12-15");
+    assert.equal(seed.length, 10);
+    assert.equal(seed[0]!.timestamp, "2026-12-14T14:40:00+05:30");
+    assert.equal(seed.at(-1)!.timestamp, "2026-12-14T15:25:00+05:30");
+    assert.ok(seed.every((c) => c.volume === 1000));
+  });
+
+  it("is empty when no prior session is present", () => {
+    assert.deepEqual(priorSessionSeed([dayBar("2026-12-15", hm(9, 20), 5000)], "2026-12-15"), []);
+  });
+
+  it("lets the 09:20 bar pass layer1 on the prior session's volume baseline", () => {
+    const seed = priorSessionSeed(priorDay, "2026-12-15");
+    const r = layer1([...seed, bar(hm(9, 20), 99.5, 103, 99, 102, 2000)], { previousHigh: 100, previousLow: 95 });
+    assert.equal(r.ok, true);
+    if (r.ok) assert.equal(r.hit.direction, "CE");
   });
 });

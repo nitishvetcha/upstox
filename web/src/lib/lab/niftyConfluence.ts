@@ -106,6 +106,16 @@ export function layer1(bars: Candle[], daily: { previousHigh?: number; previousL
   };
 }
 
+// The volume baseline from the prior session: its last 10 completed bars, prepended to today's bars so the 10-bar volume
+// rule has history from 09:20. Today's bars are never returned. Empty when no prior session is in `bars`.
+// shortcut: the seed is the prior session's closing hour, so 09:20 volume is measured against a hotter-than-midday baseline; revisit after Day-1 volume ratios are logged.
+export function priorSessionSeed(bars: Candle[], today: string): Candle[] {
+  const prior = bars.filter((c) => istDate(c.timestamp) < today);
+  const lastDay = prior.map((c) => istDate(c.timestamp)).sort().at(-1);
+  if (!lastDay) return [];
+  return prior.filter((c) => istDate(c.timestamp) === lastDay).slice(-VOLUME_LOOKBACK);
+}
+
 // ── Layer 2: rolling OI ring (in memory, one writer, lost on restart) ────────────────────────────
 
 export interface ChainLeg { oi: number; ask: number | null; delta: number | null; ltp: number; volume: number; iv: number | null; instrumentKey?: string | null }

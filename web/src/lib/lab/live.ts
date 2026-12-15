@@ -20,6 +20,7 @@ import { LAB_STOCKS_STRATEGY, runLabStocksCycle, STOCK_CANDLE_TTL_MS } from "./s
 import { closes15mOf, STOCK_MAX_OPEN, type StockPrior } from "./stocks.ts";
 import { recordPremiumObservations } from "./premiumObservations.ts";
 import { recordRegimeEvent } from "./regimeLog.ts";
+import { priorSessionSeed } from "./niftyConfluence.ts";
 import { VIX_KEY } from "../services/historicalContext.ts";
 import { logEvent } from "../ops/structuredLog.ts";
 
@@ -72,6 +73,7 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
       const r = labCircuitBreakers["lab-nifty-confluence"].canOpenTrade(0, now, 0);
       return r.allowed ? null : (r.reason ?? "circuit breaker active");
     },
+    confluenceSeedBars: (index) => (provider ? confluenceSeedBars(provider, index, now) : Promise.resolve([])),
     // Live India VIX from the index quote. No trade time, or one older than 5 minutes, is unavailable and the candle gate fails open.
     vixLevel: async () => {
       const q = provider?.getIndexLtp ? await provider.getIndexLtp(VIX_KEY).catch(() => null) : null;
@@ -158,6 +160,27 @@ async function priorSession(provider: Provider, key: string, now: Date): Promise
   const seed: StockPrior = { m5: session.map((c) => c.close), m15: closes15mOf(session) };
   priorSeeds.set(key, { date: today, seed });
   return seed;
+}
+
+// NIFTY Confluence volume baseline: the prior session's last 10 bars, spot OHLC with futures volume (same join as laneBars).
+// Two historical requests per IST day, cached once they return bars. A failure throws (the collector fails closed) and is retried next cycle.
+const confluenceSeeds = new Map<string, { date: string; bars: Candle[] }>();
+async function confluenceSeedBars(provider: Provider, index: UnderlyingId, now: Date): Promise<Candle[]> {
+  const spotKey = getUnderlyingInstrument(index)?.underlyingKey;
+  const futuresKey = await provider.getFuturesKey!(index).catch(() => null);
+  if (!spotKey || !futuresKey) return [];
+  const today = istToday(now);
+  const cacheKey = `${index}|${futuresKey}`;
+  const hit = confluenceSeeds.get(cacheKey);
+  if (hit?.date === today) return hit.bars;
+  const from = new Date(Date.parse(`${today}T00:00:00Z`) - 10 * 86_400_000).toISOString().slice(0, 10);
+  const [spot, futures] = await Promise.all([
+    provider.getHistoricalMinuteCandles!(spotKey, 5, from, today, index),
+    provider.getHistoricalMinuteCandles!(futuresKey, 5, from, today, index),
+  ]);
+  const bars = priorSessionSeed(spotWithFuturesVolume(spot, futures), today);
+  if (bars.length) confluenceSeeds.set(cacheKey, { date: today, bars });
+  return bars;
 }
 
 // Completed bars for one index at barMinutes: spot OHLC with the front-month futures volume copied in. Index spot carries

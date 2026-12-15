@@ -24,6 +24,8 @@ snscrape/
 
 # Raw research data (approved 2026-11-08). Evidence is copied to docs/evidence/ with hashes.
 web/.research-data/
+# Untracked offline research scripts (not part of the production guard set).
+web/.research-scripts/
 .next/
 .test-data/
 .data/

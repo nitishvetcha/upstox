@@ -122,6 +122,8 @@ export interface LabCollectDeps {
   focusedBreakerBlock?(): string | null;
   // NIFTY Confluence circuit breaker: the reason it blocks a new trade, or null when open. Absent means blocked (fail closed).
   confluenceBreakerBlock?(): string | null;
+  // NIFTY Confluence volume baseline: the prior session's last 10 completed bars (futures volume). Empty when unavailable.
+  confluenceSeedBars?(index: UnderlyingId): Promise<Candle[]>;
   // Records one regime event per unique signal (regimeLog.ts). Optional: the collector runs without it.
   regimeLog?: { record(day: string, key: string, code: RegimeCode): void };
 }
@@ -215,8 +217,10 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
             ? await deps.nextExpirySnapshot(index, frontSnap.expiry).catch(() => null)
             : null;
           const sameLane = known.filter((o) => o.strategyProfile === profile && o.underlying === underlying);
+          // Prior-session volume baseline, so the 10-bar rule works from 09:20. Failure fails closed (no seed, no volume history).
+          const seed = deps.confluenceSeedBars ? await deps.confluenceSeedBars(index).catch(() => [] as Candle[]) : [];
           const decision = runConfluenceCycle({
-            now, bars, daily,
+            now, bars: [...seed, ...bars], daily,
             front: toSnap(frontSnap),
             next: nextSnap ? toSnap(withFallbackLot(index, nextSnap)) : null,
             breakerBlock: deps.confluenceBreakerBlock ? deps.confluenceBreakerBlock() : "circuit breaker not wired",
