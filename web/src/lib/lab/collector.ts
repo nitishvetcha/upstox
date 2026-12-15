@@ -9,6 +9,8 @@ import { averageVolume, completedBars, istDate, runningVwap, SESSION_OPEN_MIN, s
 import { istMinutes, istToday } from "../time.ts";
 import { scoreAtCreation } from "./scoring.ts";
 import { emptyCandleGates, scanCandle5m } from "./candle5m.ts";
+import { focusedNiftyOrbEnabled, focusedOrbSignals, FOCUSED_ORB_RR, FOCUSED_ORB_STRATEGY_VERSION, planFocusedOrb } from "./focusedNiftyOrb.ts";
+import { getRiskConfig } from "../services/risk/riskConfig.ts";
 import { scanPullback5m } from "./pullback5m.ts";
 import { atmRow, buildLabAnalysis } from "./premium.ts";
 import { emptyRunnerGates, runnerExpiryGate, runnerRvolAt, scanAfternoonRunner, tradingDaysAfter } from "./runner.ts";
@@ -66,10 +68,11 @@ export const LAB_STRATEGY_VERSION = "lab/v3 (2026-12-10)";
 const CHART_BARS = 80;
 
 // Same windows as the scanners: candle5m.ts and pullback5m.ts average 20 bars of volume. Used only for the latest-check line.
-const VOLUME_LOOKBACK: Record<LabProfile, number> = { "lab-candle-5m": 20, "lab-scalp-2m": 20, "lab-options-runner": 20, "lab-stocks-intraday": 20 };
+const VOLUME_LOOKBACK: Record<LabProfile, number> = { "lab-candle-5m": 20, "lab-scalp-2m": 20, "lab-options-runner": 20, "lab-stocks-intraday": 20, "lab-focused-nifty-orb": 20 };
 const NEEDS_DAILY_CONTEXT = new Set<LabProfile>(["lab-candle-5m", "lab-options-runner"]);
 const NO_SIGNAL: Record<LabProfile, string> = {
   "lab-candle-5m": "no breakout", "lab-scalp-2m": "no trend pullback", "lab-options-runner": "no afternoon break", "lab-stocks-intraday": "no equity break",
+  "lab-focused-nifty-orb": "no ORB + VWAP trigger",
 };
 
 // The daily context (prior 3 sessions, ATR14) gates the candle and runner scanners. Null blocks them: see deps.dailyContext.
@@ -86,6 +89,8 @@ const SCANNERS: Record<LabProfile, (session: Candle[], daily: DailyContext | nul
   },
   // Equities are scanned and paper-traded by stocksLive.ts, never as index options.
   "lab-stocks-intraday": () => ({ signals: [] }),
+  // Focused NIFTY ORB triggers come from focusedOrbSignals in the loop below, not from this table.
+  "lab-focused-nifty-orb": () => ({ signals: [] }),
 };
 
 export interface LabCollectDeps {
@@ -104,6 +109,8 @@ export interface LabCollectDeps {
   dailyContext?(index: UnderlyingId): DailyContext | null;
   // Live India VIX for the candle lane's VIX gate. Null or a throw means unavailable: the gate fails open and logs it.
   vixLevel?(): Promise<number | null>;
+  // Focused NIFTY ORB circuit breaker: the reason it blocks new trades, or null when open. Absent means blocked (fail closed).
+  focusedBreakerBlock?(): string | null;
   // Records one regime event per unique signal (regimeLog.ts). Optional: the collector runs without it.
   regimeLog?: { record(day: string, key: string, code: RegimeCode): void };
 }
@@ -143,6 +150,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
       if (profile === "lab-stocks-intraday") continue; // equities: stocksLive.ts
       if (profile === "lab-options-runner" && !RUNNER_LIVE_INDEXES.includes(index)) continue; // IS-refuted indices (profiles.ts)
       if (!isLiveLabProfile(profile)) continue; // disabled for live trading (profiles.ts LIVE_DISABLED_PROFILES)
+      if (profile === "lab-focused-nifty-orb" && !(focusedNiftyOrbEnabled() && index === "nifty")) continue; // FOCUSED_NIFTY_ORB=on, NIFTY only
       const timeframe = LAB_RULES[profile].timeframe;
       // Last write wins per index, timeframe and lane: the bar state the scan ended with. Lanes sharing a timeframe keep separate rows.
       const key = `${underlying}|${timeframe}|${profile}`;
@@ -183,6 +191,114 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
           trend: ema9 === null || ema21 === null ? null : ema9 >= ema21 ? "EMA9>EMA21" : "EMA9<EMA21",
         };
         note(session.length, firstBar, lateStart ? `bars start ${firstBar}, not 09:15: opening range incomplete` : null, latest);
+        if (profile === "lab-focused-nifty-orb") {
+          // The day's first two triggers come from the whole session, so each cycle recomputes the same ones. A trigger is
+          // deduped by its 5m candle time, and only a candle that just closed is traded.
+          if (!session.some((c) => c.volume !== null)) {
+            blocked.push(`${index} ${profile}: no futures volume, so VWAP cannot trigger`);
+            continue;
+          }
+          const breakerBlock = deps.focusedBreakerBlock ? deps.focusedBreakerBlock() : "circuit breaker not wired";
+          for (const signal of focusedOrbSignals(session)) {
+            const direction = signal.direction === "CE" ? "BULLISH" : "BEARISH";
+            const seen = known.some((o) => o.strategyProfile === profile && o.underlying === underlying && o.labMeta?.signalTime === signal.signalTime);
+            const age = now.getTime() - (Date.parse(signal.signalTime) + rules.barMinutes * 60_000);
+            if (seen || age < 0 || age > labSignalMaxAgeMs(profile)) continue;
+            snapshot ??= withFallbackLot(index, await deps.snapshot(index));
+            if (!deps.provenanceOk(snapshot)) {
+              errors.push(`${index} ${profile}: provenance not LIVE, lab signals skipped`);
+              break;
+            }
+            if (breakerBlock !== null) {
+              blocked.push(`${index} ${profile}: ${breakerBlock}`);
+              continue;
+            }
+            if (known.some((o) => o.strategyProfile === profile && o.underlying === underlying && o.status === "OPEN")) {
+              blocked.push(`${index} ${profile}: a trade is already open on this index in this profile`);
+              continue;
+            }
+            const atm = atmRow(snapshot.chain, snapshot.spot);
+            const quote = atm ? (signal.direction === "CE" ? atm.call : atm.put) : null;
+            const { accountCapital, riskPerTradePercent } = getRiskConfig();
+            // News that leans against the trade is a warning tag only (|score| ≥ 0.2 on the opposite side).
+            const newsScore = snapshot.news.score;
+            const opposed = signal.direction === "CE" ? newsScore <= -0.2 : newsScore >= 0.2;
+            // The provenance check above is the connection gate; the breaker check above is the daily-loss gate.
+            const plan = planFocusedOrb({
+              signal,
+              premium: quote?.ask ?? null,
+              delta: quote?.delta ?? null,
+              lotSize: snapshot.lotSize ?? null,
+              accountCapital,
+              riskPerTradePercent,
+              upstoxConnected: true,
+              dailyLossCapHit: false,
+              eventRisk: snapshot.news.detail?.eventRisk?.level ?? null,
+              zeroDte: snapshot.expiry === istToday(now),
+              sentiment: opposed ? `opposes ${signal.direction} (score ${newsScore.toFixed(2)})` : null,
+            });
+            if (!plan.ok || !atm || !quote) {
+              blocked.push(`${index} ${profile}: ${plan.ok ? "no ATM quote" : `${plan.code}: ${plan.detail}`}`);
+              continue;
+            }
+            const spread = midSpreadPct(quote.bid, quote.ask);
+            const upTo = session.filter((c) => Date.parse(c.timestamp) <= Date.parse(signal.signalTime));
+            const lot = snapshot.lotSize ?? 0;
+            const oneLotRisk = r2((plan.entry - plan.stop) * lot);
+            const opportunity = createPaperOpportunity({
+              instrumentType: "OPTION",
+              underlying,
+              symbol: null,
+              instrumentKey: quote.instrumentKey ?? null,
+              optionType: signal.direction,
+              strike: atm.strike,
+              expiry: snapshot.expiry,
+              strategyType: "Focused NIFTY ORB",
+              direction,
+              entry: plan.entry,
+              stop: plan.stop,
+              target1: plan.target,
+              target2: plan.target,
+              spotAtEntry: snapshot.spot,
+              iv: quote.iv,
+              delta: quote.delta,
+              oi: quote.oi,
+              volume: quote.volume,
+              spread: spread === null ? null : Math.round(spread * 10_000) / 100,
+              score: 0,
+              confidence: 0,
+              grade: "UNGRADED",
+              signalAgreement: 0,
+              regime: direction,
+              eventRisk: snapshot.news.detail?.eventRisk?.level === "EXTREME" ? "EXTREME" : null,
+              reasons: [`Focused NIFTY ORB ${signal.direction} on the 5m bar at ${signal.signalTime}`, ...plan.warnings],
+              reasonCodes: [],
+              strategyVersion: FOCUSED_ORB_STRATEGY_VERSION,
+              source: "LIVE",
+              provenance: "LIVE_COLLECTOR",
+              strategyProfile: profile,
+              labMeta: {
+                timeframe: "5m",
+                patternName: "ORB_5M_BREAKOUT",
+                signalTime: signal.signalTime,
+                bars: upTo.slice(-CHART_BARS),
+                vwap: r2(signal.vwap),
+                orbHigh: signal.orHigh,
+                orbLow: signal.orLow,
+                underlyingEntry: signal.spotEntry,
+                underlyingStop: signal.spotStop,
+                underlyingTarget: r2(signal.spotEntry + (signal.direction === "CE" ? 1 : -1) * FOCUSED_ORB_RR * signal.spotRisk),
+                volumeSource: upTo.some((c) => c.volume !== null) ? "FUTURES" : "NONE",
+                // One lot planned at collection; the open path re-checks the fill and the portfolio.
+                sizing: { lots: 1, quantity: lot, lotSize: lot, riskRupees: oneLotRisk, oneLotRiskRupees: oneLotRisk, status: "ONE_LOT_PLANNED" },
+              },
+            });
+            deps.save(opportunity);
+            known.push(opportunity);
+            created.push(opportunity.id);
+          }
+          continue;
+        }
         const maxAge = labSignalMaxAgeMs(profile);
         const fresh = signals.filter((s) => {
           const age = now.getTime() - (Date.parse(s.signalTime) + rules.barMinutes * 60_000);

@@ -257,6 +257,8 @@ export const labCircuitBreakers: Record<LabProfile, PortfolioCircuitBreaker> = {
   "lab-scalp-2m": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 4 }),
   "lab-options-runner": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 4 }),
   "lab-stocks-intraday": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 5 }),
+  // Focused NIFTY ORB is sized on the configured paper capital, so its daily-loss limit is measured on that capital too.
+  "lab-focused-nifty-orb": new PortfolioCircuitBreaker({ accountCapital: getRiskConfig().accountCapital, maxConcurrentPositions: 2 }),
 };
 
 const HEAT_STOP_LOSSES = 2;

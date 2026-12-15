@@ -124,6 +124,7 @@ export const PATTERN_LABEL: Record<LabPatternName, string> = {
 
 const SHORT_PROFILE: Record<LabProfile, string> = {
   "lab-candle-5m": "5m Candle", "lab-scalp-2m": "5m Pullback", "lab-options-runner": "Option Runner", "lab-stocks-intraday": "Stocks Intraday",
+  "lab-focused-nifty-orb": "Focused NIFTY ORB",
 };
 
 export type ProfileFilter = "all" | StrategyProfile;

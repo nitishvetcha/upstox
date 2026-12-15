@@ -1,7 +1,7 @@
 // Strategy Lab profiles. exec-v1 is the production strategy and the only profile a record without a `strategyProfile`
 // belongs to. Lab profiles are paper-only research and must never enter exec-v1 readiness.
 import type { Candle, StrategyName, UnderlyingId } from "../types.ts";
-import type { RiskConfig } from "../services/risk/riskConfig.ts";
+import { getRiskConfig, type RiskConfig } from "../services/risk/riskConfig.ts";
 import type { LabGrade, ScoreBreakdown } from "./scoring.ts";
 
 // Lab profiles use an isolated ₹5,00,000 paper equity baseline (1% = ₹5,000 max risk per trade) so 1-lot
@@ -13,7 +13,8 @@ export const LAB_PER_TRADE_RISK = LAB_ACCOUNT_CAPITAL * 0.01;
 export const LAB_SINGLE_LOT_RISK_PERCENT = 1.5;
 export const LAB_SINGLE_LOT_RISK = LAB_ACCOUNT_CAPITAL * (LAB_SINGLE_LOT_RISK_PERCENT / 100);
 
-export const LAB_PROFILES = ["lab-candle-5m", "lab-scalp-2m", "lab-options-runner", "lab-stocks-intraday"] as const;
+// lab-focused-nifty-orb: NIFTY-only ORB + VWAP lane (focusedNiftyOrb.ts). Scanned only when FOCUSED_NIFTY_ORB=on.
+export const LAB_PROFILES = ["lab-candle-5m", "lab-scalp-2m", "lab-options-runner", "lab-stocks-intraday", "lab-focused-nifty-orb"] as const;
 export type LabProfile = (typeof LAB_PROFILES)[number];
 export type StrategyProfile = "exec-v1" | LabProfile;
 // Profiles the live collector does not scan or auto-open. Their metadata and history stay loaded. lab-scalp-2m (5m Trend Pullback)
@@ -146,6 +147,22 @@ export const LAB_RULES: Record<LabProfile, LabRules> = {
       zeroDteAfterMinute: 14 * 60 + 30,
     },
   },
+  // Stop is at most 20% of the entry premium and the target is 2R on that stop. The breakout-candle stop is set at collection
+  // (focusedNiftyOrb.ts) and re-based on the fresh entry at open (paperOpportunityOpenFlow.ts).
+  "lab-focused-nifty-orb": {
+    label: "Focused NIFTY ORB Lab",
+    timeframe: "5m",
+    barMinutes: 5,
+    stopPct: 0.20,
+    targetPct: 0.40,
+    breakevenR: null,
+    trailPct: 0,
+    timeExitMinutes: 0, // unused: UNTIMED
+    timeExitReason: "TIME_EXIT_25M",
+    maxSpreadOfLtp: null,
+    strategyName: "Focused NIFTY ORB",
+    runner: null,
+  },
 };
 
 // Exit mode per lane, chosen by the A/B backtest (see scripts/lab-backtest.ts). TIMED: the hold limit below applies.
@@ -158,6 +175,7 @@ export const LAB_EXIT_MODE: Record<LabProfile, LabExitMode> = {
   // The runner has no intraday hold limit: its overnight exit is in intradayTimeExit.
   "lab-options-runner": "UNTIMED",
   "lab-stocks-intraday": "UNTIMED",
+  "lab-focused-nifty-orb": "UNTIMED",
 };
 
 // The hold limit for a lab lane, or null when the lane is untimed. Minutes run from the trade's entry timestamp.
@@ -276,6 +294,23 @@ export function labRiskOverride(
   baseOverride?: Partial<RiskConfig>,
 ): Partial<RiskConfig> | undefined {
   if (!isLabProfile(profile)) return baseOverride;
+  if (profile === "lab-focused-nifty-orb") {
+    // Sized on the configured paper capital (ACCOUNT_CAPITAL) at exactly one lot. The rupee stop-loss cap is a warning tag
+    // (focusedNiftyOrb.ts), so singleLotRiskPercent is 100: one lot always fits the risk check. Outlay is gated at collection.
+    const risk = getRiskConfig();
+    return {
+      ...baseOverride,
+      accountCapital: risk.accountCapital,
+      riskPerTradePercent: risk.riskPerTradePercent,
+      singleLotRiskPercent: 100,
+      maxLotsPerTrade: 1,
+      blockExtremeEventRisk: false,
+      // Open-risk cap off for this lane: a 1-lot stop (about ₹2,600 on ₹25k) would fail the default 3% cap before any trade
+      // opened, so the stop cost is a warning and the lane's exposure is bounded by its own breaker and one open per index.
+      maxConcurrentPositions: 2,
+      maxOpenRiskPercent: 100,
+    };
+  }
   return {
     ...baseOverride,
     accountCapital: LAB_ACCOUNT_CAPITAL,

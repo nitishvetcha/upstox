@@ -431,7 +431,8 @@ export type StrategyName =
   | "Bear Put Spread"
   | "ATM Straddle"
   | "Iron Condor"
-  | "Lab Candle 5m ORB" | "Lab 5m Trend Pullback" | "Lab Scalp 2m Momentum"; // the 2m name stays for stored trades
+  | "Lab Candle 5m ORB" | "Lab 5m Trend Pullback" | "Lab Scalp 2m Momentum" // the 2m name stays for stored trades
+  | "Focused NIFTY ORB";
 
 import type { RiskAssessment } from "./services/risk/riskTypes.ts";
 

@@ -14,6 +14,7 @@ import { circuitBreaker, labCircuitBreakers, profileHeatStop } from "./portfolio
 import { buildLabAnalysis } from "../lab/premium.ts";
 import { runnerEntryRisk } from "../lab/runner.ts";
 import { isLabProfile, labSignalMaxAgeMs, type LabProfile } from "../lab/profiles.ts";
+import { rebaseFocusedOrb } from "../lab/focusedNiftyOrb.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
 import { checkpointPaperValidationStateSerialized, paperPersistenceBlockedReason } from "./paperValidationPersistence.ts";
 import { paperPortfolioRiskContext } from "./paperPortfolioRiskContext.ts";
@@ -159,6 +160,11 @@ async function attemptLabOpen(id: string, opp: PaperOpportunity, earlyFacts: Ope
 
   const analysis = buildLabAnalysis(snapshot, { profile, direction: opp.direction === "BULLISH" ? "LONG" : "SHORT", strike: opp.strike, optionType: opp.optionType }, now);
   if (!analysis.plan) return finish(id, decideOpen({ ...earlyFacts, provenance, hasPlan: false, detail: analysis.blockers }));
+  // Focused NIFTY ORB keeps the collector's breakout-candle stop distance and 2R target, measured from the fresh entry.
+  if (profile === "lab-focused-nifty-orb") {
+    const { stop, target } = rebaseFocusedOrb(opp.entry, opp.stop, analysis.plan.entry);
+    analysis.plan = { ...analysis.plan, stop, target1: target, target2: target };
+  }
 
   if (getPaperOpportunity(id)?.openedPaperTradeId) return finish(id, ALREADY_OPEN);
   const labRunner = profile === "lab-options-runner" && opp.labMeta ? runnerEntryRisk(opp.direction, opp.labMeta.bars) : null;

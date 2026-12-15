@@ -16,7 +16,7 @@ import { DAILY_CONTEXT_INDEXES, type DailyContextRow, type LabBarReadiness } fro
 import { regimeLine } from "./present.ts";
 import type { RegimeCode } from "./candleRegime.ts";
 
-export const ALERTED_LAB_PROFILES = { "lab-options-runner": "OPTION RUNNER", "lab-candle-5m": "5M CANDLE" } as const;
+export const ALERTED_LAB_PROFILES = { "lab-options-runner": "OPTION RUNNER", "lab-candle-5m": "5M CANDLE", "lab-focused-nifty-orb": "FOCUSED NIFTY ORB" } as const;
 type AlertedProfile = keyof typeof ALERTED_LAB_PROFILES;
 const isAlerted = (p: unknown): p is AlertedProfile => typeof p === "string" && p in ALERTED_LAB_PROFILES;
 

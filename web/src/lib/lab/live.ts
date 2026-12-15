@@ -14,6 +14,7 @@ import { marketStatus } from "../time.ts";
 import { completedBars, istDate, resampleSessions, spotWithFuturesVolume } from "./bars.ts";
 import { istToday } from "../time.ts";
 import { collectLabOpportunities, LAB_LIVE_INDEXES, type LabCollectResult } from "./collector.ts";
+import { labCircuitBreakers } from "../services/portfolioCircuitBreaker.ts";
 import { cachedDailyContext, refreshDailyContext } from "./dailyContext.ts";
 import { LAB_STOCKS_STRATEGY, runLabStocksCycle, STOCK_CANDLE_TTL_MS } from "./stocksLive.ts";
 import { closes15mOf, STOCK_MAX_OPEN, type StockPrior } from "./stocks.ts";
@@ -60,6 +61,11 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
       } catch (err) {
         logEvent("warn", "lab_premium_record_failed", { error: err instanceof Error ? err.message : String(err) });
       }
+    },
+    // Focused NIFTY ORB: its breaker's verdict on a new trade. Open positions are counted again at open (paperOpportunityOpenFlow.ts).
+    focusedBreakerBlock: () => {
+      const r = labCircuitBreakers["lab-focused-nifty-orb"].canOpenTrade(0, now, 0);
+      return r.allowed ? null : (r.reason ?? "circuit breaker active");
     },
     // Live India VIX from the index quote. No trade time, or one older than 5 minutes, is unavailable and the candle gate fails open.
     vixLevel: async () => {
