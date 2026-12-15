@@ -3,7 +3,11 @@
 import type { Candle, OptionRow, Snapshot, UnderlyingId } from "../types.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { createPaperOpportunity } from "../services/paperOpportunityMonitor.ts";
-import { midSpreadPct } from "../services/executionFilters.ts";
+import { isExpiryToday, midSpreadPct } from "../services/executionFilters.ts";
+import {
+  appendConfluenceEvent, CONFLUENCE_NEXT_EXPIRY_FEED_MIN, CONFLUENCE_STRATEGY_VERSION, confluenceEnabled, OiRing, runConfluenceCycle,
+  type ConfluenceSnapshot,
+} from "./niftyConfluence.ts";
 import { r2 } from "../paperMath.ts";
 import { averageVolume, completedBars, istDate, runningVwap, SESSION_OPEN_MIN, sessionIndicators, type DailyContext } from "./bars.ts";
 import { istMinutes, istToday } from "../time.ts";
@@ -68,12 +72,15 @@ export const LAB_STRATEGY_VERSION = "lab/v3 (2026-12-10)";
 const CHART_BARS = 80;
 
 // Same windows as the scanners: candle5m.ts and pullback5m.ts average 20 bars of volume. Used only for the latest-check line.
-const VOLUME_LOOKBACK: Record<LabProfile, number> = { "lab-candle-5m": 20, "lab-scalp-2m": 20, "lab-options-runner": 20, "lab-stocks-intraday": 20, "lab-focused-nifty-orb": 20 };
-const NEEDS_DAILY_CONTEXT = new Set<LabProfile>(["lab-candle-5m", "lab-options-runner"]);
+const VOLUME_LOOKBACK: Record<LabProfile, number> = { "lab-candle-5m": 20, "lab-scalp-2m": 20, "lab-options-runner": 20, "lab-stocks-intraday": 20, "lab-focused-nifty-orb": 20, "lab-nifty-confluence": 10 };
+const NEEDS_DAILY_CONTEXT = new Set<LabProfile>(["lab-candle-5m", "lab-options-runner", "lab-nifty-confluence"]);
 const NO_SIGNAL: Record<LabProfile, string> = {
   "lab-candle-5m": "no breakout", "lab-scalp-2m": "no trend pullback", "lab-options-runner": "no afternoon break", "lab-stocks-intraday": "no equity break",
-  "lab-focused-nifty-orb": "no ORB + VWAP trigger",
+  "lab-focused-nifty-orb": "no ORB + VWAP trigger", "lab-nifty-confluence": "no PDH/PDL break",
 };
+// Confluence state for this process: the OI ring (15 minutes) and the signal bars already decided. Lost on restart by design.
+const confluenceRing = new OiRing();
+const confluenceEvaluated = new Set<string>();
 
 // The daily context (prior 3 sessions, ATR14) gates the candle and runner scanners. Null blocks them: see deps.dailyContext.
 // `gates` is the per-gate rejection count for the latest scan, only for lanes that keep one.
@@ -91,6 +98,8 @@ const SCANNERS: Record<LabProfile, (session: Candle[], daily: DailyContext | nul
   "lab-stocks-intraday": () => ({ signals: [] }),
   // Focused NIFTY ORB triggers come from focusedOrbSignals in the loop below, not from this table.
   "lab-focused-nifty-orb": () => ({ signals: [] }),
+  // NIFTY Confluence decides in niftyConfluence.ts (runConfluenceCycle), inside the loop below.
+  "lab-nifty-confluence": () => ({ signals: [] }),
 };
 
 export interface LabCollectDeps {
@@ -111,6 +120,8 @@ export interface LabCollectDeps {
   vixLevel?(): Promise<number | null>;
   // Focused NIFTY ORB circuit breaker: the reason it blocks new trades, or null when open. Absent means blocked (fail closed).
   focusedBreakerBlock?(): string | null;
+  // NIFTY Confluence circuit breaker: the reason it blocks a new trade, or null when open. Absent means blocked (fail closed).
+  confluenceBreakerBlock?(): string | null;
   // Records one regime event per unique signal (regimeLog.ts). Optional: the collector runs without it.
   regimeLog?: { record(day: string, key: string, code: RegimeCode): void };
 }
@@ -151,6 +162,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
       if (profile === "lab-options-runner" && !RUNNER_LIVE_INDEXES.includes(index)) continue; // IS-refuted indices (profiles.ts)
       if (!isLiveLabProfile(profile)) continue; // disabled for live trading (profiles.ts LIVE_DISABLED_PROFILES)
       if (profile === "lab-focused-nifty-orb" && !(focusedNiftyOrbEnabled() && index === "nifty")) continue; // FOCUSED_NIFTY_ORB=on, NIFTY only
+      if (profile === "lab-nifty-confluence" && !(confluenceEnabled() && index === "nifty")) continue; // CONFLUENCE_NIFTY_SCANNER=on, NIFTY only
       const timeframe = LAB_RULES[profile].timeframe;
       // Last write wins per index, timeframe and lane: the bar state the scan ended with. Lanes sharing a timeframe keep separate rows.
       const key = `${underlying}|${timeframe}|${profile}`;
@@ -191,6 +203,92 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
           trend: ema9 === null || ema21 === null ? null : ema9 >= ema21 ? "EMA9>EMA21" : "EMA9<EMA21",
         };
         note(session.length, firstBar, lateStart ? `bars start ${firstBar}, not 09:15: opening range incomplete` : null, latest);
+        if (profile === "lab-nifty-confluence") {
+          // One chain pull per cycle feeds the OI ring; the next expiry is pulled only on an expiry day from 13:00 so a 13:30 roll
+          // already has 30 minutes of OI history. The decision is pure (runConfluenceCycle); this block only places the order.
+          const toSnap = (s: Snapshot): ConfluenceSnapshot => ({
+            expiry: s.expiry, spot: s.spot, rows: s.chain, lotSize: s.lotSize ?? null,
+            constituents: s.breadth?.constituents, provenanceOk: deps.provenanceOk(s),
+          });
+          const frontSnap = withFallbackLot(index, await deps.snapshot(index));
+          const nextSnap = isExpiryToday(frontSnap.expiry, now) && istMinutes(now).minutes >= CONFLUENCE_NEXT_EXPIRY_FEED_MIN && deps.nextExpirySnapshot
+            ? await deps.nextExpirySnapshot(index, frontSnap.expiry).catch(() => null)
+            : null;
+          const sameLane = known.filter((o) => o.strategyProfile === profile && o.underlying === underlying);
+          const decision = runConfluenceCycle({
+            now, bars, daily,
+            front: toSnap(frontSnap),
+            next: nextSnap ? toSnap(withFallbackLot(index, nextSnap)) : null,
+            breakerBlock: deps.confluenceBreakerBlock ? deps.confluenceBreakerBlock() : "circuit breaker not wired",
+            tradesToday: sameLane.filter((o) => istDate(o.createdAt) === istDate(now.toISOString())).length,
+            openTrade: sameLane.some((o) => o.status === "OPEN"),
+            ring: confluenceRing,
+            evaluatedBars: confluenceEvaluated,
+            log: appendConfluenceEvent,
+          });
+          if (decision.kind === "TRADE") {
+            const lot = decision.lotSize ?? 0;
+            const oneLotRisk = r2((decision.entry - decision.stop) * lot);
+            const opportunity = createPaperOpportunity({
+              instrumentType: "OPTION",
+              underlying,
+              symbol: null,
+              instrumentKey: decision.instrumentKey,
+              optionType: decision.direction,
+              strike: decision.strike,
+              expiry: decision.expiry,
+              strategyType: "Confluence NIFTY Scanner",
+              direction: decision.direction === "CE" ? "BULLISH" : "BEARISH",
+              entry: decision.entry,
+              stop: decision.stop,
+              target1: decision.target,
+              target2: decision.target,
+              spotAtEntry: decision.spot,
+              iv: decision.iv,
+              delta: decision.delta,
+              oi: decision.oi,
+              volume: decision.volume,
+              spread: null,
+              score: 0,
+              confidence: 0,
+              grade: "UNGRADED",
+              signalAgreement: 0,
+              regime: decision.direction === "CE" ? "BULLISH" : "BEARISH",
+              eventRisk: null,
+              reasons: [
+                `NIFTY Confluence ${decision.direction}: ${decision.direction === "CE" ? "PDH" : "PDL"} ${decision.meta.breakLevel} broken, ATM OI unwinding, ${decision.meta.heavyweightGreen}/${decision.meta.heavyweightTotal} heavyweights`,
+                ...(decision.meta.expiryTag ? ["0-DTE: informational only, entered before 13:30"] : []),
+              ],
+              reasonCodes: [],
+              strategyVersion: CONFLUENCE_STRATEGY_VERSION,
+              source: "LIVE",
+              provenance: "LIVE_COLLECTOR",
+              strategyProfile: profile,
+              labMeta: {
+                timeframe: "5m",
+                patternName: "CONFLUENCE_PDH_PDL",
+                signalTime: decision.signalTime,
+                bars: bars.filter((c) => Date.parse(c.timestamp) <= Date.parse(decision.signalTime)).slice(-CHART_BARS),
+                vwap: null,
+                orbHigh: null,
+                orbLow: null,
+                underlyingEntry: decision.spot,
+                underlyingStop: decision.meta.breakLevel, // the level that was broken: this lane's spot reference
+                underlyingTarget: decision.spot,          // not used by this lane (fixed option points); kept for the shared record shape
+                volumeSource: "FUTURES",
+                sizing: { lots: 1, quantity: lot, lotSize: lot, riskRupees: oneLotRisk, oneLotRiskRupees: oneLotRisk, status: "ONE_LOT_PLANNED" },
+                confluence: decision.meta,
+              },
+            });
+            deps.save(opportunity);
+            known.push(opportunity);
+            created.push(opportunity.id);
+          } else if (decision.kind === "NONE" && /^(BREAKER|PROVENANCE|PREMIUM_|ONE_LOT_)/.test(decision.reason)) {
+            // Rule refusals a reader should see. Quiet non-events (no break, weak body, layer misses) stay in the events log.
+            blocked.push(`${index} ${profile}: ${decision.reason}`);
+          }
+          continue;
+        }
         if (profile === "lab-focused-nifty-orb") {
           // The day's first two triggers come from the whole session, so each cycle recomputes the same ones. A trigger is
           // deduped by its 5m candle time, and only a candle that just closed is traded.

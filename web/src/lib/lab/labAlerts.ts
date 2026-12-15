@@ -16,7 +16,9 @@ import { DAILY_CONTEXT_INDEXES, type DailyContextRow, type LabBarReadiness } fro
 import { regimeLine } from "./present.ts";
 import type { RegimeCode } from "./candleRegime.ts";
 
-export const ALERTED_LAB_PROFILES = { "lab-options-runner": "OPTION RUNNER", "lab-candle-5m": "5M CANDLE", "lab-focused-nifty-orb": "FOCUSED NIFTY ORB" } as const;
+export const ALERTED_LAB_PROFILES = {
+  "lab-options-runner": "OPTION RUNNER", "lab-candle-5m": "5M CANDLE", "lab-focused-nifty-orb": "FOCUSED NIFTY ORB", "lab-nifty-confluence": "CONFLUENCE SCANNER",
+} as const;
 type AlertedProfile = keyof typeof ALERTED_LAB_PROFILES;
 const isAlerted = (p: unknown): p is AlertedProfile => typeof p === "string" && p in ALERTED_LAB_PROFILES;
 
@@ -75,13 +77,18 @@ export function labEntryMessage(trade: PaperTrade, opp: PaperOpportunity | null,
   const dte = /^\d{4}-\d{2}-\d{2}$/.test(trade.expiry) ? tradingDaysAfter(istToday(now), trade.expiry) : null;
   const runner = profile === "lab-options-runner";
   const focused = profile === "lab-focused-nifty-orb";
+  const confluence = profile === "lab-nifty-confluence";
+  const cm = opp?.labMeta?.confluence ?? null;
+  const pctText = (v: number | null) => (v === null ? "n/a" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`);
   // Warning tags from the lane (focusedNiftyOrb.ts): shown in the alert, never a block.
   const warnings = (opp?.reasons ?? []).filter((r) => /^(ONE_LOT_|DELTA_UNKNOWN|EVENT_RISK|0DTE|NEWS_SENTIMENT)/.test(r));
   return [
     `<b>${verdict.headline}</b>`,
     focused
       ? `🎯 <b>[FOCUSED NIFTY ORB] — ${escapeTelegramHtml(String(trade.index).toUpperCase())} ATM ${leg?.type ?? ""}</b>`
-      : `⚡ <b>STRATEGY LAB · ${ALERTED_LAB_PROFILES[profile]}</b>`,
+      : confluence
+        ? `🔥 <b>[CONFLUENCE SCANNER] — ${escapeTelegramHtml(String(trade.index).toUpperCase())} ATM ${leg?.type ?? ""}</b>`
+        : `⚡ <b>STRATEGY LAB · ${ALERTED_LAB_PROFILES[profile]}</b>`,
     verdict.sendTelegram && runner
       ? `🟢 <b>[GUARDED 1-LOT CALIBRATION · MANUAL UPSTOX ONLY]</b>`
       : `🧪 <i>Paper trade · research lane, not Exec-V1 · do not trade live</i>`,
@@ -105,6 +112,11 @@ export function labEntryMessage(trade: PaperTrade, opp: PaperOpportunity | null,
       trendAligned: null,
     })),
     ...(focused && warnings.length ? [`⚠ <b>Warnings:</b> ${escapeTelegramHtml(warnings.join(" · "))}`] : []),
+    ...(confluence && cm ? [
+      `<b>Trigger:</b> ${cm.direction === "CE" ? "PDH" : "PDL"} ${rs(cm.breakLevel)} broken (prev close ${rs(cm.previousClose)}) · vol ${cm.volumeRatio.toFixed(2)}x · body ${Math.round(cm.bodyShare * 100)}%`,
+      `<b>ATM OI ${cm.oiWindowMinutes}m:</b> CE ${pctText(cm.ceOiChangePct)} · PE ${pctText(cm.peOiChangePct)} · ticks ${cm.distinctOiTicks} · span ${cm.oiSpanMinutes}m`,
+      `<b>Heavyweights:</b> ${cm.heavyweightGreen}/${cm.heavyweightTotal} ${cm.direction === "CE" ? "above" : "below"} prev close · strike ${cm.strike}${cm.expiryTag ? ` · ${cm.expiryTag} (informational)` : ""}${cm.rolledToNextExpiry ? " · rolled to next expiry" : ""}`,
+    ] : []),
   ].join("\n");
 }
 

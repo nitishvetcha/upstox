@@ -14,7 +14,9 @@ export const LAB_SINGLE_LOT_RISK_PERCENT = 1.5;
 export const LAB_SINGLE_LOT_RISK = LAB_ACCOUNT_CAPITAL * (LAB_SINGLE_LOT_RISK_PERCENT / 100);
 
 // lab-focused-nifty-orb: NIFTY-only ORB + VWAP lane (focusedNiftyOrb.ts). Scanned only when FOCUSED_NIFTY_ORB=on.
-export const LAB_PROFILES = ["lab-candle-5m", "lab-scalp-2m", "lab-options-runner", "lab-stocks-intraday", "lab-focused-nifty-orb"] as const;
+// lab-nifty-confluence: NIFTY-only PDH/PDL + OI unwinding + heavyweights lane (niftyConfluence.ts). Scanned only when
+// CONFLUENCE_NIFTY_SCANNER=on. Paper forward-test under a pre-registered rule; see niftyConfluence.ts.
+export const LAB_PROFILES = ["lab-candle-5m", "lab-scalp-2m", "lab-options-runner", "lab-stocks-intraday", "lab-focused-nifty-orb", "lab-nifty-confluence"] as const;
 export type LabProfile = (typeof LAB_PROFILES)[number];
 export type StrategyProfile = "exec-v1" | LabProfile;
 // Profiles the live collector does not scan or auto-open. Their metadata and history stay loaded. lab-scalp-2m (5m Trend Pullback)
@@ -36,7 +38,8 @@ export type LabPatternName =
   | "MOMENTUM_SWING_2M"
   | "VWAP_RECLAIM_2M"
   | "PULLBACK_5M_TREND"
-  | "AFTERNOON_TREND_5M";
+  | "AFTERNOON_TREND_5M"
+  | "CONFLUENCE_PDH_PDL";
 
 // The options runner: an afternoon continuation held overnight. It has no fixed Target 1 and no 15:15 square-off. Its exit
 // is the runner stop, plus an expiry-day cutoff and a trading-day cap (see paperEngine intradayTimeExit).
@@ -163,7 +166,33 @@ export const LAB_RULES: Record<LabProfile, LabRules> = {
     strategyName: "Focused NIFTY ORB",
     runner: null,
   },
+  // Fixed points, not percentages: the stop is entry - 20 and the target entry + 30 on the option premium, set at collection and
+  // re-based on the fresh entry at open (paperOpportunityOpenFlow.ts). The percentages below are display only.
+  "lab-nifty-confluence": {
+    label: "NIFTY Confluence Scanner",
+    timeframe: "5m",
+    barMinutes: 5,
+    stopPct: 0.20,
+    targetPct: 0.30,
+    breakevenR: null,
+    trailPct: 0,
+    timeExitMinutes: 0, // unused: UNTIMED
+    timeExitReason: "TIME_EXIT_25M",
+    maxSpreadOfLtp: null,
+    strategyName: "Confluence NIFTY Scanner",
+    runner: null,
+  },
 };
+
+// Fixed-point stop and target for the confluence lane, and its own paper capital (the user-set ₹25,000, not ACCOUNT_CAPITAL).
+export const CONFLUENCE_STOP_POINTS = 20;
+export const CONFLUENCE_TARGET_POINTS = 30;
+export const CONFLUENCE_MIN_PREMIUM = 30; // entry at or below this is skipped: a −20 stop would take most of a deep-decayed premium
+export const CONFLUENCE_ACCOUNT_CAPITAL = 25_000;
+
+// Lanes whose exits are the fixed stop and target plus the EOD square-off only: no profit-lock, momentum-fade or breakeven
+// exits (paperEngine.ts skips the post-entry manager for these).
+export const FIXED_EXIT_LAB_PROFILES: readonly LabProfile[] = ["lab-focused-nifty-orb", "lab-nifty-confluence"];
 
 // Exit mode per lane, chosen by the A/B backtest (see scripts/lab-backtest.ts). TIMED: the hold limit below applies.
 // UNTIMED: no hold limit; a trade exits only on stop, target, trailing stop or the 15:15 IST square-off.
@@ -176,6 +205,7 @@ export const LAB_EXIT_MODE: Record<LabProfile, LabExitMode> = {
   "lab-options-runner": "UNTIMED",
   "lab-stocks-intraday": "UNTIMED",
   "lab-focused-nifty-orb": "UNTIMED",
+  "lab-nifty-confluence": "UNTIMED",
 };
 
 // The hold limit for a lab lane, or null when the lane is untimed. Minutes run from the trade's entry timestamp.
@@ -276,6 +306,27 @@ export interface LabOpportunityMeta {
   volumeSource: "FUTURES" | "NONE";   // index spot carries no volume: the futures contract supplies it
   sizing?: LabSizing | null;          // absent on records written before sizing was stored
   scoreBreakdown?: ScoreBreakdown;    // the five conviction parts; the opportunity's score and grade sum them
+  confluence?: ConfluenceMeta;        // lab-nifty-confluence only: the layer readings at the moment of entry
+}
+
+// What the NIFTY Confluence scanner saw when it triggered. Every field is a reading, not a verdict.
+export interface ConfluenceMeta {
+  direction: "CE" | "PE";
+  strike: number;
+  expiry: string;                     // the contract traded (the next expiry after a 13:30 roll)
+  rolledToNextExpiry: boolean;
+  expiryTag: "0-DTE" | null;          // informational only: 0-DTE entries before 13:30 are allowed
+  breakLevel: number;                 // previous day high (CE) or low (PE) that the 5m close broke
+  previousClose: number;
+  volumeRatio: number;                // signal bar futures volume / prior 10-bar average
+  bodyShare: number;                  // signal bar body as a share of its range
+  oiWindowMinutes: number;            // rolling OI window (15)
+  oiSpanMinutes: number;              // how much OI history existed when the scanner decided
+  ceOiChangePct: number | null;       // change of the ATM call OI over the window
+  peOiChangePct: number | null;       // change of the ATM put OI over the window
+  distinctOiTicks: number;            // OI changes seen inside the window (cadence check)
+  heavyweightGreen: number;           // heavyweights above (CE) or below (PE) previous close, of 5
+  heavyweightTotal: number;
 }
 
 // Ledger trades opened by openLabStockTrade before 2026-12-10 carry no profile: their strategy names the lane.
@@ -294,6 +345,19 @@ export function labRiskOverride(
   baseOverride?: Partial<RiskConfig>,
 ): Partial<RiskConfig> | undefined {
   if (!isLabProfile(profile)) return baseOverride;
+  if (profile === "lab-nifty-confluence") {
+    // One lot on its own ₹25,000 paper capital. The per-trade risk cap is not a gate here: the −20 point stop is the risk, and
+    // the outlay is checked at collection (niftyConfluence.ts). One position at a time, open risk uncapped for this lane.
+    return {
+      ...baseOverride,
+      accountCapital: CONFLUENCE_ACCOUNT_CAPITAL,
+      singleLotRiskPercent: 100,
+      maxLotsPerTrade: 1,
+      blockExtremeEventRisk: false,
+      maxConcurrentPositions: 1,
+      maxOpenRiskPercent: 100,
+    };
+  }
   if (profile === "lab-focused-nifty-orb") {
     // Sized on the configured paper capital (ACCOUNT_CAPITAL) at exactly one lot. The rupee stop-loss cap is a warning tag
     // (focusedNiftyOrb.ts), so singleLotRiskPercent is 100: one lot always fits the risk check. Outlay is gated at collection.

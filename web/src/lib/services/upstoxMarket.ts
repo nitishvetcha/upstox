@@ -627,7 +627,8 @@ export function upstoxProvider(token: string, now = () => new Date()): MarketDat
 
         }
 
-        const breadthResult = calculateBreadth(index, constituentQuotes, spotChgPct, now());
+        // Constituent quotes ride along on the same cached response, so the confluence lane's heavyweight check adds no request.
+        const breadthResult = { ...calculateBreadth(index, constituentQuotes, spotChgPct, now()), constituents: constituentQuotes };
         if (breadthResult.status === "LIVE" || breadthResult.status === "PARTIAL") {
           lastGoodBreadth.set(index, { data: breadthResult, cachedAt: Date.now() });
         }

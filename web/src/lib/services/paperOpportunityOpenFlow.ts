@@ -13,7 +13,8 @@ import { decideOpen, publicEngineReason, type OpenDecision, type OpenFacts } fro
 import { circuitBreaker, labCircuitBreakers, profileHeatStop } from "./portfolioCircuitBreaker.ts";
 import { buildLabAnalysis } from "../lab/premium.ts";
 import { runnerEntryRisk } from "../lab/runner.ts";
-import { isLabProfile, labSignalMaxAgeMs, type LabProfile } from "../lab/profiles.ts";
+import { CONFLUENCE_MIN_PREMIUM, isLabProfile, labSignalMaxAgeMs, type LabProfile } from "../lab/profiles.ts";
+import { confluenceLevels } from "../lab/niftyConfluence.ts";
 import { rebaseFocusedOrb } from "../lab/focusedNiftyOrb.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
 import { checkpointPaperValidationStateSerialized, paperPersistenceBlockedReason } from "./paperValidationPersistence.ts";
@@ -163,6 +164,14 @@ async function attemptLabOpen(id: string, opp: PaperOpportunity, earlyFacts: Ope
   // Focused NIFTY ORB keeps the collector's breakout-candle stop distance and 2R target, measured from the fresh entry.
   if (profile === "lab-focused-nifty-orb") {
     const { stop, target } = rebaseFocusedOrb(opp.entry, opp.stop, analysis.plan.entry);
+    analysis.plan = { ...analysis.plan, stop, target1: target, target2: target };
+  }
+  // NIFTY Confluence: the −20 / +30 point levels are re-set from the fresh entry. The ₹30 premium floor applies again here.
+  if (profile === "lab-nifty-confluence") {
+    if (analysis.plan.entry <= CONFLUENCE_MIN_PREMIUM) {
+      return finish(id, decideOpen({ ...earlyFacts, provenance, hasPlan: true, planRejected: `fresh premium ${analysis.plan.entry} is at or below ₹${CONFLUENCE_MIN_PREMIUM}` }));
+    }
+    const { stop, target } = confluenceLevels(analysis.plan.entry);
     analysis.plan = { ...analysis.plan, stop, target1: target, target2: target };
   }
 

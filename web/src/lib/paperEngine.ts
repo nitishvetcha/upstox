@@ -9,7 +9,7 @@ import type {
   PaperTradeStatus,
 } from "./paperTypes.ts";
 import { validateTransition } from "./paperStateMachine.ts";
-import { isLabProfile, LAB_RULES, labRiskOverride, labTimeExit, profileOf, type StrategyProfile } from "./lab/profiles.ts";
+import { FIXED_EXIT_LAB_PROFILES, isLabProfile, LAB_RULES, labRiskOverride, labTimeExit, profileOf, type StrategyProfile } from "./lab/profiles.ts";
 import { labTrailStop } from "./lab/premium.ts";
 import { elapsedFraction, expectedRemainingMove, managePosition, momentumFor, netBreakevenStop, SESSION_EXIT_MIN, type ManageDecision, type ManageInput } from "./lab/postEntryManager.ts";
 import { runnerGapExit, runnerStop, runnerTimeExit, runnerTrailingActive } from "./lab/runner.ts";
@@ -1578,8 +1578,9 @@ export class PaperTradingEngine {
         netBreakeven = netBreakevenStop(trade.entryPrice, roundTrip, trade.quantity, riskConfig.optionSlippagePercent / 100);
         const trailed = rules.runner ? runnerStop(trade.entryPrice, trade.peakPrice, rules) : labTrailStop(trade.entryPrice, trade.peakPrice, rules);
         if (trailed !== null && Math.max(trailed, netBreakeven) > trade.stopLoss) trade.stopLoss = Math.max(trailed, netBreakeven);
-        // Focused NIFTY ORB runs a fixed stop vs 2R target plus the EOD square-off: no profit-lock or momentum-fade exits.
-        if (trade.strategyProfile !== "lab-focused-nifty-orb") {
+        // Fixed-exit lanes (focused ORB, NIFTY Confluence) run a fixed stop and target plus the EOD square-off: no profit-lock or
+        // momentum-fade exits. Exec-V1 never reaches this branch.
+        if (!(FIXED_EXIT_LAB_PROFILES as readonly string[]).includes(trade.strategyProfile ?? "")) {
           manage = this.manageLabTrade(trade, legQuotes[0] ?? null, netBreakeven, !rules.runner, now);
           trade.peakNetR = manage.peakNetR;
           if (manage.stopFloor !== null && manage.stopFloor > trade.stopLoss) trade.stopLoss = manage.stopFloor;

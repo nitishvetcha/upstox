@@ -120,11 +120,12 @@ export const PATTERN_LABEL: Record<LabPatternName, string> = {
   VWAP_RECLAIM_2M: "VWAP Reclaim (retired)",
   PULLBACK_5M_TREND: "Trend Pullback",
   AFTERNOON_TREND_5M: "Afternoon Trend",
+  CONFLUENCE_PDH_PDL: "PDH/PDL Confluence",
 };
 
 const SHORT_PROFILE: Record<LabProfile, string> = {
   "lab-candle-5m": "5m Candle", "lab-scalp-2m": "5m Pullback", "lab-options-runner": "Option Runner", "lab-stocks-intraday": "Stocks Intraday",
-  "lab-focused-nifty-orb": "Focused NIFTY ORB",
+  "lab-focused-nifty-orb": "Focused NIFTY ORB", "lab-nifty-confluence": "NIFTY Confluence",
 };
 
 export type ProfileFilter = "all" | StrategyProfile;
@@ -138,11 +139,12 @@ export const PROFILE_FILTERS: ReadonlyArray<{ value: ProfileFilter; label: strin
   { value: "lab-options-runner", label: LAB_RULES["lab-options-runner"].label },
   { value: "lab-stocks-intraday", label: LAB_RULES["lab-stocks-intraday"].label },
   { value: "lab-focused-nifty-orb", label: "Focused NIFTY ORB" },
+  { value: "lab-nifty-confluence", label: "NIFTY Confluence" },
 ];
-export const PRIMARY_PROFILE_FILTERS: ReadonlyArray<ProfileFilter> = ["all", "exec-v1", "lab-candle-5m", "lab-options-runner", "lab-focused-nifty-orb"];
+export const PRIMARY_PROFILE_FILTERS: ReadonlyArray<ProfileFilter> = ["all", "exec-v1", "lab-candle-5m", "lab-options-runner", "lab-focused-nifty-orb", "lab-nifty-confluence"];
 export const RESEARCH_PROFILE_FILTERS: ReadonlyArray<ProfileFilter> = ["lab-scalp-2m", "lab-stocks-intraday"];
 // The lanes the All Active view shows: live-enabled and not negative-expectancy.
-export const ALL_ACTIVE_LANES: ReadonlyArray<StrategyProfile> = ["lab-candle-5m", "lab-options-runner", "lab-focused-nifty-orb"];
+export const ALL_ACTIVE_LANES: ReadonlyArray<StrategyProfile> = ["lab-candle-5m", "lab-options-runner", "lab-focused-nifty-orb", "lab-nifty-confluence"];
 
 // exec-v1 is the global default (paper APIs and the journal depend on it). /opportunities passes its own fallback of "all".
 export const DEFAULT_PROFILE_FILTER: ProfileFilter = "exec-v1";
@@ -165,6 +167,7 @@ export function recordBadge(record: {
   const profile = profileOf(record);
   if (!isLabProfile(profile)) return null;
   if (profile === "lab-focused-nifty-orb") return "FOCUSED NIFTY ORB";
+  if (profile === "lab-nifty-confluence") return "NIFTY CONFLUENCE";
   const pattern = record.labMeta?.patternName;
   return pattern ? `${SHORT_PROFILE[profile]} · ${PATTERN_LABEL[pattern]}` : SHORT_PROFILE[profile];
 }

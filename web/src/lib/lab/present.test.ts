@@ -19,10 +19,10 @@ describe("parseProfileFilter", () => {
     for (const v of ["all", "exec-v1", "lab-candle-5m", "lab-scalp-2m", "lab-options-runner", "lab-stocks-intraday"]) assert.equal(parseProfileFilter(v), v);
   });
   it("shows the disabled and negative-expectancy lanes only in the research group, and labels the default All Active", () => {
-    assert.deepEqual(PRIMARY_PROFILE_FILTERS, ["all", "exec-v1", "lab-candle-5m", "lab-options-runner", "lab-focused-nifty-orb"]);
+    assert.deepEqual(PRIMARY_PROFILE_FILTERS, ["all", "exec-v1", "lab-candle-5m", "lab-options-runner", "lab-focused-nifty-orb", "lab-nifty-confluence"]);
     assert.deepEqual(RESEARCH_PROFILE_FILTERS, ["lab-scalp-2m", "lab-stocks-intraday"]);
     assert.equal(PROFILE_FILTERS.find((f) => f.value === "all")?.label, "All Active");
-    assert.deepEqual([...ALL_ACTIVE_LANES], ["lab-candle-5m", "lab-options-runner", "lab-focused-nifty-orb"]);
+    assert.deepEqual([...ALL_ACTIVE_LANES], ["lab-candle-5m", "lab-options-runner", "lab-focused-nifty-orb", "lab-nifty-confluence"]);
   });
 });
 

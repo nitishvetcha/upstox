@@ -301,6 +301,8 @@ export interface MarketBreadth {
   reason?: string | null;
   topAdvancers?: ConstituentQuote[];
   topDecliners?: ConstituentQuote[];
+  // Every constituent quote from the same response (Upstox only). Read by the NIFTY Confluence heavyweight check.
+  constituents?: ConstituentQuote[];
   source?: SourceInfo;
 }
 
@@ -432,7 +434,8 @@ export type StrategyName =
   | "ATM Straddle"
   | "Iron Condor"
   | "Lab Candle 5m ORB" | "Lab 5m Trend Pullback" | "Lab Scalp 2m Momentum" // the 2m name stays for stored trades
-  | "Focused NIFTY ORB";
+  | "Focused NIFTY ORB"
+  | "Confluence NIFTY Scanner";
 
 import type { RiskAssessment } from "./services/risk/riskTypes.ts";
 

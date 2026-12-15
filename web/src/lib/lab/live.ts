@@ -67,6 +67,11 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
       const r = labCircuitBreakers["lab-focused-nifty-orb"].canOpenTrade(0, now, 0);
       return r.allowed ? null : (r.reason ?? "circuit breaker active");
     },
+    // NIFTY Confluence: its breaker's verdict on a new trade. One position at a time is enforced at open (paperOpportunityOpenFlow.ts).
+    confluenceBreakerBlock: () => {
+      const r = labCircuitBreakers["lab-nifty-confluence"].canOpenTrade(0, now, 0);
+      return r.allowed ? null : (r.reason ?? "circuit breaker active");
+    },
     // Live India VIX from the index quote. No trade time, or one older than 5 minutes, is unavailable and the candle gate fails open.
     vixLevel: async () => {
       const q = provider?.getIndexLtp ? await provider.getIndexLtp(VIX_KEY).catch(() => null) : null;

@@ -50,7 +50,8 @@ export function resampleSessions(bars: Candle[], minutes: number): Candle[][] {
   return [...sessions.keys()].sort().map((date) => sessions.get(date)!);
 }
 
-export interface DailyContext { priorHigh: number; priorLow: number; atr14: number }
+// previousHigh/previousLow: the single prior session (PDH/PDL). Optional so existing literals still type-check.
+export interface DailyContext { priorHigh: number; priorLow: number; atr14: number; previousHigh?: number; previousLow?: number }
 
 // Daily context for session `s`, from the sessions before it only: the high and low of the last 3 sessions, and ATR(14).
 // Null until 15 earlier sessions exist. shortcut: ATR is a simple mean of true range, not Wilder smoothing; upgrade if the
@@ -73,7 +74,11 @@ export function dailyContextFromDays(days: { high: number; low: number; close: n
     trSum += Math.max(d.high - d.low, Math.abs(d.high - prevClose), Math.abs(d.low - prevClose));
   }
   const last3 = days.slice(-3);
-  return { priorHigh: Math.max(...last3.map((d) => d.high)), priorLow: Math.min(...last3.map((d) => d.low)), atr14: trSum / 14 };
+  const previous = days[days.length - 1]!;
+  return {
+    priorHigh: Math.max(...last3.map((d) => d.high)), priorLow: Math.min(...last3.map((d) => d.low)), atr14: trSum / 14,
+    previousHigh: previous.high, previousLow: previous.low,
+  };
 }
 
 // Index spot bars carry no volume. The futures bar at the same timestamp supplies it; a spot bar with no match keeps null,

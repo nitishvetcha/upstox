@@ -6,7 +6,7 @@
 // 4. Directional Correlation Guard.
 
 import { getRiskConfig, type RiskConfig } from "./risk/riskConfig.ts";
-import { LAB_ACCOUNT_CAPITAL, profileOf, type LabProfile } from "../lab/profiles.ts";
+import { CONFLUENCE_ACCOUNT_CAPITAL, LAB_ACCOUNT_CAPITAL, profileOf, type LabProfile } from "../lab/profiles.ts";
 import { istDate } from "../lab/bars.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 
@@ -259,6 +259,8 @@ export const labCircuitBreakers: Record<LabProfile, PortfolioCircuitBreaker> = {
   "lab-stocks-intraday": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 5 }),
   // Focused NIFTY ORB is sized on the configured paper capital, so its daily-loss limit is measured on that capital too.
   "lab-focused-nifty-orb": new PortfolioCircuitBreaker({ accountCapital: getRiskConfig().accountCapital, maxConcurrentPositions: 2 }),
+  // NIFTY Confluence: its own ₹25,000 paper capital, one position at a time (one trade a day is enforced in the collector).
+  "lab-nifty-confluence": new PortfolioCircuitBreaker({ accountCapital: CONFLUENCE_ACCOUNT_CAPITAL, maxConcurrentPositions: 1 }),
 };
 
 const HEAT_STOP_LOSSES = 2;
