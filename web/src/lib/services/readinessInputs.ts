@@ -1,6 +1,6 @@
 // Server-owned inputs for the TradeReadinessBanner. Each one is read the same way the page that shows it reads it.
 import { marketStatus } from "./liveSessionController.ts";
-import { tokenStatus } from "./upstoxAuth.ts";
+import { verifyCurrentCredentialCached } from "./upstoxAuth.ts";
 import { listCollectionRuns } from "./liveOpportunityCollector.ts";
 import { ACTIVE_FILTER_VERSION, laneEntryWindow } from "./executionFilters.ts";
 import { istToday } from "../time.ts";
@@ -37,7 +37,8 @@ export function lastScanToday(now: Date): string | null {
 
 export async function bannerServerInputs(now: Date): Promise<BannerServerInputs> {
   const entry = laneEntryWindow({ lane: "exec-v1", expiry: null, now, filterVersion: ACTIVE_FILTER_VERSION });
-  const status = await boundedAwait(tokenStatus(now).then((t) => t.status), 2_500, "UNKNOWN");
+  // Verified, not local: tokenStatus() never leaves CONFIGURED_UNVERIFIED, which pinned the banner to TOKEN_UNVERIFIED.
+  const status = await boundedAwait(verifyCurrentCredentialCached(now).then((v) => v.status), 4_500, "UNKNOWN");
   return {
     marketOpen: marketStatus(now) === "OPEN",
     tokenVerified: status === "VERIFIED_CONNECTED",
