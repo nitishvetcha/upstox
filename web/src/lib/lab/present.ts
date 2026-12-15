@@ -164,6 +164,7 @@ export function recordBadge(record: {
 }): string | null {
   const profile = profileOf(record);
   if (!isLabProfile(profile)) return null;
+  if (profile === "lab-focused-nifty-orb") return "FOCUSED NIFTY ORB";
   const pattern = record.labMeta?.patternName;
   return pattern ? `${SHORT_PROFILE[profile]} · ${PATTERN_LABEL[pattern]}` : SHORT_PROFILE[profile];
 }

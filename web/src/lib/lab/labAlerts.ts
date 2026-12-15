@@ -74,9 +74,14 @@ export function labEntryMessage(trade: PaperTrade, opp: PaperOpportunity | null,
   const rvol = bars.length ? runnerRvolAt(bars, bars.length - 1) : null;
   const dte = /^\d{4}-\d{2}-\d{2}$/.test(trade.expiry) ? tradingDaysAfter(istToday(now), trade.expiry) : null;
   const runner = profile === "lab-options-runner";
+  const focused = profile === "lab-focused-nifty-orb";
+  // Warning tags from the lane (focusedNiftyOrb.ts): shown in the alert, never a block.
+  const warnings = (opp?.reasons ?? []).filter((r) => /^(ONE_LOT_|DELTA_UNKNOWN|EVENT_RISK|0DTE|NEWS_SENTIMENT)/.test(r));
   return [
     `<b>${verdict.headline}</b>`,
-    `⚡ <b>STRATEGY LAB · ${ALERTED_LAB_PROFILES[profile]}</b>`,
+    focused
+      ? `🎯 <b>[FOCUSED NIFTY ORB] — ${escapeTelegramHtml(String(trade.index).toUpperCase())} ATM ${leg?.type ?? ""}</b>`
+      : `⚡ <b>STRATEGY LAB · ${ALERTED_LAB_PROFILES[profile]}</b>`,
     verdict.sendTelegram && runner
       ? `🟢 <b>[GUARDED 1-LOT CALIBRATION · MANUAL UPSTOX ONLY]</b>`
       : `🧪 <i>Paper trade · research lane, not Exec-V1 · do not trade live</i>`,
@@ -86,7 +91,7 @@ export function labEntryMessage(trade: PaperTrade, opp: PaperOpportunity | null,
     `<b>Entry LTP:</b> ${leg ? rs(leg.entryLtp) : "n/a"} | <b>Fill:</b> ${rs(trade.entryPrice)}`,
     `<b>Max entry:</b> ${money.maxEntry === null ? "n/a" : rs(money.maxEntry)}`,
     `<b>Stop:</b> ${rs(trade.stopLoss)}`,
-    `<b>Target:</b> ${rs(trade.target1)}${runner ? " <i>(reference only: the runner exits on its trailing stop)</i>" : ""}`,
+    `<b>${focused ? "2R target" : "Target"}:</b> ${rs(trade.target1)}${runner ? " <i>(reference only: the runner exits on its trailing stop)</i>" : ""}`,
     `<b>Mid spread:</b> ${opp?.spread == null ? "n/a" : `${opp.spread.toFixed(2)}%`} | <b>RVOL:</b> ${rvol === null ? "n/a" : `${rvol.toFixed(2)}x`} | <b>DTE:</b> ${dte === null ? "n/a" : `${dte} trading days`}`,
     `<b>Net ₹ at target:</b> ${money.netAtTarget1 === null ? "n/a" : signedRupees(money.netAtTarget1)} | <b>at stop:</b> ${money.netAtStop === null ? "n/a" : signedRupees(money.netAtStop)} <i>(after 2026 charges)</i>`,
     escapeTelegramHtml(rationaleLine({
@@ -99,6 +104,7 @@ export function labEntryMessage(trade: PaperTrade, opp: PaperOpportunity | null,
       rvol,
       trendAligned: null,
     })),
+    ...(focused && warnings.length ? [`⚠ <b>Warnings:</b> ${escapeTelegramHtml(warnings.join(" · "))}`] : []),
   ].join("\n");
 }
 

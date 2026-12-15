@@ -119,7 +119,7 @@ function LabCard({ opp }: { opp: PaperOpportunity }) {
           <span className="text-xs text-zinc-400">{side}</span>
         </div>
         <div className="flex flex-wrap gap-2">
-          <span className="rounded bg-sky-500/15 px-2 py-0.5 text-xs font-semibold text-sky-200">{badge}</span>
+          <span className={`rounded px-2 py-0.5 text-xs font-semibold ${profile === "lab-focused-nifty-orb" ? "bg-amber-400/20 text-amber-200 ring-1 ring-amber-400" : "bg-sky-500/15 text-sky-200"}`}>{badge}</span>
           <span className="rounded bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300">{opp.status.replace(/_/g, " ")}</span>
         </div>
       </header>

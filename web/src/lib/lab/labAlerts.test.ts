@@ -55,6 +55,17 @@ describe("lab alert formatting", () => {
     assert.equal(labExitKind("CANCELLED"), null);
   });
 
+  it("focused NIFTY ORB entry has its own header, a 2R label and the lane's warning tags", () => {
+    const focusedOpp = { ...opp, reasons: ["Focused NIFTY ORB CE on the 5m bar", "ONE_LOT_SL_OVER_TRADE_CAP: 1-lot stop-loss ₹2,600, above per-trade cap ₹375", "NEWS_SENTIMENT: opposes CE (score -0.50)"] } as unknown as PaperOpportunity;
+    const text = labEntryMessage(trade({ strategyProfile: "lab-focused-nifty-orb" }), focusedOpp, NOW);
+    assert.ok(text.split("\n")[1]!.startsWith("🎯 <b>[FOCUSED NIFTY ORB] — NIFTY ATM "), text.split("\n")[1]);
+    assert.ok(text.includes("<b>2R target:</b>"));
+    assert.ok(text.includes("⚠ <b>Warnings:</b> ONE_LOT_SL_OVER_TRADE_CAP"));
+    assert.ok(text.includes("NEWS_SENTIMENT: opposes CE (score -0.50)"));
+    assert.ok(!text.includes("STRATEGY LAB ·"));
+    assert.ok(!labEntryMessage(trade({ strategyProfile: "lab-candle-5m" }), focusedOpp, NOW).includes("Warnings:"));
+  });
+
   it("post-entry manager exits show the peak reached and the R locked at exit", () => {
     assert.equal(labExitKind("PROFIT_LOCK_EXIT"), "PROFIT_LOCK_EXIT");
     assert.equal(labExitKind("MOMENTUM_FADE_EXIT"), "MOMENTUM_FADE_EXIT");
