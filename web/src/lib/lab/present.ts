@@ -137,11 +137,12 @@ export const PROFILE_FILTERS: ReadonlyArray<{ value: ProfileFilter; label: strin
   { value: "lab-scalp-2m", label: LAB_RULES["lab-scalp-2m"].label },
   { value: "lab-options-runner", label: LAB_RULES["lab-options-runner"].label },
   { value: "lab-stocks-intraday", label: LAB_RULES["lab-stocks-intraday"].label },
+  { value: "lab-focused-nifty-orb", label: "Focused NIFTY ORB" },
 ];
-export const PRIMARY_PROFILE_FILTERS: ReadonlyArray<ProfileFilter> = ["all", "exec-v1", "lab-candle-5m", "lab-options-runner"];
+export const PRIMARY_PROFILE_FILTERS: ReadonlyArray<ProfileFilter> = ["all", "exec-v1", "lab-candle-5m", "lab-options-runner", "lab-focused-nifty-orb"];
 export const RESEARCH_PROFILE_FILTERS: ReadonlyArray<ProfileFilter> = ["lab-scalp-2m", "lab-stocks-intraday"];
 // The lanes the All Active view shows: live-enabled and not negative-expectancy.
-export const ALL_ACTIVE_LANES: ReadonlyArray<StrategyProfile> = ["lab-candle-5m", "lab-options-runner"];
+export const ALL_ACTIVE_LANES: ReadonlyArray<StrategyProfile> = ["lab-candle-5m", "lab-options-runner", "lab-focused-nifty-orb"];
 
 // exec-v1 is the global default (paper APIs and the journal depend on it). /opportunities passes its own fallback of "all".
 export const DEFAULT_PROFILE_FILTER: ProfileFilter = "exec-v1";
