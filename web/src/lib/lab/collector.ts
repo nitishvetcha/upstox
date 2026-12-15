@@ -6,7 +6,7 @@ import { createPaperOpportunity } from "../services/paperOpportunityMonitor.ts";
 import { isExpiryToday, midSpreadPct } from "../services/executionFilters.ts";
 import {
   appendConfluenceEvent, CONFLUENCE_NEXT_EXPIRY_FEED_MIN, CONFLUENCE_STRATEGY_VERSION, confluenceEnabled, OiRing, runConfluenceCycle,
-  type ConfluenceSnapshot,
+  type ConfluenceDecision, type ConfluenceSnapshot,
 } from "./niftyConfluence.ts";
 import { r2 } from "../paperMath.ts";
 import { averageVolume, completedBars, istDate, runningVwap, SESSION_OPEN_MIN, sessionIndicators, type DailyContext } from "./bars.ts";
@@ -124,6 +124,8 @@ export interface LabCollectDeps {
   confluenceBreakerBlock?(): string | null;
   // NIFTY Confluence volume baseline: the prior session's last 10 completed bars (futures volume). Empty when unavailable.
   confluenceSeedBars?(index: UnderlyingId): Promise<Candle[]>;
+  // NIFTY Confluence 2nd signal on a day whose paper cap is used: alert only. Never saved as an opportunity.
+  confluenceWatch?(decision: Extract<ConfluenceDecision, { kind: "WATCH" }>): void;
   // Records one regime event per unique signal (regimeLog.ts). Optional: the collector runs without it.
   regimeLog?: { record(day: string, key: string, code: RegimeCode): void };
 }
@@ -287,6 +289,8 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
             deps.save(opportunity);
             known.push(opportunity);
             created.push(opportunity.id);
+          } else if (decision.kind === "WATCH") {
+            deps.confluenceWatch?.(decision);
           } else if (decision.kind === "NONE" && /^(BREAKER|PROVENANCE|PREMIUM_|ONE_LOT_)/.test(decision.reason)) {
             // Rule refusals a reader should see. Quiet non-events (no break, weak body, layer misses) stay in the events log.
             blocked.push(`${index} ${profile}: ${decision.reason}`);

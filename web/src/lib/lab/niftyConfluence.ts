@@ -280,7 +280,11 @@ export type ConfluenceDecision =
   | { kind: "NEAR_MISS"; reason: string }
   | { kind: "TRADE"; direction: Direction; strike: number; expiry: string; ltp: number; instrumentKey: string | null;
       ask: number; iv: number | null; delta: number | null; oi: number; volume: number; spot: number; lotSize: number | null;
-      entry: number; stop: number; target: number; meta: ConfluenceMeta; signalTime: string };
+      entry: number; stop: number; target: number; meta: ConfluenceMeta; signalTime: string }
+  // A valid signal after the daily paper cap is used. Watch only: nothing opens, nothing counts in the official 20-trade exam.
+  | { kind: "WATCH"; direction: Direction; strike: number; expiry: string; ltp: number; instrumentKey: string | null;
+      ask: number; stop: number; target: number; oi15mCePct: number | null; oi15mPePct: number | null; heavyweights: string;
+      meta: ConfluenceMeta; signalTime: string; reasons: string[] };
 
 export function runConfluenceCycle(input: ConfluenceCycleInput): ConfluenceDecision {
   const at = input.now.getTime();
@@ -306,7 +310,6 @@ export function runConfluenceCycle(input: ConfluenceCycleInput): ConfluenceDecis
   const hit = l1.hit;
   if (input.evaluatedBars.has(hit.signalTime)) return { kind: "NONE", reason: "ALREADY_EVALUATED" };
   input.evaluatedBars.add(hit.signalTime);
-  if (input.tradesToday >= 1) return { kind: "NONE", reason: "DAILY_CAP_REACHED" };
   if (!active || !atm) return { kind: "NONE", reason: rolled ? "NEXT_EXPIRY_UNAVAILABLE" : "NO_CHAIN" };
 
   const l2 = layer2(hit.direction, atmStats);
@@ -324,12 +327,6 @@ export function runConfluenceCycle(input: ConfluenceCycleInput): ConfluenceDecis
     });
     return { kind: "NEAR_MISS", reason };
   }
-  if (input.openTrade) return { kind: "NONE", reason: "TRADE_ALREADY_OPEN" };
-  if (input.breakerBlock !== null) return { kind: "NONE", reason: `BREAKER: ${input.breakerBlock}` };
-  if (!active.provenanceOk) return { kind: "NONE", reason: "PROVENANCE_NOT_LIVE" };
-  const plan = confluencePlan(leg.ask, active.lotSize);
-  if (!plan.ok) return { kind: "NONE", reason: plan.reason };
-
   const meta: ConfluenceMeta = {
     direction: hit.direction, strike: atm.strike, expiry: active.expiry, rolledToNextExpiry: rolled,
     expiryTag: isExpiryToday(active.expiry, input.now) ? "0-DTE" : null,
@@ -340,10 +337,107 @@ export function runConfluenceCycle(input: ConfluenceCycleInput): ConfluenceDecis
     distinctOiTicks: atmStats?.ticks ?? 0,
     heavyweightGreen: l3.green, heavyweightTotal: l3.total,
   };
+
+  // The daily paper cap is used: a valid 2nd signal is watch only. It is logged and alerted, never opened or scored.
+  if (input.tradesToday >= 1) {
+    if (!active.provenanceOk) return { kind: "NONE", reason: "PROVENANCE_NOT_LIVE" };
+    const ask = leg.ask;
+    if (ask === null || !(ask > CONFLUENCE_MIN_PREMIUM)) return { kind: "NONE", reason: `PREMIUM_AT_OR_BELOW_${CONFLUENCE_MIN_PREMIUM}` };
+    const levels = confluenceLevels(ask);
+    const heavyweights = `${l3.green}/${l3.total}`;
+    const reasons = watchReasons(meta);
+    input.log({
+      event: "SECOND_SIGNAL_WATCH_ONLY", at: input.now.toISOString(), signalTime: hit.signalTime, direction: hit.direction,
+      strike: atm.strike, expiry: active.expiry, instrumentKey: leg.instrumentKey ?? null, entryAsk: ask, entryLtp: leg.ltp,
+      stop: levels.stop, target: levels.target, oi15mCePct: meta.ceOiChangePct, oi15mPePct: meta.peOiChangePct,
+      oi15mCeDelta: atmStats?.ceDelta ?? null, oi15mPeDelta: atmStats?.peDelta ?? null, distinctOiTicks: meta.distinctOiTicks,
+      heavyweights, reasons,
+    });
+    return {
+      kind: "WATCH", direction: hit.direction, strike: atm.strike, expiry: active.expiry, ltp: leg.ltp,
+      instrumentKey: leg.instrumentKey ?? null, ask, stop: levels.stop, target: levels.target,
+      oi15mCePct: meta.ceOiChangePct, oi15mPePct: meta.peOiChangePct, heavyweights, meta, signalTime: hit.signalTime, reasons,
+    };
+  }
+  if (input.openTrade) return { kind: "NONE", reason: "TRADE_ALREADY_OPEN" };
+  if (input.breakerBlock !== null) return { kind: "NONE", reason: `BREAKER: ${input.breakerBlock}` };
+  if (!active.provenanceOk) return { kind: "NONE", reason: "PROVENANCE_NOT_LIVE" };
+  const plan = confluencePlan(leg.ask, active.lotSize);
+  if (!plan.ok) return { kind: "NONE", reason: plan.reason };
+
   input.log({ event: "TRIGGERED", at: input.now.toISOString(), signalTime: hit.signalTime, direction: hit.direction, strike: atm.strike, expiry: active.expiry, ask: leg.ask, meta });
   return {
     kind: "TRADE", direction: hit.direction, strike: atm.strike, expiry: active.expiry, ltp: leg.ltp,
     instrumentKey: leg.instrumentKey ?? null, ask: plan.entry, iv: leg.iv, delta: leg.delta, oi: leg.oi, volume: leg.volume,
     spot: active.spot, lotSize: active.lotSize, entry: plan.entry, stop: plan.stop, target: plan.target, meta, signalTime: hit.signalTime,
   };
+}
+
+// ── 2nd-signal watch (watch only) ─────────────────────────────────────────────────────────────────
+
+// The three confluence reasons, in words, for the alert and the card. The layer numbers match the header rules.
+function watchReasons(m: ConfluenceMeta): string[] {
+  const side = m.direction === "CE" ? "PDH" : "PDL";
+  const oi = m.direction === "CE" ? m.ceOiChangePct : m.peOiChangePct;
+  return [
+    `Layer 1: ${side} ${m.breakLevel} broken on a fresh 5m close, volume ${m.volumeRatio}x the 10-bar baseline`,
+    `Layer 2: ATM ${m.direction} OI ${oi ?? "n/a"}% over ${m.oiSpanMinutes} min (${m.distinctOiTicks} OI changes)`,
+    `Layer 3: ${m.heavyweightGreen}/${m.heavyweightTotal} heavyweights ${m.direction === "CE" ? "above" : "below"} previous close`,
+  ];
+}
+
+// Which path a decision takes. Only PAPER_OPEN reaches the paper book; WATCH_ONLY is logged and alerted, never opened or scored.
+export type ConfluenceOutcome = "PAPER_OPEN" | "WATCH_ONLY" | "NONE";
+export function confluenceOutcome(d: ConfluenceDecision): ConfluenceOutcome {
+  return d.kind === "TRADE" ? "PAPER_OPEN" : d.kind === "WATCH" ? "WATCH_ONLY" : "NONE";
+}
+
+const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// Telegram (HTML). The header and the watch-only line are fixed wording.
+export function confluenceWatchText(d: Extract<ConfluenceDecision, { kind: "WATCH" }>): string {
+  return [
+    `👀 <b>[CONFLUENCE — 2ND SIGNAL WATCH ONLY] — NIFTY ATM ${d.direction}</b>`,
+    `${d.strike} ${d.direction} · expiry ${escapeHtml(d.expiry)}${d.meta.expiryTag ? " (0-DTE)" : ""}`,
+    `Entry ₹${d.ask} · SL ₹${d.stop} (−${CONFLUENCE_STOP_POINTS}) · Target ₹${d.target} (+${CONFLUENCE_TARGET_POINTS})`,
+    `<b>Watch only — daily paper cap (1/day) already used.</b> No paper trade is opened and nothing counts in the 20-trade exam.`,
+    ...d.reasons.map((r) => `• ${escapeHtml(r)}`),
+  ].join("\n");
+}
+
+export interface SecondSignalWatch {
+  at: string; signalTime: string; direction: Direction; strike: number; expiry: string;
+  entryAsk: number; stop: number; target: number; oi15mCePct: number | null; oi15mPePct: number | null;
+  heavyweights: string; reasons: string[];
+}
+
+// Pure: the watch rows on one IST day from raw events-log lines, newest first, one row per bar and side.
+export function parseSecondSignalWatches(lines: string[], day: string): SecondSignalWatch[] {
+  const out: SecondSignalWatch[] = [];
+  for (const line of lines) {
+    if (!line.includes("SECOND_SIGNAL_WATCH_ONLY")) continue;
+    let e: Record<string, unknown>;
+    try { e = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+    if (e.event !== "SECOND_SIGNAL_WATCH_ONLY" || typeof e.at !== "string" || istDate(e.at) !== day) continue;
+    out.push({
+      at: e.at, signalTime: String(e.signalTime), direction: e.direction as Direction, strike: Number(e.strike), expiry: String(e.expiry),
+      entryAsk: Number(e.entryAsk), stop: Number(e.stop), target: Number(e.target),
+      oi15mCePct: typeof e.oi15mCePct === "number" ? e.oi15mCePct : null, oi15mPePct: typeof e.oi15mPePct === "number" ? e.oi15mPePct : null,
+      heavyweights: String(e.heavyweights), reasons: Array.isArray(e.reasons) ? e.reasons.map(String) : [],
+    });
+  }
+  const seen = new Set<string>();
+  return out
+    .filter((w) => { const k = `${w.signalTime}|${w.direction}|${w.strike}`; if (seen.has(k)) return false; seen.add(k); return true; })
+    .sort((a, b) => b.at.localeCompare(a.at));
+}
+
+// Best-effort read for the UI: a missing or unreadable log is an empty list, never a page error.
+// shortcut: reads the whole events file per render, fine for one trading day of OI samples; tail the file once it grows.
+export function readSecondSignalWatches(day: string): SecondSignalWatch[] {
+  try {
+    return parseSecondSignalWatches(fs.readFileSync(path.join(dataRoot(), "confluence-scanner", "events.jsonl"), "utf8").split("\n"), day);
+  } catch {
+    return [];
+  }
 }

@@ -20,7 +20,8 @@ import { LAB_STOCKS_STRATEGY, runLabStocksCycle, STOCK_CANDLE_TTL_MS } from "./s
 import { closes15mOf, STOCK_MAX_OPEN, type StockPrior } from "./stocks.ts";
 import { recordPremiumObservations } from "./premiumObservations.ts";
 import { recordRegimeEvent } from "./regimeLog.ts";
-import { priorSessionSeed } from "./niftyConfluence.ts";
+import { confluenceWatchText, priorSessionSeed } from "./niftyConfluence.ts";
+import { getNotificationConfig, sendTelegramMessage } from "../services/notificationService.ts";
 import { VIX_KEY } from "../services/historicalContext.ts";
 import { logEvent } from "../ops/structuredLog.ts";
 
@@ -74,6 +75,13 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
       return r.allowed ? null : (r.reason ?? "circuit breaker active");
     },
     confluenceSeedBars: (index) => (provider ? confluenceSeedBars(provider, index, now) : Promise.resolve([])),
+    // NIFTY Confluence 2nd signal: a watch alert only, gated like the other lab alerts. The decision dedupes per bar upstream.
+    confluenceWatch: (d) => {
+      if (!getNotificationConfig().enabled) return;
+      sendTelegramMessage(confluenceWatchText(d)).then((r) => {
+        if (!r.success) logEvent("warn", "lab_confluence_watch_send_failed", { error: r.error ?? "unknown" });
+      }).catch((err: unknown) => logEvent("warn", "lab_confluence_watch_send_failed", { error: err instanceof Error ? err.message : String(err) }));
+    },
     // Live India VIX from the index quote. No trade time, or one older than 5 minutes, is unavailable and the candle gate fails open.
     vixLevel: async () => {
       const q = provider?.getIndexLtp ? await provider.getIndexLtp(VIX_KEY).catch(() => null) : null;

@@ -15,7 +15,11 @@ import {
   runConfluenceCycle,
   usesNextExpiry,
   HEAVYWEIGHTS,
+  confluenceOutcome,
+  confluenceWatchText,
+  parseSecondSignalWatches,
   type ChainRow,
+  type ConfluenceDecision,
   type ConfluenceCycleInput,
   type ConfluenceSnapshot,
   type OiStats,
@@ -382,8 +386,82 @@ describe("runConfluenceCycle", () => {
     assert.deepEqual(runConfluenceCycle(input({ prevClose: 101 }).in), { kind: "NONE", reason: "NO_FRESH_BREAK" });
   });
 
-  it("allows one trade a day: a second signal is refused by the daily cap", () => {
-    assert.deepEqual(runConfluenceCycle(input({ tradesToday: 1 }).in), { kind: "NONE", reason: "DAILY_CAP_REACHED" });
+  it("a 1st valid signal opens a paper trade, and the outcome is PAPER_OPEN", () => {
+    const d = runConfluenceCycle(input().in);
+    assert.equal(d.kind, "TRADE");
+    assert.equal(confluenceOutcome(d), "PAPER_OPEN");
+  });
+
+  it("a 2nd valid signal on a used cap is watch only: logged as SECOND_SIGNAL_WATCH_ONLY, never TRIGGERED", () => {
+    const { in: i, logs } = input({ tradesToday: 1 });
+    const d = runConfluenceCycle(i);
+    assert.equal(d.kind, "WATCH");
+    if (d.kind !== "WATCH") return;
+    assert.equal(confluenceOutcome(d), "WATCH_ONLY");
+    assert.equal(d.ask, 45);
+    assert.equal(d.stop, 25);
+    assert.equal(d.target, 75);
+    assert.equal(d.heavyweights, "4/5");
+    assert.equal(d.reasons.length, 3);
+    assert.equal(logs.filter((e) => e.event === "TRIGGERED").length, 0);
+    const w = logs.find((e) => e.event === "SECOND_SIGNAL_WATCH_ONLY");
+    assert.ok(w);
+    assert.equal(w.entryAsk, 45);
+    assert.equal(w.stop, 25);
+    assert.equal(w.target, 75);
+    assert.equal(w.heavyweights, "4/5");
+  });
+
+  it("the watch path dedupes the same signal bar across cycles", () => {
+    const evaluatedBars = new Set<string>();
+    const first = input({ tradesToday: 1, evaluatedBars });
+    assert.equal(runConfluenceCycle(first.in).kind, "WATCH");
+    const again = input({ tradesToday: 1, evaluatedBars });
+    assert.deepEqual(runConfluenceCycle(again.in), { kind: "NONE", reason: "ALREADY_EVALUATED" });
+    assert.equal(again.logs.filter((e) => e.event === "SECOND_SIGNAL_WATCH_ONLY").length, 0);
+  });
+
+  it("a 2nd signal that fails a layer is still a near miss, not a watch", () => {
+    const d = runConfluenceCycle(input({ tradesToday: 1, front: snapshot("2026-12-22", { green: 3 }) }).in);
+    assert.deepEqual(d, { kind: "NEAR_MISS", reason: "HEAVYWEIGHTS_3_OF_5" });
+  });
+
+  it("a 2nd signal at or below Rs 30 is refused, and a provenance-off 2nd signal is refused", () => {
+    assert.deepEqual(runConfluenceCycle(input({ tradesToday: 1, front: snapshot("2026-12-22", { ceAsk: 30 }) }).in), { kind: "NONE", reason: "PREMIUM_AT_OR_BELOW_30" });
+    assert.deepEqual(runConfluenceCycle(input({ tradesToday: 1, front: snapshot("2026-12-22", { provenanceOk: false }) }).in), { kind: "NONE", reason: "PROVENANCE_NOT_LIVE" });
+  });
+
+  it("a breaker block does not stop a watch, because nothing opens", () => {
+    assert.equal(runConfluenceCycle(input({ tradesToday: 1, breakerBlock: "DAILY_LOSS" }).in).kind, "WATCH");
+  });
+
+  it("the watch alert text carries the header, the levels and the watch-only line", () => {
+    const d = runConfluenceCycle(input({ tradesToday: 1 }).in);
+    assert.equal(d.kind, "WATCH");
+    if (d.kind !== "WATCH") return;
+    const text = confluenceWatchText(d);
+    assert.ok(text.includes("[CONFLUENCE — 2ND SIGNAL WATCH ONLY] — NIFTY ATM CE"));
+    assert.ok(text.includes("Entry ₹45 · SL ₹25 (−20) · Target ₹75 (+30)"));
+    assert.ok(text.includes("Watch only — daily paper cap (1/day) already used."));
+  });
+
+  it("parseSecondSignalWatches keeps only watch rows on the given IST day, one per bar and side", () => {
+    const watch = (at: string, signalTime: string, direction = "CE") => JSON.stringify({
+      event: "SECOND_SIGNAL_WATCH_ONLY", at, signalTime, direction, strike: 24100, expiry: "2026-12-15",
+      entryAsk: 45, stop: 25, target: 75, oi15mCePct: -10, oi15mPePct: 2, heavyweights: "4/5", reasons: ["a", "b", "c"],
+    });
+    const lines = [
+      watch(ts(T10_10), ts(T10_10)),
+      watch(ts(T10_10), ts(T10_10)),                  // duplicate of the same bar and side: dropped
+      watch(ts(hm(11, 0)), ts(hm(11, 0)), "PE"),      // a different side on another bar: kept
+      watch("2026-12-22T10:10:00+05:30", "2026-12-22T10:10:00+05:30"), // another day: dropped
+      JSON.stringify({ event: "TRIGGERED", at: ts(T10_10), signalTime: ts(T10_10) }),
+      "not json",
+    ];
+    const rows = parseSecondSignalWatches(lines, "2026-12-15");
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].direction, "PE"); // newest first
+    assert.equal(rows[1].entryAsk, 45);
   });
 
   it("refuses to open while a confluence trade is already open", () => {

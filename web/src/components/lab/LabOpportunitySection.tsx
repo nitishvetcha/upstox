@@ -13,6 +13,7 @@ import { istToday } from "@/lib/time";
 import { numText } from "@/lib/displayNumbers";
 import { labCardMoney } from "@/lib/lab/cardMoney";
 import { LabIntradayChart } from "./LabIntradayChart";
+import { readSecondSignalWatches, type SecondSignalWatch } from "@/lib/lab/niftyConfluence";
 
 // Premium levels for the option chart. The live trade's stop moves when the trail runs, so it is read from the trade.
 function optionLevelsOf(opp: PaperOpportunity): OptionLevels | null {
@@ -63,6 +64,7 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
       ) : (
         newest.map((o) => <LabCard key={o.id} opp={o} />)
       )}
+      {(filter === "all" || filter === "lab-nifty-confluence") && <WatchOnlySection day={today} />}
       {activity.length > 0 && (
         <section aria-label="Today's lab session activity" className="space-y-2">
           <h3 className="text-sm font-semibold text-zinc-200">Today&apos;s Lab Session Activity <span className="text-xs font-normal text-zinc-500">({activity.length})</span></h3>
@@ -72,6 +74,37 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
         </section>
       )}
     </section>
+  );
+}
+
+// 2nd Confluence signals on a day whose paper cap is used. Watch only: never a paper trade, never in the count above.
+function WatchOnlySection({ day }: { day: string }) {
+  const watches = readSecondSignalWatches(day).slice(0, MAX_CARDS);
+  if (watches.length === 0) return null;
+  return (
+    <section aria-label="NIFTY Confluence watch only (2nd signal)" className="space-y-2">
+      <h3 className="text-sm font-semibold text-zinc-200">Watch only (2nd signal) <span className="text-xs font-normal text-zinc-500">({watches.length}) · not paper trades, not in the 20-trade exam</span></h3>
+      {watches.map((w) => <WatchCard key={`${w.signalTime}|${w.direction}|${w.strike}`} w={w} />)}
+    </section>
+  );
+}
+
+function WatchCard({ w }: { w: SecondSignalWatch }) {
+  return (
+    <article className="rounded-2xl border border-violet-800/60 bg-zinc-950/40 p-4">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-zinc-100">NIFTY {w.strike} {w.direction}</span>
+        <span className="rounded bg-violet-500/20 px-2 py-0.5 text-xs font-semibold text-violet-200 ring-1 ring-violet-400">WATCH ONLY (2ND SIGNAL)</span>
+      </header>
+      <dl className="mt-3 grid grid-cols-2 gap-2 text-sm text-zinc-300 sm:grid-cols-4">
+        <div><dt className="text-xs text-zinc-500">Entry (ask)</dt><dd className="font-medium">{rupees(w.entryAsk)}</dd></div>
+        <div><dt className="text-xs text-zinc-500">SL (−20)</dt><dd className="font-medium">{rupees(w.stop)}</dd></div>
+        <div><dt className="text-xs text-zinc-500">Target (+30)</dt><dd className="font-medium">{rupees(w.target)}</dd></div>
+        <div><dt className="text-xs text-zinc-500">Heavyweights</dt><dd className="font-medium">{w.heavyweights}</dd></div>
+      </dl>
+      <ul className="mt-2 list-disc pl-5 text-xs text-zinc-400">{w.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+      <p className="mt-2 text-xs text-zinc-500">Signal {istClock(w.at)} · Watch only: daily paper cap (1/day) already used.</p>
+    </article>
   );
 }
 
