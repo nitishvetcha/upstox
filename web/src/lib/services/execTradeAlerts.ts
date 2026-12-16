@@ -178,7 +178,7 @@ export async function dispatchPendingTradeAlerts(ledger: AlertLedger, now: Date,
       if (pendingEntry) {
         const grade = t.opportunityId ? getPaperOpportunity(t.opportunityId)?.grade ?? null : null;
         const alert = entryAlertFor(t, { grade, lockedOut, now });
-        if (!alert.verdict?.sendTelegram) continue; // B/C, Rejected and fail-closed states never reach Telegram
+        if (alert.verdict?.buy !== true) continue; // only an actionable BUY reaches Telegram; WAIT stays pending and sends if it turns BUY
         entryBuy = alert.verdict.buy === true;
         text = renderEntryAlert(alert);
       } else {

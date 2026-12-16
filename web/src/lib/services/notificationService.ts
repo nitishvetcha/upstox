@@ -591,9 +591,9 @@ export async function notifyOpportunitySignal(
     ],
   };
 
-  // Dispatch in parallel. Real-money lanes reach Telegram only on a green or blue verdict; paper-only lanes keep alerting
-  // under their paper headline. A held-back send carries no error, so the claim stays set.
-  const tgAllowed = verdict.sendTelegram || verdict.state === "PAPER_ONLY";
+  // Dispatch in parallel. Telegram carries only an actionable BUY; WAIT, paper and blocked states stay off it (Discord unchanged).
+  // A held-back send carries no error, so the claim stays set.
+  const tgAllowed = verdict.buy === true;
   const [tgRes, dcRes] = await Promise.all([
     tgAllowed ? sendTelegramMessage(tgHtml, cfg, inlineKeyboard) : Promise.resolve({ success: false, error: undefined }),
     sendDiscordWebhook(discordEmbed, cfg),
@@ -642,14 +642,7 @@ export async function notifyTradeExit(
     ? `PROFIT TARGET HIT: ${opp.underlying} ${opp.strike || ""} ${opp.optionType || ""}`
     : `POSITION CLOSED: ${opp.underlying} ${opp.strike || ""} ${opp.optionType || ""}`;
 
-  const tgHtml = [
-    `<b>${emoji} ${escapeTelegramHtml(titleText)}</b>`,
-    `<b>Outcome:</b> ${escapeTelegramHtml(exitReason)}`,
-    `<b>Realized P&L:</b> ${realizedPnl >= 0 ? "+" : ""}₹${realizedPnl.toFixed(1)}/unit`,
-    `<b>Realized R:</b> <b>${realizedR >= 0 ? "+" : ""}${realizedR.toFixed(2)}R</b>`,
-    `<b>Exit Price:</b> ₹${(opp.exitPrice ?? opp.lastLivePrice ?? 0).toFixed(1)} (Entry: ₹${opp.entry.toFixed(1)})`,
-  ].join("\n");
-
+  // Paper exits go to Discord only: Telegram carries actionable alerts, and a closed paper trade is not one.
   const discordColor = isWin ? 0x10b981 : 0xef4444;
   const discordEmbed: DiscordEmbedPayload = {
     title: `${emoji} ${titleText}`,
@@ -662,18 +655,14 @@ export async function notifyTradeExit(
     ],
   };
 
-  const [tgRes, dcRes] = await Promise.all([
-    sendTelegramMessage(tgHtml, cfg),
-    sendDiscordWebhook(discordEmbed, cfg),
-  ]);
-  const delivered = tgRes.success || dcRes.success;
-  await settleAlert(dedupKey, cfg, delivered, tgRes.error || dcRes.error);
+  const dcRes = await sendDiscordWebhook(discordEmbed, cfg);
+  await settleAlert(dedupKey, cfg, dcRes.success, dcRes.error);
 
   return {
-    alerted: delivered,
-    telegram: tgRes.success,
+    alerted: dcRes.success,
+    telegram: false,
     discord: dcRes.success,
-    error: tgRes.error || dcRes.error,
+    error: dcRes.error,
   };
 }
 
@@ -788,18 +777,12 @@ export async function sendSwingPickAlert(pick: {
 }
 
 /** Sends a compact 15:40 IST Daily Wrap heartbeat when Swing-V1 returns NO_SETUP. */
-export async function sendDailyWrapHeartbeat(params: {
+export async function sendDailyWrapHeartbeat(_params: {
   dateIst: string;
   swingStatus: string;
   // Omitted unless the caller counted them: a guessed count would read as a fact.
   paperOptionsCount?: number;
 }): Promise<{ ok: boolean; error?: string }> {
-  const cfg = getNotificationConfig();
-  if (!cfg.telegramBotToken || !cfg.telegramChatId) {
-    return { ok: false, error: "Telegram not configured" };
-  }
-  const options = params.paperOptionsCount === undefined ? "" : ` | Options Paper Trades Today: ${params.paperOptionsCount}`;
-  const text = `📊 Daily Wrap (${params.dateIst} IST) | Swing-V1: ${params.swingStatus}${options}`;
-  const res = await sendTelegramMessage(text, cfg);
-  return { ok: res.success, error: res.error };
+  // Not sent to Telegram: a NO_SETUP day is not actionable. Returns ok so the swing scan records the verdict and does not retry.
+  return { ok: true };
 }

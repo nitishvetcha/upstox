@@ -23,7 +23,7 @@ before(() => {
 });
 
 const pendingEntry = (id: string) =>
-  ({ id, index: "nifty", expiry: "2026-12-17", status: "OPEN", filterVersion: EXEC_V1_2_FILTER_VERSION, legs: [{ side: "BUY", type: "CE", strike: 24500 }],
+  ({ id, index: "nifty", expiry: "2026-12-17", status: "OPEN", filterVersion: EXEC_V1_2_FILTER_VERSION, legs: [{ side: "BUY", type: "CE", strike: 24500, entryLtp: 139.5 }], // a live LTP makes the verdict BUY; only BUY reaches Telegram
      entryPrice: 142.5, entryTimestamp: "2026-12-11T05:00:00.000Z", stopLoss: 116.85, target1: 178, target2: 210, quantity: 75, lots: 1,
      riskAmount: 1000, entryAlertStatus: null, exitAlertStatus: null, entrySpreadPct: 0.8, entryQuoteAgeMs: 1200,
      opportunityId: "opp_aplus" }) as unknown as PaperTrade;

@@ -40,8 +40,8 @@ function createDummyOpportunity(overrides?: Partial<PaperOpportunity>): PaperOpp
     direction: "BULLISH",
     entry: 125,
     stop: 98,
-    target1: 160,
-    target2: 195,
+    target1: 200,
+    target2: 240,
     riskPerUnit: 27,
     rewardToTarget1: 35,
     rewardToTarget2: 70,
@@ -259,13 +259,10 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
       return { ok: true, status: 200, json: async () => ({ ok: true }), text: async () => "" } as Response;
     }) as typeof fetch;
     try {
-      const opp = createDummyOpportunity({ id: "sensex-lot-1", grade: "A", underlying: "SENSEX" });
-      await notifyOpportunitySignal(opp, { verifiedChain: true, signalAt: new Date().toISOString() });
-      assert.ok(sentBody.includes("1 lot = 20 qty"), "no provider lot: the shared table's SENSEX 20");
-      assert.ok(!sentBody.includes("1 lot = 25 qty"), "never the 25 that the table no longer uses in 2026");
-      clearAlertCache();
-      await notifyOpportunitySignal(createDummyOpportunity({ id: "sensex-lot-2", grade: "A", underlying: "SENSEX" }), { verifiedChain: true, lotSize: 25, signalAt: new Date().toISOString() });
-      assert.ok(sentBody.includes("1 lot = 25 qty"), "a positive provider lot wins");
+      // SENSEX is not a real-money index, so it is never a BUY and nothing reaches Telegram, whatever its lot.
+      const res = await notifyOpportunitySignal(createDummyOpportunity({ id: "sensex-lot-1", grade: "A", underlying: "SENSEX", entry: 100, stop: 90, target1: 300, target2: 400 }), { verifiedChain: true, signalAt: new Date().toISOString() });
+      assert.equal(res.telegram, false);
+      assert.equal(sentBody, "", "SENSEX is not actionable");
     } finally {
       globalThis.fetch = originalFetch;
       delete process.env.NOTIFICATION_ENABLED;
@@ -317,7 +314,7 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
     }
   });
 
-  it("formats sendDailyWrapHeartbeat with NO_SETUP status", async () => {
+  it("records a NO_SETUP day as done without sending it to Telegram", async () => {
     process.env.TELEGRAM_BOT_TOKEN = "mock_bot_token";
     process.env.TELEGRAM_CHAT_ID = "123456";
 
@@ -334,11 +331,8 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
         swingStatus: "NO_SETUP",
         paperOptionsCount: 3,
       });
-      assert.equal(res.ok, true);
-      assert.ok(sentBody.includes("Daily Wrap (26 Nov IST)"));
-      assert.ok(sentBody.includes("Swing-V1: NO_SETUP"));
-      assert.ok(sentBody.includes("Options Paper Trades Today: 3"));
-      assert.ok(!sentBody.includes("Bot Healthy"), "the wrap does not claim a runner status it did not check");
+      assert.equal(res.ok, true, "the scan records NO_SETUP as done, so it is not retried");
+      assert.equal(sentBody, "", "a NO_SETUP day is not sent to Telegram");
     } finally {
       globalThis.fetch = originalFetch;
       delete process.env.TELEGRAM_BOT_TOKEN;
@@ -408,10 +402,10 @@ describe("notificationService — formatting, delivery retries and restart dedup
     assert.match(text, /<b>/, "our own tags are untouched");
   });
 
-  it("an exit alert escapes its outcome text for Telegram", async () => {
+  it("a paper exit is not sent to Telegram", async () => {
     const res = await notifyTradeExit(createDummyOpportunity({ id: "exit-esc-1" }), "STOP <LOSS> & gap", -20, -1);
-    assert.equal(res.telegram, true, res.error);
-    assert.match(String(posts[0]!.text), /Outcome:<\/b> STOP &lt;LOSS&gt; &amp; gap/);
+    assert.equal(res.telegram, false);
+    assert.equal(posts.length, 0);
   });
 
   it("a configured channel that fails releases the pick, so the next scan retries it", async () => {
@@ -552,12 +546,12 @@ describe("Telegram formatters: gates, lanes and claim release", () => {
     }
   });
 
-  it("names a live lab lane in the alert", async () => {
+  it("a paper lab candle alert is not sent to Telegram", async () => {
     const cap = captureFetch();
     try {
-      await notifyOpportunitySignal(createDummyOpportunity({ grade: "A+" }), { verifiedChain: true, signalAt: new Date().toISOString(), labProfile: "lab-candle-5m", lotSize: 75 });
-      assert.ok(cap.bodies[0].includes("<b>Lane:</b> lab-candle-5m"));
-      assert.ok(cap.bodies[0].includes("[PAPER VALIDATION — DO NOT TRADE LIVE]"), "paper lab lane keeps the paper header");
+      const res = await notifyOpportunitySignal(createDummyOpportunity({ grade: "A+" }), { verifiedChain: true, signalAt: new Date().toISOString(), labProfile: "lab-candle-5m", lotSize: 75 });
+      assert.equal(res.telegram, false);
+      assert.equal(cap.bodies.length, 0, "paper is not actionable");
     } finally {
       cap.restore();
     }

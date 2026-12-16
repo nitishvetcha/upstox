@@ -6,7 +6,7 @@ import { rationaleLine } from "../recommendations/rationale.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { escapeTelegramHtml, signedRupees } from "../services/notificationService.ts";
-import { istMinutes, istToday, isTradingDay } from "../time.ts";
+import { istToday } from "../time.ts";
 import { labCardMoney } from "./cardMoney.ts";
 import { actionVerdict, type ActionVerdict, type VerdictLane } from "../recommendations/actionVerdict.ts";
 import { gradeCandidate } from "../recommendations/grade.ts";
@@ -24,8 +24,6 @@ const isAlerted = (p: unknown): p is AlertedProfile => typeof p === "string" && 
 
 // An entry or exit older than this is not announced: after a redeploy without the durable dedup keys, old trades stay quiet.
 export const LAB_ALERT_FRESH_MS = 30 * 60_000;
-export const LAB_DIGEST_FROM_MIN = 15 * 60 + 32;
-const LAB_DIGEST_TO_MIN = 16 * 60; // a process that starts later skips the day rather than send a stale digest
 
 export type LabExitKind = "TARGET" | "TRAIL_STOP" | "STOP" | "EOD_EXIT" | "PROFIT_LOCK_EXIT" | "MOMENTUM_FADE_EXIT";
 const CLOSED = new Set(["TARGET_HIT", "STOPPED_OUT", "EXPIRED", "CLOSED", "SETTLEMENT_PENDING", "SETTLED_VERIFIED", "SETTLEMENT_UNVERIFIED"]);
@@ -194,10 +192,10 @@ export interface LabAlertDeps {
 }
 
 // One pass: entry alerts, exit alerts, then the digest when its window is open. Each key is sent at most once.
-export async function runLabAlerts(deps: LabAlertDeps): Promise<{ entries: number; exits: number; digest: boolean }> {
+export async function runLabAlerts(deps: LabAlertDeps): Promise<{ entries: number; exits: number }> {
   const nowMs = deps.now.getTime();
   const fresh = (iso: string | null) => iso !== null && nowMs - Date.parse(iso) >= 0 && nowMs - Date.parse(iso) <= LAB_ALERT_FRESH_MS;
-  const out = { entries: 0, exits: 0, digest: false };
+  const out = { entries: 0, exits: 0 };
   const deliver = async (key: string, text: () => string) => {
     if (!deps.claim(key)) return false;
     const ok = await deps.send(text()).catch(() => false);
@@ -209,8 +207,8 @@ export async function runLabAlerts(deps: LabAlertDeps): Promise<{ entries: numbe
     if (!isAlerted(t.strategyProfile) || t.instrumentType === "STOCK") continue;
     if (t.status !== "PENDING" && t.status !== "CANCELLED" && t.status !== "REJECTED" && fresh(t.entryTimestamp)) {
       const opp = t.opportunityId ? deps.opportunity(t.opportunityId) : null;
-      // Option Runner entries reach Telegram only on a green or blue verdict (A/A+ with a usable fill); candle entries stay paper.
-      const sendable = t.strategyProfile !== "lab-options-runner" || labEntryVerdict(t, opp, lockedOut).sendTelegram;
+      // Only an actionable Option Runner BUY reaches Telegram; paper candle and ORB entries and WAIT states stay off it.
+      const sendable = t.strategyProfile === "lab-options-runner" && labEntryVerdict(t, opp, lockedOut).buy === true;
       if (sendable && await deliver(`LAB_ENTRY|${t.id}`, () => labEntryMessage(t, opp, deps.now, lockedOut))) {
         out.entries++;
         deps.markEntryAnnounced?.(t.id);
@@ -219,14 +217,11 @@ export async function runLabAlerts(deps: LabAlertDeps): Promise<{ entries: numbe
     const kind = labExitKind(t.exitReason);
     // An exit goes out only when its entry was announced: the trade's own flag, else a still-held entry claim (older trades).
     const entryAnnounced = t.entryAlertStatus === "SENT" || (deps.announced?.(`LAB_ENTRY|${t.id}`) ?? true);
-    if (kind && CLOSED.has(t.status) && fresh(t.exitTimestamp) && entryAnnounced) {
+    // Only a real-money Option Runner exit is actionable; paper exits stay off Telegram.
+    if (kind && t.strategyProfile === "lab-options-runner" && CLOSED.has(t.status) && fresh(t.exitTimestamp) && entryAnnounced) {
       if (await deliver(`LAB_EXIT|${t.id}`, () => labExitMessage(t, kind))) out.exits++;
     }
   }
-  const day = istToday(deps.now);
-  const minute = istMinutes(deps.now).minutes;
-  if (isTradingDay(day) && minute >= LAB_DIGEST_FROM_MIN && minute < LAB_DIGEST_TO_MIN) {
-    out.digest = await deliver(`LAB_EOD|${day}`, () => labEodDigest({ day, readiness: deps.readiness, dailyContext: deps.dailyContext, trades: deps.trades, spreadBlocks: deps.spreadBlocks(day), regime: deps.regime?.(day) }));
-  }
+  // The end-of-day lab digest is no longer sent: it is status, not an action.
   return out;
 }

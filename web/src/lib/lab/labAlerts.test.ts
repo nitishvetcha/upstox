@@ -126,8 +126,8 @@ describe("lab alert formatting", () => {
 describe("runLabAlerts", () => {
   it("sends one entry per trade ID across cycles", async () => {
     const d = deps({ trades: [trade()] });
-    assert.deepEqual(await runLabAlerts(d), { entries: 1, exits: 0, digest: false });
-    assert.deepEqual(await runLabAlerts(d), { entries: 0, exits: 0, digest: false });
+    assert.deepEqual(await runLabAlerts(d), { entries: 1, exits: 0 });
+    assert.deepEqual(await runLabAlerts(d), { entries: 0, exits: 0 });
     assert.equal(d.sent.length, 1);
   });
 
@@ -142,8 +142,8 @@ describe("runLabAlerts", () => {
   it("exit alert once per trade; entry and exit both go out when a trade opened and closed in one cycle", async () => {
     const closed = trade({ status: "TARGET_HIT", exitReason: "TARGET", exitTimestamp: minsAgo(1), exitPrice: 160, realizedPnL: 3700 });
     const d = deps({ trades: [closed] });
-    assert.deepEqual(await runLabAlerts(d), { entries: 1, exits: 1, digest: false });
-    assert.deepEqual(await runLabAlerts(d), { entries: 0, exits: 0, digest: false });
+    assert.deepEqual(await runLabAlerts(d), { entries: 1, exits: 1 });
+    assert.deepEqual(await runLabAlerts(d), { entries: 0, exits: 0 });
   });
 
   it("skips Exec-V1, other lab lanes, stale trades and manual closes", async () => {
@@ -155,33 +155,34 @@ describe("runLabAlerts", () => {
         trade({ id: "d", entryTimestamp: minsAgo(45), status: "CLOSED", exitReason: "MANUAL_CLOSE", exitTimestamp: minsAgo(1) }),
       ],
     });
-    assert.deepEqual(await runLabAlerts(d), { entries: 0, exits: 0, digest: false });
+    assert.deepEqual(await runLabAlerts(d), { entries: 0, exits: 0 });
     assert.equal(d.sent.length, 0);
   });
 
   it("option runner entries reach Telegram only on a green or blue verdict; B grade is held back, not claimed", async () => {
     const d = deps({ trades: [trade()], opportunity: () => ({ ...opp, grade: "B" }) as PaperOpportunity });
-    assert.deepEqual(await runLabAlerts(d), { entries: 0, exits: 0, digest: false });
+    assert.deepEqual(await runLabAlerts(d), { entries: 0, exits: 0 });
     assert.equal(d.sent.length, 0);
   });
 
-  it("5m candle entries still go out, on the paper line, whatever the grade", async () => {
-    const d = deps({ trades: [trade({ strategyProfile: "lab-candle-5m" })], opportunity: () => ({ ...opp, grade: "B" }) as PaperOpportunity });
-    assert.equal((await runLabAlerts(d)).entries, 1);
-    assert.equal(d.sent[0].split("\n")[0], "<b>⚪ PAPER / RESEARCH ONLY · DO NOT BUY REAL MONEY</b>");
+  it("5m candle entries and exits stay off Telegram: paper is not actionable", async () => {
+    const closed = trade({ strategyProfile: "lab-candle-5m", status: "TARGET_HIT", exitReason: "TARGET", exitTimestamp: minsAgo(1), exitPrice: 160, realizedPnL: 3700 });
+    const d = deps({ trades: [trade({ strategyProfile: "lab-candle-5m" }), closed], opportunity: () => ({ ...opp, grade: "A" }) as PaperOpportunity });
+    assert.deepEqual(await runLabAlerts(d), { entries: 0, exits: 0 });
+    assert.equal(d.sent.length, 0);
   });
 
   it("an exit is held back when its entry alert was never announced", async () => {
     const closed = trade({ status: "TARGET_HIT", exitReason: "TARGET", exitTimestamp: minsAgo(1), exitPrice: 160, realizedPnL: 3700 });
     const d = deps({ trades: [closed], announced: () => false });
-    assert.deepEqual(await runLabAlerts(d), { entries: 1, exits: 0, digest: false });
+    assert.deepEqual(await runLabAlerts(d), { entries: 1, exits: 0 });
   });
 
   it("an exit goes out after the entry claim expired when the trade records its entry alert", async () => {
     // Entry 90 min old: outside the 30-min entry window, so only the exit can send.
     const closed = trade({ status: "TARGET_HIT", exitReason: "TARGET", entryTimestamp: minsAgo(90), exitTimestamp: minsAgo(1), exitPrice: 160, realizedPnL: 3700, entryAlertStatus: "SENT" });
     const d = deps({ trades: [closed], announced: () => false });
-    assert.deepEqual(await runLabAlerts(d), { entries: 0, exits: 1, digest: false });
+    assert.deepEqual(await runLabAlerts(d), { entries: 0, exits: 1 });
   });
 
   it("marks the trade as announced only after its entry alert is delivered", async () => {
@@ -194,13 +195,9 @@ describe("runLabAlerts", () => {
     assert.deepEqual(marked, ["t1"]);
   });
 
-  it("digest once per day from 15:32 IST, not before, not on a holiday weekend", async () => {
-    const at = (iso: string) => new Date(iso);
-    const claimed = new Set<string>();
-    assert.equal((await runLabAlerts(deps({ now: at("2026-12-10T10:01:00Z"), claimed }))).digest, false); // 15:31 IST
-    assert.equal((await runLabAlerts(deps({ now: at("2026-12-10T10:02:00Z"), claimed }))).digest, true); // 15:32 IST
-    assert.equal((await runLabAlerts(deps({ now: at("2026-12-10T10:03:00Z"), claimed }))).digest, false); // already sent
-    assert.equal((await runLabAlerts(deps({ now: at("2026-12-12T10:02:00Z"), claimed }))).digest, false); // Saturday
-    assert.equal((await runLabAlerts(deps({ now: at("2026-12-11T10:31:00Z"), claimed }))).digest, false); // 16:01 IST: too late
+  it("the end-of-day lab digest is not sent in its 15:32 IST window", async () => {
+    const d = deps({ now: new Date("2026-12-10T10:02:00Z") }); // 15:32 IST
+    assert.deepEqual(await runLabAlerts(d), { entries: 0, exits: 0 });
+    assert.equal(d.sent.length, 0);
   });
 });

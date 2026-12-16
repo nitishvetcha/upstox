@@ -66,12 +66,12 @@ const okSender = (sent: string[]) => async (text: string) => { sent.push(text); 
 
 describe("dispatchPendingTradeAlerts", () => {
   it("sends the entry alert once for an A+ open exec-v1.2 trade and records SENT", async () => {
-    const t = trade();
+    const t = trade({ legs: [{ side: "BUY", type: "CE", strike: 24500, entryLtp: 139.5 }] });
     const ledger = fakeLedger([t]);
     const sent: string[] = [];
     assert.equal(await dispatchPendingTradeAlerts(ledger, now, okSender(sent)), 1);
     assert.equal(sent.length, 1);
-    assert.equal(sent[0].split("\n")[0], "🔵 NOT ACTIONABLE · WAIT (NO LIVE PRICE)");
+    assert.equal(sent[0].split("\n")[0], "🟢 ACTIONABLE · BUY (1 LOT)");
     assert.match(sent[0], /STRATEGY LAB ENTRY/);
     assert.match(sent[0], /Trade ID: pt_1/);
     assert.equal(t.entryAlertStatus, "SENT");
@@ -81,7 +81,10 @@ describe("dispatchPendingTradeAlerts", () => {
 
   it("a delivered entry that reads BUY sets entryBuy; a WAIT entry does not", async () => {
     const wait = trade();
-    await dispatchPendingTradeAlerts(fakeLedger([wait]), now, okSender([]));
+    const waitSent: string[] = [];
+    assert.equal(await dispatchPendingTradeAlerts(fakeLedger([wait]), now, okSender(waitSent)), 0);
+    assert.equal(waitSent.length, 0, "a WAIT entry is not sent to Telegram");
+    assert.equal(wait.entryAlertStatus, null, "and stays pending, so it sends if it turns BUY");
     assert.notEqual(wait.entryBuy, true, "no live price reads WAIT, so no BUY flag");
     const buy = trade({ id: "pt_buy", legs: [{ side: "BUY", type: "CE", strike: 24500, entryLtp: 139.5 }] });
     const sent: string[] = [];
@@ -139,7 +142,7 @@ describe("dispatchPendingTradeAlerts", () => {
 
   // Last on purpose: the channel is a module singleton, so this failure pauses the lane for the rest of the file.
   it("records ALERT_FAILED, pauses the lane, and does not retry a failed entry", async () => {
-    const t = trade({ id: "pt_9" });
+    const t = trade({ id: "pt_9", legs: [{ side: "BUY", type: "CE", strike: 24500, entryLtp: 139.5 }] }); // BUY, so it is sent and can fail
     const ledger = fakeLedger([t]);
     let calls = 0;
     const failing = async () => { calls++; return false; };

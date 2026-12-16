@@ -183,7 +183,6 @@ export class MarketScheduleRunner {
    */
   public async executeScan(label: string, now = new Date(), forceOpen = false): Promise<{ runCount: number; errors: string[] }> {
     try {
-      let totalGenerated = 0;
       let totalCreated = 0;
       const errors: string[] = [];
 
@@ -196,7 +195,6 @@ export class MarketScheduleRunner {
           now,
           { forceMarketOpen: forceOpen },
         );
-        totalGenerated += run.generated;
         totalCreated += run.created;
         if (run.created > 0) requestImmediateCheckpoint();
         const errorSummary = summarizeCollectErrors(run.errors);
@@ -216,7 +214,6 @@ export class MarketScheduleRunner {
           try {
             const snap = await getSnapshot(commId, undefined, now);
             const opp = evaluateVerifiedOptions(snap, COMMODITIES[commId].symbol, now);
-            totalGenerated += opp.topOpportunities.length;
             for (const top of opp.topOpportunities) {
               if (top.grade === "A" || top.grade === "B") {
                 totalCreated++;
@@ -231,39 +228,7 @@ export class MarketScheduleRunner {
         }
       }
 
-      // 3. Announce scan completion to Telegram group
-      const timestamp = now.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }) + " IST";
-      const summaryText = [
-        `📡 <b>Scheduled Market Scan Complete · ${label}</b>`,
-        `<b>Time:</b> ${timestamp}`,
-        `• Evaluated: ${totalGenerated} setups`,
-        `• High-Conviction (Grade A/B): ${totalCreated} signals`,
-        totalCreated === 0 ? `<i>No new qualifying setups in this slot. Capital protected.</i>` : `<i>New qualifying setups posted above with [📌 Save & Track Option] button.</i>`,
-      ].join("\n");
-
-      await sendTelegramMessage(summaryText);
-
-      // 4. Broadcast status of any active tracked picks to the group and admin
-      const activePicks = listTrackedPicks(true);
-      if (activePicks.length > 0) {
-        const trackedLines = [
-          `📊 <b>Live Tracked Options (${activePicks.length} Active) · ${label}</b>`,
-          ``,
-        ];
-        for (const p of activePicks) {
-          const pnlSign = (p.lastPnl ?? 0) >= 0 ? "+" : "";
-          trackedLines.push(
-            `• <b>${p.underlying} ${p.strike} ${p.optionType}</b> (Entry: ₹${p.entry.toFixed(1)})`,
-            `  LTP: ₹${p.lastLtp?.toFixed(1) ?? p.entry.toFixed(1)} | P&L: ${pnlSign}₹${p.lastPnl ?? 0} (${pnlSign}${p.lastPnlPct ?? 0}%)`,
-            `  Stop: ₹${p.stop.toFixed(1)} | T1: ₹${p.target1.toFixed(1)}`,
-            `  Advice: <i>${p.adviceReason}</i>`,
-            ``,
-          );
-        }
-        trackedLines.push(`<i>All tracking automatically closes at session cutoff.</i>`);
-        await sendTelegramMessage(trackedLines.join("\n"));
-      }
-
+      // Scan summary and tracked-options status are not sent to Telegram: only actionable alerts reach it.
       return { runCount: totalCreated, errors };
     } catch (err) {
       return { runCount: 0, errors: [(err as Error).message] };
@@ -275,17 +240,7 @@ export class MarketScheduleRunner {
    */
   public async monitorTrackedPicks(now = new Date()): Promise<{ monitoredCount: number }> {
     // Each pick closes at its own session end (NSE 15:15 IST, MCX 23:30 IST). Positional picks are not archived here.
-    const archived = archiveIntradayPicks(now);
-    if (archived > 0) {
-      await sendTelegramMessage(
-        [
-          `⏰ <b>SESSION CLOSE: ${archived} TRACKED PICK(S) ARCHIVED</b>`,
-          ``,
-          `NSE picks close at 15:15 IST, MCX picks at 23:30 IST.`,
-          `Do not carry naked intraday options overnight.`,
-        ].join("\n")
-      );
-    }
+    archiveIntradayPicks(now); // archive only; the session-close notice is no longer sent to Telegram
 
     const active = listTrackedPicks(true);
     if (active.length === 0) return { monitoredCount: 0 };

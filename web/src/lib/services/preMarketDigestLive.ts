@@ -7,7 +7,6 @@ import { upstoxProvider } from "./upstoxMarket.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
 import { loadStockHoldings } from "./portfolioHoldings.ts";
 import { eventNear } from "./portfolioHealth.ts";
-import { sendTelegramMessage } from "./notificationService.ts";
 import { inDigestWindow, runPreMarketDigest } from "./preMarketDigest.ts";
 import { ALL_LIQUID_CONSTITUENTS } from "./breadthConstituents.generated.ts";
 import { istToday } from "../time.ts";
@@ -47,6 +46,7 @@ export async function runPreMarketDigestLive(now: Date = new Date()): Promise<bo
     trades: getPaperTradingEngine().getTrades(),
     vix: fetchIndiaVix,
     cautionSymbols: () => longTermCautionToday(now),
-    send: async (text) => (await sendTelegramMessage(text)).success,
+    // Not sent to Telegram: a pre-market status digest is not actionable. true marks the day done so it does not retry.
+    send: async () => true,
   });
 }
