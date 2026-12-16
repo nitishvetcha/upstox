@@ -16,6 +16,7 @@ import {
   usesNextExpiry,
   HEAVYWEIGHTS,
   confluenceOutcome,
+  confluenceStatusText,
   confluenceWatchText,
   parseSecondSignalWatches,
   type ChainRow,
@@ -506,5 +507,14 @@ describe("priorSessionSeed: the 09:20 volume baseline", () => {
     const r = layer1([...seed, bar(hm(9, 20), 99.5, 103, 99, 102, 2000)], { previousHigh: 100, previousLow: 95 });
     assert.equal(r.ok, true);
     if (r.ok) assert.equal(r.hit.direction, "CE");
+  });
+});
+
+describe("confluenceStatusText: the lab row's one-line status", () => {
+  it("says what the bar's cycle decided, for every decision kind", () => {
+    assert.equal(confluenceStatusText({ kind: "TRADE", direction: "CE" } as ConfluenceDecision), "CE break: paper trade opened");
+    assert.equal(confluenceStatusText({ kind: "WATCH", direction: "PE" } as ConfluenceDecision), "PE break: watch only (2nd signal, daily cap used)");
+    assert.equal(confluenceStatusText({ kind: "NEAR_MISS", reason: "CE_OI_NOT_UNWINDING" }), "CE_OI_NOT_UNWINDING (break seen, layers failed)");
+    assert.equal(confluenceStatusText({ kind: "NONE", reason: "NO_FRESH_BREAK" }), "NO_FRESH_BREAK");
   });
 });

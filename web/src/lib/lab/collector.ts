@@ -5,7 +5,7 @@ import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { createPaperOpportunity } from "../services/paperOpportunityMonitor.ts";
 import { isExpiryToday, midSpreadPct } from "../services/executionFilters.ts";
 import {
-  appendConfluenceEvent, CONFLUENCE_NEXT_EXPIRY_FEED_MIN, CONFLUENCE_STRATEGY_VERSION, confluenceEnabled, OiRing, runConfluenceCycle,
+  appendConfluenceEvent, CONFLUENCE_NEXT_EXPIRY_FEED_MIN, CONFLUENCE_STRATEGY_VERSION, confluenceEnabled, confluenceStatusText, OiRing, runConfluenceCycle,
   type ConfluenceDecision, type ConfluenceSnapshot,
 } from "./niftyConfluence.ts";
 import { r2 } from "../paperMath.ts";
@@ -232,6 +232,7 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
             evaluatedBars: confluenceEvaluated,
             log: appendConfluenceEvent,
           });
+          if (latest) latest.outcome = confluenceStatusText(decision); // the same object the readiness row holds
           if (decision.kind === "TRADE") {
             const lot = decision.lotSize ?? 0;
             const oneLotRisk = r2((decision.entry - decision.stop) * lot);

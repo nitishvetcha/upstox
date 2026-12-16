@@ -40,6 +40,13 @@ describe("whyNoSetupLines", () => {
     const lines = whyNoSetupLines([row("lab-candle-5m", null, "bars start 09:20"), row("lab-options-runner", null)], null, ["lab-candle-5m"]);
     assert.deepEqual(lines, ["Why 0 setups right now · last scan not yet on this server", "5m Candle NIFTY: ✗ bars start 09:20"]);
   });
+
+  it("shows the last bar and its outcome for a lane without gate counts, not 'no bar scanned yet'", () => {
+    const confluence = { index: "NIFTY", timeframe: "5m", lane: "lab-nifty-confluence", bars: 40, firstBar: "09:15", blocker: null,
+      latest: { barTime: "10:35", outcome: "CE_OI_NOT_UNWINDING (break seen, layers failed)", volRatio: null, rsi: null, trend: null } };
+    const lines = whyNoSetupLines([confluence], null, ["lab-nifty-confluence"]);
+    assert.equal(lines[1], "NIFTY Confluence NIFTY: 10:35 CE_OI_NOT_UNWINDING (break seen, layers failed)");
+  });
 });
 
 describe("matchesProfileFilter", () => {

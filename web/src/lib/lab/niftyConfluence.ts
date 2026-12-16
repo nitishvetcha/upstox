@@ -405,6 +405,16 @@ export function confluenceWatchText(d: Extract<ConfluenceDecision, { kind: "WATC
   ].join("\n");
 }
 
+// One-line status for the lab row: what this bar's cycle decided. Shown on the dashboard in place of gate counts.
+export function confluenceStatusText(d: ConfluenceDecision): string {
+  switch (d.kind) {
+    case "TRADE": return `${d.direction} break: paper trade opened`;
+    case "WATCH": return `${d.direction} break: watch only (2nd signal, daily cap used)`;
+    case "NEAR_MISS": return `${d.reason} (break seen, layers failed)`;
+    case "NONE": return d.reason;
+  }
+}
+
 export interface SecondSignalWatch {
   at: string; signalTime: string; direction: Direction; strike: number; expiry: string;
   entryAsk: number; stop: number; target: number; oi15mCePct: number | null; oi15mPePct: number | null;

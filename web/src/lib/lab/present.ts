@@ -76,7 +76,10 @@ export function whyNoSetupLines(
     const keys = LANE_GATES[r.lane as StrategyProfile] ?? [];
     const head = `${SHORT_PROFILE[r.lane as LabProfile]} ${r.index}`;
     if (!r.latest?.gates) {
-      lines.push(r.blocker ? `${head}: ✗ ${r.blocker}` : `${head}: no bar scanned yet`);
+      // Lanes without per-gate counts (confluence, focused ORB, stocks) show their last bar's outcome instead.
+      if (r.blocker) lines.push(`${head}: ✗ ${r.blocker}`);
+      else if (r.latest) lines.push(`${head}: ${r.latest.barTime} ${r.latest.outcome}`);
+      else lines.push(`${head}: no bar scanned yet`);
       continue;
     }
     const counts = keys.map((k) => `${GATE_LABEL[k] ?? k} ${r.latest?.gates?.[k] ?? 0}`);
