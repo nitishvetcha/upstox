@@ -274,8 +274,8 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
   });
 
   it("prefixes sendSwingPickAlert as research only, with post-tax nets, quote status and the gap guard", async () => {
-    process.env.TELEGRAM_BOT_TOKEN = "mock_bot_token";
-    process.env.TELEGRAM_CHAT_ID = "123456";
+    // Swing picks go to Discord only, never Telegram.
+    process.env.DISCORD_WEBHOOK_URL = "https://discord.test/hook";
 
     let sentBody = "";
     const originalFetch = globalThis.fetch;
@@ -304,13 +304,12 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
       assert.equal(res.ok, true);
       assert.ok(sentBody.includes("[RESEARCH ONLY · 2021–2026 PF 0.58 — DO NOT TRADE LIVE]"));
       assert.ok(!sentBody.includes("ACTIONABLE"), "a research pick never reads as actionable");
-      assert.match(sentBody, /Net ₹ at Target:<\/b> \+₹[\d,]+/);
-      assert.match(sentBody, /Net ₹ at Stop:<\/b> −₹[\d,]+/);
-      assert.ok(sentBody.includes("Quote:</b> LIVE | <b>Price-gap guard:</b> PASS"));
+      assert.match(sentBody, /Net ₹ at Target:\*\* \+₹[\d,]+/);
+      assert.match(sentBody, /Net ₹ at Stop:\*\* −₹[\d,]+/);
+      assert.ok(sentBody.includes("**Quote:** LIVE | **Price-gap guard:** PASS"));
     } finally {
       globalThis.fetch = originalFetch;
-      delete process.env.TELEGRAM_BOT_TOKEN;
-      delete process.env.TELEGRAM_CHAT_ID;
+      delete process.env.DISCORD_WEBHOOK_URL;
     }
   });
 
@@ -557,7 +556,8 @@ describe("Telegram formatters: gates, lanes and claim release", () => {
     }
   });
 
-  it("releases the swing claim when Telegram refuses, so the 15:45 backup can deliver the pick, then never twice", async () => {
+  it("releases the swing claim when Discord refuses, so the 15:45 backup can deliver the pick, then never twice", async () => {
+    process.env.DISCORD_WEBHOOK_URL = "https://discord.test/hook";
     const pick = {
       symbol: "RETRYCO", setupType: "BREAKOUT" as const, signalDate: "2026-11-27", referenceEntry: 100, qty: 100,
       stopLoss: 95, stopPct: 5, target: 110, breakevenTrigger: 105, maxExitDate: "2026-12-18", rsVsNiftyPct: 2, volumeRatio: 1.4,
@@ -575,10 +575,12 @@ describe("Telegram formatters: gates, lanes and claim release", () => {
       assert.equal(accepted.bodies.length, 1);
     } finally {
       accepted.restore();
+      delete process.env.DISCORD_WEBHOOK_URL;
     }
   });
 
   it("blocks a swing pick whose price-gap guard FAILED, and does not claim its key", async () => {
+    process.env.DISCORD_WEBHOOK_URL = "https://discord.test/hook";
     const pick = {
       symbol: "GAPCO", setupType: "BREAKOUT" as const, signalDate: "2026-11-27", referenceEntry: 100, qty: 100,
       stopLoss: 95, stopPct: 5, target: 110, breakevenTrigger: 105, maxExitDate: "2026-12-18", rsVsNiftyPct: 2, volumeRatio: 1.4,
@@ -593,6 +595,7 @@ describe("Telegram formatters: gates, lanes and claim release", () => {
       assert.equal((await sendSwingPickAlert({ ...pick, priceGapGuard: "PASS" })).ok, true, "a clean pick on the same key still goes out");
     } finally {
       cap.restore();
+      delete process.env.DISCORD_WEBHOOK_URL;
     }
   });
 

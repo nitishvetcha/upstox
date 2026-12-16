@@ -132,6 +132,7 @@ describe("Telegram alerts across segments", () => {
 
   it("sends the Swing EOD pick once per symbol and signal date", async () => {
     sent.length = 0;
+    process.env.DISCORD_WEBHOOK_URL = "https://discord.test/hook"; // swing picks go to Discord, not Telegram
     const { sendSwingPickAlert } = await import("./notificationService.ts");
     const swing = {
       symbol: "TESTSWING", setupType: "BREAKOUT" as const, signalDate: "2099-01-05", referenceEntry: 100, qty: 100,
@@ -143,6 +144,7 @@ describe("Telegram alerts across segments", () => {
     assert.equal(first.ok, true, first.error);
     assert.equal(second.ok, false);
     assert.match(second.error ?? "", /Already alerted/);
-    assert.match(sent[0], /Segment:<\/b> NSE Equity/);
+    assert.match(sent[0], /Segment:\*\* NSE Equity/);
+    delete process.env.DISCORD_WEBHOOK_URL;
   });
 });

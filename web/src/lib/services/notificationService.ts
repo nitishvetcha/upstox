@@ -735,9 +735,6 @@ export async function sendSwingPickAlert(pick: {
   priceGapGuard?: "PASS" | "FAILED";
 }): Promise<{ ok: boolean; error?: string }> {
   const cfg = getNotificationConfig();
-  if (!cfg.telegramBotToken || !cfg.telegramChatId) {
-    return { ok: false, error: "Telegram not configured" };
-  }
   // Fail closed: a pick with an unadjusted price gap in its bars is never sent (not even labelled).
   if (pick.priceGapGuard === "FAILED") {
     return { ok: false, error: "Blocked: price-gap guard FAILED" };
@@ -753,24 +750,28 @@ export async function sendSwingPickAlert(pick: {
   const alertSentIst = new Date(sentAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) + " IST";
 
   const { netAtTarget, netAtStop } = swingPostTax({ entry: pick.referenceEntry, stop: pick.stopLoss, target: pick.target, qty: pick.qty });
-  const text = [
-    `🔬 <b>${escapeTelegramHtml(SWING_RESEARCH_PREFIX)}</b>`,
-    `📈 <b>Swing-V1 Mode B · ${escapeTelegramHtml(pick.symbol)}</b> (${pick.setupType}) · ₹10k delivery`,
-    `<b>Signal date:</b> ${pick.signalDate} | <b>Alert sent:</b> ${alertSentIst}`,
-    `<b>Segment:</b> NSE Equity (Delivery)`,
-    `<b>Entry ref (next-day open):</b> ₹${pick.referenceEntry.toFixed(2)}`,
-    `<b>Qty:</b> ${pick.qty} shares (₹${Math.round(pick.qty * pick.referenceEntry).toLocaleString("en-IN")})`,
-    `<b>Stop:</b> ₹${pick.stopLoss.toFixed(2)} (−${pick.stopPct.toFixed(2)}%)`,
-    `<b>Target:</b> ₹${pick.target.toFixed(2)}`,
-    `<b>Net ₹ at Target:</b> ${signedRupees(netAtTarget)} <i>(after 2026 delivery charges)</i>`,
-    `<b>Net ₹ at Stop:</b> ${signedRupees(netAtStop)} <i>(after 2026 delivery charges)</i>`,
-    `<b>Breakeven trigger (+1.5R):</b> ₹${pick.breakevenTrigger.toFixed(2)}`,
-    `<b>15-trading-day max exit:</b> ${pick.maxExitDate}`,
-    `<b>Quote:</b> ${pick.quoteStatus ?? "UNAVAILABLE"} | <b>Price-gap guard:</b> ${pick.priceGapGuard ?? "NOT CHECKED"}`,
-    `<b>Conviction:</b> RS vs NIFTY +${pick.rsVsNiftyPct.toFixed(2)}% | Vol ${pick.volumeRatio.toFixed(2)}x`,
-  ].join("\n");
+  // Discord only: a research-only pick is not actionable, so it stays off Telegram.
+  const embed: DiscordEmbedPayload = {
+    title: SWING_RESEARCH_PREFIX,
+    description: [
+      `**Swing-V1 Mode B · ${pick.symbol}** (${pick.setupType}) · ₹10k delivery`,
+      `**Signal date:** ${pick.signalDate} | **Alert sent:** ${alertSentIst}`,
+      `**Segment:** NSE Equity (Delivery)`,
+      `**Entry ref (next-day open):** ₹${pick.referenceEntry.toFixed(2)}`,
+      `**Qty:** ${pick.qty} shares (₹${Math.round(pick.qty * pick.referenceEntry).toLocaleString("en-IN")})`,
+      `**Stop:** ₹${pick.stopLoss.toFixed(2)} (−${pick.stopPct.toFixed(2)}%)`,
+      `**Target:** ₹${pick.target.toFixed(2)}`,
+      `**Net ₹ at Target:** ${signedRupees(netAtTarget)} (after 2026 delivery charges)`,
+      `**Net ₹ at Stop:** ${signedRupees(netAtStop)} (after 2026 delivery charges)`,
+      `**Breakeven trigger (+1.5R):** ₹${pick.breakevenTrigger.toFixed(2)}`,
+      `**15-trading-day max exit:** ${pick.maxExitDate}`,
+      `**Quote:** ${pick.quoteStatus ?? "UNAVAILABLE"} | **Price-gap guard:** ${pick.priceGapGuard ?? "NOT CHECKED"}`,
+      `**Conviction:** RS vs NIFTY +${pick.rsVsNiftyPct.toFixed(2)}% | Vol ${pick.volumeRatio.toFixed(2)}x`,
+    ].join("\n"),
+    color: 0x38bdf8,
+  };
 
-  const res = await sendTelegramMessage(text, cfg);
+  const res = await sendDiscordWebhook(embed, cfg);
   // A failed send releases the claim, so the 15:45 backup can deliver the same pick.
   await settleAlert(swingKey, cfg, res.success, res.error);
   return { ok: res.success, error: res.error };
