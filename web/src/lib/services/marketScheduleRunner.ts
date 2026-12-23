@@ -288,7 +288,7 @@ export class MarketScheduleRunner {
         markAdviceAlerted(pick.id, updated.riskAdvice);
         const pnlSign = (updated.lastPnl ?? 0) >= 0 ? "+" : "";
         const alertText = [
-          `⚠️ <b>ACTION REQUIRED · ${updated.underlying} ${updated.strike} ${updated.optionType}</b>`,
+          `⚠️ <b>ACTION REQUIRED · YOUR SAVED PICK · ${updated.underlying} ${updated.strike} ${updated.optionType}</b>`,
           `<b>Status:</b> ${updated.riskAdvice}`,
           `<b>Current Premium:</b> ₹${updated.lastLtp?.toFixed(1)} | P&L: ${pnlSign}₹${updated.lastPnl}`,
           ``,

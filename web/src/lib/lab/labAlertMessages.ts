@@ -4,6 +4,7 @@
 // 15:32–16:00 IST window, and is skipped on a zero-trade day.
 import { istMinutes } from "../time.ts";
 import { PAPER_LINE, type ActionVerdict } from "../recommendations/actionVerdict.ts";
+import { LANE_GUIDE } from "../recommendations/exitRule.ts";
 import { rationaleLine } from "../recommendations/rationale.ts";
 
 export const EOD_WINDOW_START_MIN = 15 * 60 + 32;
@@ -60,7 +61,7 @@ export function renderEntryAlert(a: LabEntryAlert): string {
   const id = requireTradeId(a.tradeId, "entry");
   return [
     a.verdict?.headline ?? PAPER_LINE,
-    "⚡ STRATEGY LAB ENTRY",
+    `${LANE_GUIDE.EXEC_V1.tag} · ENTRY`,
     `Lane: ${a.lane} | ${a.verdict?.sendTelegram ? "Guarded 1-lot calibration · manual Upstox only" : "Paper"}`,
     `Instrument: ${a.symbol} ${text(a.strike === null ? null : String(a.strike))} ${text(a.optionType)} (${text(a.expiry)})`,
     `Grade: ${text(a.grade)} | Fill: ${text(a.fillGrade?.toUpperCase() ?? null)}`,
@@ -73,6 +74,7 @@ export function renderEntryAlert(a: LabEntryAlert): string {
     `1-lot capital: ${rupee(a.capital1Lot)} | Net T1: ${signedRupee(a.netT1)}`,
     `Net BE floor activates at: ${rupee(a.beFloor)} (+0.6R net)`,
     "Charges deducted: STT 0.15% sell + brokerage + GST + stamp",
+    `Exit rule: ${LANE_GUIDE.EXEC_V1.exit}`,
     `Reason: ${text(a.setupReason)} | RVOL ${num(a.rvol, 1)}×`,
     rationaleLine({
       conviction: a.grade,
@@ -90,6 +92,7 @@ export function renderEntryAlert(a: LabEntryAlert): string {
 
 export interface LabExitAlert {
   tradeId: string | null | undefined;
+  contract: string;
   exitReason: string;
   exitPrice: number | null;
   peakR: number | null;
@@ -108,7 +111,8 @@ export interface LabExitAlert {
 export function renderExitAlert(x: LabExitAlert): string {
   const id = requireTradeId(x.tradeId, "exit");
   return [
-    "🛑 STRATEGY LAB EXIT",
+    `${(x.realizedR ?? 0) > 0 ? "✅" : "🛑"} ${LANE_GUIDE.EXEC_V1.tag} · EXIT`,
+    `Contract: ${x.contract}`,
     `Trade ID: ${id}`,
     `Reason: ${x.exitReason}`,
     `Exit: ${rupee(x.exitPrice)} | Peak R reached: ${signedR(x.peakR)}R`,
@@ -140,7 +144,7 @@ export interface LabEodSummary {
 export function renderEodSummary(s: LabEodSummary): string {
   const reasons = Object.entries(s.exitReasons).map(([r, n]) => `${r}: ${n}`).join(", ") || "n/a";
   return [
-    `📊 STRATEGY LAB EOD — ${s.date}`,
+    `📊 ${LANE_GUIDE.EXEC_V1.tag} · END OF DAY — ${s.date}`,
     `Trades closed: ${s.closed} | Wins: ${s.wins} | Losses: ${s.losses}`,
     `Gross R: ${signedR(s.grossR)} | Net R after charges: ${signedR(s.netR)}`,
     `Exit reasons: ${reasons}`,

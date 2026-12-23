@@ -1,5 +1,5 @@
 import type { LiveDecision } from "@/lib/recommendations/decision";
-import { EXIT_RULE } from "@/lib/recommendations/exitRule";
+import { LANE_GUIDE } from "@/lib/recommendations/exitRule";
 import { ExpiresAt } from "./ExpiresAt";
 
 const TONE = {
@@ -22,7 +22,7 @@ export function DecisionPanel({ decision: d }: { decision: LiveDecision }) {
       <p className={`text-3xl font-bold ${tone.head}`}>{tone.title}</p>
       {s && (
         <p className="mt-1 text-xl font-semibold text-zinc-50">
-          {s.underlying} {s.strike} {s.optionType} <span className="text-sm font-normal text-zinc-400">expiry {s.expiry ?? "—"} · {s.lane === "EXEC_V1" ? "Exec-V1" : "Option Runner"} · grade {s.grade}</span>
+          {s.underlying} {s.strike} {s.optionType} <span className="text-sm font-normal text-zinc-400">expiry {s.expiry ?? "—"} · {LANE_GUIDE[s.lane].name} · grade {s.grade}</span>
         </p>
       )}
       <p className="mt-2 text-sm text-zinc-200">{d.reason}</p>
@@ -40,7 +40,7 @@ export function DecisionPanel({ decision: d }: { decision: LiveDecision }) {
               <div key={label}><dt className="text-xs text-zinc-400">{label}</dt><dd className="font-mono font-semibold text-zinc-50">{value}</dd></div>
             ))}
           </dl>
-          <p className="mt-3 text-sm text-zinc-300"><span className="font-semibold">Exit:</span> {EXIT_RULE[s.lane]}</p>
+          <p className="mt-3 text-sm text-zinc-300"><span className="font-semibold">Exit:</span> {LANE_GUIDE[s.lane].exit}</p>
         </>
       )}
       <p className="mt-3 text-xs text-zinc-400">
@@ -67,7 +67,23 @@ export function DecisionPanel({ decision: d }: { decision: LiveDecision }) {
             </tbody>
           </table>
         </div>
-        <p className="mt-2 text-xs text-zinc-500">Entry times: Exec-V1 09:45–14:15 IST, Option Runner 13:30–14:40 IST. On expiry day, no new entries from 11:30 IST.</p>
+        <p className="mt-2 text-xs text-zinc-500">On expiry day, no new real-money entries from 11:30 IST.</p>
+      </details>
+      <details className="rounded-xl border border-zinc-800 bg-zinc-950/50 p-3">
+        <summary className="cursor-pointer text-sm font-semibold text-zinc-200">Rules for each strategy</summary>
+        <div className="mt-2 grid gap-3 lg:grid-cols-3">
+          {Object.values(LANE_GUIDE).map((g) => (
+            <div key={g.name} className="rounded-lg border border-zinc-800 p-3 text-sm text-zinc-300">
+              <h3 className="font-semibold text-zinc-100">{g.tag}</h3>
+              <dl className="mt-2 space-y-2">
+                {[["Use", g.use], ["Entry", g.entry], ["Stop", g.stop], ["Exit", g.exit]].map(([label, value]) => (
+                  <div key={label}><dt className="text-xs text-zinc-400">{label}</dt><dd>{value}</dd></div>
+                ))}
+              </dl>
+            </div>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-zinc-500">Telegram messages carry the same coloured label. The 5m Candle strategy sends none, because it is paper only.</p>
       </details>
     </section>
   );

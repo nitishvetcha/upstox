@@ -233,6 +233,7 @@ describe("notificationService — Dispatch, Deduplication & Fail-Safe", () => {
       assert.ok(!sentBody.includes("PAPER VALIDATION"));
       assert.ok(sentBody.includes("45m Theta Stop:</b> Exit by"));
       assert.ok(sentBody.includes("IST if T1 not reached"));
+      assert.ok(sentBody.includes("🟦 EXEC-V1 · SAME DAY"));
       // Lane, max entry, post-tax nets for one lot, spread band and quote age.
       assert.ok(sentBody.includes("<b>Lane:</b> Exec-V1"));
       assert.ok(sentBody.includes("<b>Max entry (do not chase):</b> ₹"));

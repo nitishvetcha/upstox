@@ -77,13 +77,13 @@ describe("lab alert formatting", () => {
 
   it("entry alert carries the lab header and every plan field", () => {
     const text = labEntryMessage(trade(), opp, NOW);
-    assert.ok(text.split("\n")[1].startsWith("⚡ <b>STRATEGY LAB · OPTION RUNNER</b>"));
+    assert.ok(text.split("\n")[1].startsWith("<b>🟧 OPTION RUNNER · OVERNIGHT · ENTRY</b>"));
     for (const field of ["Grade:</b> A+", "NIFTY 26000 CE · exp 2026-12-15", "Entry LTP:</b> ₹100.0", "Max entry:", "Stop:</b> ₹70.0",
       "Target:</b> ₹160.0", "Mid spread:</b> 0.80%", "RVOL:</b> 2.50x", "DTE:</b> 3 trading days", "Net ₹ at target:</b> +₹"]) {
       assert.ok(text.includes(field), `missing ${field} in\n${text}`);
     }
     assert.ok(!text.includes("PAPER VALIDATION"), "not the Exec-V1 header");
-    assert.ok(labEntryMessage(trade({ strategyProfile: "lab-candle-5m" }), null, NOW).split("\n")[1].startsWith("⚡ <b>STRATEGY LAB · 5M CANDLE</b>"));
+    assert.ok(labEntryMessage(trade({ strategyProfile: "lab-candle-5m" }), null, NOW).split("\n")[1].startsWith("<b>🟪 5M CANDLE · PAPER ONLY · ENTRY</b>"));
   });
 
   it("missing evidence reads n/a, never a guess", () => {
@@ -94,11 +94,11 @@ describe("lab alert formatting", () => {
 
   it("exit alert: win and loss headers, net R and net rupees", () => {
     const win = labExitMessage(trade({ status: "CLOSED", exitReason: "TRAILING_SL", exitPrice: 115, realizedPnL: 1380, riskAmount: 2000 }), "TRAIL_STOP");
-    assert.ok(win.startsWith("✅ <b>STRATEGY LAB EXIT</b>"));
+    assert.ok(win.startsWith("✅ <b>🟧 OPTION RUNNER · OVERNIGHT · EXIT</b>"));
     assert.ok(win.includes("TRAIL_STOP at ₹115.0"));
     assert.ok(win.includes("+0.69R") && win.includes("+₹1,380"));
     const loss = labExitMessage(trade({ status: "STOPPED_OUT", exitReason: "STOP_LOSS", exitPrice: 70, realizedPnL: -2100 }), "STOP");
-    assert.ok(loss.startsWith("🛑 <b>STRATEGY LAB EXIT</b>"));
+    assert.ok(loss.startsWith("🛑 <b>🟧 OPTION RUNNER · OVERNIGHT · EXIT</b>"));
     assert.ok(loss.includes("-1.05R") && loss.includes("−₹2,100"));
   });
 

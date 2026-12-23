@@ -3,7 +3,7 @@
 import type { PaperTrade } from "../paperTypes.ts";
 import type { PaperOpportunity } from "./paperOpportunityStore.ts";
 import type { EvaluatedSetup, LiveDecision } from "../recommendations/decision.ts";
-import { EXIT_RULE } from "../recommendations/exitRule.ts";
+import { LANE_GUIDE } from "../recommendations/exitRule.ts";
 import { istToday } from "../time.ts";
 import { indexesToCheck } from "./liveDecision.ts";
 import { buyAlertKey, escapeTelegramHtml } from "./notificationService.ts";
@@ -13,13 +13,14 @@ export function buyMessage(e: EvaluatedSetup, tracked: boolean): string {
   const rs = (n: number | null) => (n === null ? "n/a" : `₹${n.toFixed(2)}`);
   return [
     `<b>${e.verdict.headline}</b>`,
+    `<b>${LANE_GUIDE[s.lane].tag}</b>`,
     `<b>${escapeTelegramHtml(s.underlying)} ${s.strike} ${s.optionType}</b> · exp ${escapeTelegramHtml(s.expiry ?? "n/a")}`,
-    `<b>Lane:</b> ${s.lane === "EXEC_V1" ? "Exec-V1" : "Option Runner"} | <b>Grade:</b> ${escapeTelegramHtml(s.grade)}`,
+    `<b>Grade:</b> ${escapeTelegramHtml(s.grade)}`,
     `<b>Price now:</b> ${rs(s.ltp)} | <b>Max entry:</b> ${rs(s.maxEntry)} <i>(LIMIT order, do not chase)</i>`,
     `<b>Stop:</b> ${rs(s.stop)}${s.lane === "EXEC_V1" ? ` | <b>Target:</b> ${rs(s.target1)}` : ""}`,
     `<b>1 lot:</b> ${s.lotSize ?? "n/a"} qty`,
     `<b>Entry valid until:</b> ${e.validUntil} IST, only at or below max entry`,
-    `<i>${EXIT_RULE[s.lane]}</i>`,
+    `<b>Exit rule:</b> ${LANE_GUIDE[s.lane].exit}`,
     tracked ? "" : "<i>No exit alert will follow: the app has no paper trade open on this contract. Set your stop now.</i>",
     "<i>Strategy not proven profitable yet. You place and manage the order yourself.</i>",
   ].filter(Boolean).join("\n");

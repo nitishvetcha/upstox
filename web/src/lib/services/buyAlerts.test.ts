@@ -42,6 +42,8 @@ describe("Telegram BUY from the live decision", () => {
     assert.equal(h.sent.length, 1);
     assert.match(h.sent[0], /BUY \(1 LOT\)[\s\S]*NIFTY 25100 CE[\s\S]*Max entry:<\/b> ₹104\.00[\s\S]*14:15 IST/);
     assert.match(h.sent[0], /No exit alert will follow/);
+    assert.equal(h.sent[0].split("\n")[1], "<b>🟦 EXEC-V1 · SAME DAY</b>");
+    assert.match(h.sent[0], /Exit rule:<\/b>.*45 minutes/);
   });
   it("marks the open paper trade so its exit alert follows, also when the signal alert sent the contract first", async () => {
     const h = harness([trade()]);

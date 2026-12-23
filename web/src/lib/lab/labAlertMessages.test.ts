@@ -13,7 +13,7 @@ const entry = (over: Partial<LabEntryAlert> = {}): LabEntryAlert => ({
 });
 
 const exit = (over: Partial<LabExitAlert> = {}): LabExitAlert => ({
-  tradeId: "pt_123", exitReason: "PROFIT_LOCK_EXIT", exitPrice: 170.1, peakR: 1.4, realizedR: 0.9, givebackPct: 44, thresholdPct: 45,
+  tradeId: "pt_123", contract: "NIFTY 24500 CE · exp 2026-12-17", exitReason: "PROFIT_LOCK_EXIT", exitPrice: 170.1, peakR: 1.4, realizedR: 0.9, givebackPct: 44, thresholdPct: 45,
   period: "pre", minutes: 82, entrySlipBps: 100, exitSlipBps: 100, openBefore: 2, openAfter: 1, dailyNetR: 1.1, ...over,
 });
 
@@ -22,7 +22,7 @@ describe("entry alert", () => {
     const out = renderEntryAlert(entry());
     const lines = out.split("\n");
     assert.equal(lines[0], "🟢 ACTIONABLE · BUY (1 LOT)");
-    assert.equal(lines[1], "⚡ STRATEGY LAB ENTRY");
+    assert.equal(lines[1], "🟦 EXEC-V1 · SAME DAY · ENTRY");
     for (const field of [
       "Grade: A+ | Fill: PRIME",
       "Spread: 0.80% | Quote age: 1.2s",
@@ -59,7 +59,7 @@ describe("entry alert", () => {
 describe("exit alert", () => {
   it("renders the exit lines, with the threshold period", () => {
     const out = renderExitAlert(exit());
-    assert.ok(out.startsWith("🛑 STRATEGY LAB EXIT\nTrade ID: pt_123\nReason: PROFIT_LOCK_EXIT"));
+    assert.ok(out.startsWith("✅ 🟦 EXEC-V1 · SAME DAY · EXIT\nContract: NIFTY 24500 CE · exp 2026-12-17\nTrade ID: pt_123\nReason: PROFIT_LOCK_EXIT"));
     assert.ok(out.includes("Exit: ₹170.10 | Peak R reached: +1.40R"));
     assert.ok(out.includes("Peak giveback: 44.0% (threshold 45% pre-14:00)"));
     assert.ok(out.includes("Ledger: 2 open → 1 open | Daily net R: +1.10"));
@@ -77,7 +77,7 @@ describe("EOD summary", () => {
   };
   it("renders each line, with comma-separated exit reason counts", () => {
     const out = renderEodSummary(eod);
-    assert.ok(out.startsWith("📊 STRATEGY LAB EOD — 2026-12-11\n"));
+    assert.ok(out.startsWith("📊 🟦 EXEC-V1 · SAME DAY · END OF DAY — 2026-12-11\n"));
     assert.ok(out.includes("Exit reasons: PROFIT_LOCK_EXIT: 1, TIME_STOP: 2"));
     assert.ok(out.includes("Readiness ledger: 3 / 250 closed trades (exec-v1.2 only)"));
     assert.ok(out.endsWith("⚠️ Gate alerts: none | Next milestone: 250 trades"));

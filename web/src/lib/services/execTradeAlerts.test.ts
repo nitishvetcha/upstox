@@ -72,7 +72,7 @@ describe("dispatchPendingTradeAlerts", () => {
     assert.equal(await dispatchPendingTradeAlerts(ledger, now, okSender(sent)), 1);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].split("\n")[0], "🟢 ACTIONABLE · BUY (1 LOT)");
-    assert.match(sent[0], /STRATEGY LAB ENTRY/);
+    assert.match(sent[0], /🟦 EXEC-V1 · SAME DAY · ENTRY/u);
     assert.match(sent[0], /Trade ID: pt_1/);
     assert.equal(t.entryAlertStatus, "SENT");
     assert.equal(await dispatchPendingTradeAlerts(ledger, now, okSender(sent)), 0);
@@ -100,7 +100,7 @@ describe("dispatchPendingTradeAlerts", () => {
     const sent: string[] = [];
     assert.equal(await dispatchPendingTradeAlerts(fakeLedger([closed, oldLane, pending]), now, okSender(sent)), 1);
     assert.equal(sent.length, 1);
-    assert.match(sent[0], /STRATEGY LAB EXIT/);
+    assert.match(sent[0], /🟦 EXEC-V1 · SAME DAY · EXIT\nContract: NIFTY 24500 CE/u);
     assert.match(sent[0], /Trade ID: pt_2/);
     assert.equal(oldLane.entryAlertStatus, null);
     assert.equal(pending.entryAlertStatus, null);

@@ -2,6 +2,7 @@
 // digest at 15:32 IST. Paper research only, kept apart from the Exec-V1 signal alerts and the RESEARCH ONLY swing
 // messages by their own headers. The paper cycle calls runLabAlerts once per cycle: it reads the ledger, so every path
 // that opens or closes a lab trade (open flow, engine evaluation, deadline sweep) is covered.
+import { LANE_GUIDE } from "../recommendations/exitRule.ts";
 import { rationaleLine } from "../recommendations/rationale.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
@@ -18,7 +19,8 @@ import { regimeLine } from "./present.ts";
 import type { RegimeCode } from "./candleRegime.ts";
 
 export const ALERTED_LAB_PROFILES = {
-  "lab-options-runner": "OPTION RUNNER", "lab-candle-5m": "5M CANDLE", "lab-focused-nifty-orb": "FOCUSED NIFTY ORB", "lab-nifty-confluence": "CONFLUENCE SCANNER",
+  "lab-options-runner": LANE_GUIDE.OPTION_RUNNER.tag, "lab-candle-5m": LANE_GUIDE.CANDLE_5M.tag,
+  "lab-focused-nifty-orb": "🎯 FOCUSED NIFTY ORB · PAPER ONLY", "lab-nifty-confluence": "🔥 CONFLUENCE SCANNER · PAPER ONLY",
 } as const;
 type AlertedProfile = keyof typeof ALERTED_LAB_PROFILES;
 const isAlerted = (p: unknown): p is AlertedProfile => typeof p === "string" && p in ALERTED_LAB_PROFILES;
@@ -88,7 +90,7 @@ export function labEntryMessage(trade: PaperTrade, opp: PaperOpportunity | null,
       ? `🎯 <b>[FOCUSED NIFTY ORB] — ${escapeTelegramHtml(String(trade.index).toUpperCase())} ATM ${leg?.type ?? ""}</b>`
       : confluence
         ? `🔥 <b>[CONFLUENCE SCANNER] — ${escapeTelegramHtml(String(trade.index).toUpperCase())} ATM ${leg?.type ?? ""}</b>`
-        : `⚡ <b>STRATEGY LAB · ${ALERTED_LAB_PROFILES[profile]}</b>`,
+        : `<b>${ALERTED_LAB_PROFILES[profile]} · ENTRY</b>`,
     verdict.sendTelegram && runner
       ? `🟢 <b>[GUARDED 1-LOT CALIBRATION · MANUAL UPSTOX ONLY]</b>`
       : `🧪 <i>Paper trade · research lane, not Exec-V1 · do not trade live</i>`,
@@ -101,6 +103,7 @@ export function labEntryMessage(trade: PaperTrade, opp: PaperOpportunity | null,
     `<b>${focused ? "2R target" : "Target"}:</b> ${rs(trade.target1)}${runner ? " <i>(reference only: the runner exits on its trailing stop)</i>" : ""}`,
     `<b>Mid spread:</b> ${opp?.spread == null ? "n/a" : `${opp.spread.toFixed(2)}%`} | <b>RVOL:</b> ${rvol === null ? "n/a" : `${rvol.toFixed(2)}x`} | <b>DTE:</b> ${dte === null ? "n/a" : `${dte} trading days`}`,
     `<b>Net ₹ at target:</b> ${money.netAtTarget1 === null ? "n/a" : signedRupees(money.netAtTarget1)} | <b>at stop:</b> ${money.netAtStop === null ? "n/a" : signedRupees(money.netAtStop)} <i>(after 2026 charges)</i>`,
+    ...(focused || confluence ? [] : [`<b>Exit rule:</b> ${LANE_GUIDE[runner ? "OPTION_RUNNER" : "CANDLE_5M"].exit}`]),
     escapeTelegramHtml(rationaleLine({
       conviction: opp?.grade ?? null,
       fill: gradeCandidate({ entry_spread_pct: opp?.spread ?? null, entry_quote_age_ms: trade.entryQuoteAgeMs ?? null }),
@@ -123,7 +126,7 @@ export function labEntryMessage(trade: PaperTrade, opp: PaperOpportunity | null,
 export function labExitMessage(trade: PaperTrade, kind: LabExitKind): string {
   const net = trade.realizedPnL ?? 0;
   return [
-    `${net > 0 ? "✅" : "🛑"} <b>STRATEGY LAB EXIT</b> · ${ALERTED_LAB_PROFILES[trade.strategyProfile as AlertedProfile] ?? ""}`,
+    `${net > 0 ? "✅" : "🛑"} <b>${ALERTED_LAB_PROFILES[trade.strategyProfile as AlertedProfile] ?? "LAB"} · EXIT</b>`,
     `<b>Contract:</b> ${escapeTelegramHtml(contractOf(trade))}`,
     `<b>Exit:</b> ${kind}${trade.exitPrice !== null ? ` at ${rs(trade.exitPrice)}` : ""} (entry ${rs(trade.entryPrice)})`,
     `<b>Net R:</b> ${fmtR(labNetR(trade))} | <b>Net ₹:</b> ${signedRupees(net)} <i>(after charges)</i>`,

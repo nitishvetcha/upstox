@@ -110,7 +110,7 @@ export async function dispatchTradeMilestones(ledger: AlertLedger, now: Date, se
       milestoneInFlight.add(t.id);
       try {
         const text = milestoneText(key, {
-          contract: `${t.index} ${leg.strike ?? ""} ${leg.type ?? ""} · exp ${t.expiry ?? "n/a"}`,
+          contract: contractOf(t),
           tradeId: t.id, entry: t.entryPrice, stop: t.stopLoss, t1: t.target1, ltp, lot: t.quantity,
         });
         if ((await send(text)) && ledger.recordMilestone(t.id, key)) sent++;
@@ -124,6 +124,8 @@ export async function dispatchTradeMilestones(ledger: AlertLedger, now: Date, se
   return sent;
 }
 
+const contractOf = (t: PaperTrade): string => `${String(t.index).toUpperCase()} ${t.legs[0]?.strike ?? ""} ${t.legs[0]?.type ?? ""} · exp ${t.expiry ?? "n/a"}`;
+
 export function exitAlertFor(t: PaperTrade, ledger: AlertLedger, now: Date): LabExitAlert {
   const realizedR = t.riskAmount > 0 && t.realizedPnL != null ? t.realizedPnL / t.riskAmount : null;
   const peakR = finite(t.peakNetR);
@@ -135,6 +137,7 @@ export function exitAlertFor(t: PaperTrade, ledger: AlertLedger, now: Date): Lab
     .reduce((sum, x) => sum + (x.realizedPnL as number) / x.riskAmount, 0);
   return {
     tradeId: t.id,
+    contract: contractOf(t),
     exitReason: t.exitReason ?? t.status,
     exitPrice: finite(t.exitPrice),
     peakR,

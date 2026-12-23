@@ -1,5 +1,6 @@
 // Lifecycle milestones for an open exec-v1.2 BUY trade. Pure: dispatch and persistence live in execTradeAlerts.ts.
 // The money model is the card's own (cardMoney.ts slippage and transactionCosts.ts charges), so the breakeven shown matches the card.
+import { LANE_GUIDE } from "../recommendations/exitRule.ts";
 import { ENTRY_SLIP, EXIT_SLIP } from "../lab/cardMoney.ts";
 import { costsFor, DEFAULT_TRANSACTION_COSTS } from "./transactionCosts.ts";
 
@@ -68,5 +69,5 @@ export function milestoneText(key: string, label: { contract: string; tradeId: s
   const head = key === MILESTONE_BE_KEY
     ? `🛡️ MILESTONE (+0.6R) · MOVE SL TO BREAKEVEN\nPost-tax breakeven: ₹${postTaxBreakevenPrice(label.entry, label.lot).toFixed(2)} (exit above this to net positive)`
     : `🎯 APPROACHING T1 (85%+) · TRAIL STOP OR BOOK PARTIAL\nT1: ₹${label.t1.toFixed(2)}`;
-  return [head, `Contract: ${label.contract}`, `Entry: ₹${label.entry.toFixed(2)} | Current SL: ₹${label.stop.toFixed(2)} | LTP: ₹${label.ltp.toFixed(2)}`, `Trade ID: ${label.tradeId}`].join("\n");
+  return [`${LANE_GUIDE.EXEC_V1.tag} · UPDATE`, head, `Contract: ${label.contract}`, `Entry: ₹${label.entry.toFixed(2)} | Current SL: ₹${label.stop.toFixed(2)} | LTP: ₹${label.ltp.toFixed(2)}`, `Trade ID: ${label.tradeId}`].join("\n");
 }
