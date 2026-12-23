@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { StrategyReadinessReport } from "@/lib/services/strategyReadiness";
 import type { McxContractHealth } from "@/lib/services/mcxContractHealth";
 import type { LabComparisonRow } from "@/lib/lab/comparison";
+import type { RunnerScorecard } from "@/lib/lab/runnerScorecard";
 import { numText } from "@/lib/displayNumbers";
 import { breakerLine, grossToNetText, persistenceLine, type HealthLine } from "@/lib/paperHealth";
 import { execV1ScanText, type ExecV1ScanDay } from "@/lib/lab/scanStatus";
@@ -14,6 +15,7 @@ type Payload = {
   gate?: { entries: "ACTIVE" | "PAUSED" | "IDLE"; eventRisk: string; line: string };
   strategies: StrategyReadinessReport[];
   labComparison?: LabComparisonRow[];
+  runnerScorecard?: RunnerScorecard;
   mcxContractHealth: McxContractHealth[];
   disclaimer: string;
   collectorFilterVersion?: string;
@@ -83,6 +85,35 @@ function IvpPanel({ rows }: { rows: NonNullable<Payload["ivpTelemetry"]> }) {
           </li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+const rupees = (n: number | null) => (n === null ? "—" : `${n < 0 ? "−" : ""}₹${Math.abs(Math.round(n)).toLocaleString("en-IN")}`);
+const RUNNER_STATUS: Record<RunnerScorecard["status"], { text: string; tone: string }> = {
+  COLLECTING: { text: "TOO EARLY TO JUDGE", tone: HEALTH_TONE.warn },
+  PASS: { text: "PASSED PAPER TEST", tone: HEALTH_TONE.ok },
+  FAIL: { text: "FAILED PAPER TEST", tone: HEALTH_TONE.bad },
+};
+
+function RunnerScorecardCard({ card }: { card: RunnerScorecard }) {
+  const status = RUNNER_STATUS[card.status];
+  const won = (n: number | null) => (n === null ? "—" : `₹${n.toFixed(2)}`);
+  return (
+    <section aria-label="Option Runner scorecard" className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h2 className="font-semibold text-zinc-100">Option Runner scorecard</h2>
+        <span className={`rounded border px-2 py-1 text-xs font-semibold ${status.tone}`}>{status.text}</span>
+      </div>
+      <dl className="mt-3 grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
+        <div><dt className="text-xs text-zinc-500">Closed trades</dt><dd className="font-mono text-zinc-100">{card.trades} of {card.required}</dd></div>
+        <div><dt className="text-xs text-zinc-500">Won per ₹1 lost (needs ₹{card.minProfitFactor.toFixed(2)})</dt><dd className="font-mono text-zinc-100">{won(card.profitFactor)}</dd></div>
+        <div><dt className="text-xs text-zinc-500">Net after costs</dt><dd className="font-mono text-zinc-100">{rupees(card.netPnl)}</dd></div>
+        <div><dt className="text-xs text-zinc-500">Net without best 5 (needs above ₹0)</dt><dd className="font-mono text-zinc-100">{rupees(card.netWithoutBest)}</dd></div>
+      </dl>
+      <p className="mt-3 text-xs text-zinc-400">Counts trades entered from 24 Dec 2026, each contract once a day. The verdict uses the first {card.required} only. A pass is paper evidence, not a promise of profit.</p>
+      <p className="mt-1 text-xs text-zinc-500">Open now {card.open} · repeats not counted {card.repeats} · closed but unusable {card.unusable}</p>
+      <p className="mt-1 text-xs text-zinc-500">Before the test (reference only): {card.before.trades} trades · {won(card.before.profitFactor)} won per ₹1 lost · net {rupees(card.before.netPnl)}</p>
     </section>
   );
 }
@@ -161,6 +192,8 @@ export default function ReadinessPage() {
         <p className="mt-1">Collector filter version: <span className="font-mono text-zinc-300">{data.collectorFilterVersion}</span>. Trades opened under a different version are separated when reviewing results.</p>
       </details>
     )}
+
+    {data.runnerScorecard && <RunnerScorecardCard card={data.runnerScorecard} />}
 
     <section aria-label="Exec-V1 option lanes" className="space-y-2">
       <p className="text-xs text-zinc-400">{execV1ScanText(data.execV1Scan, new Date())}</p>

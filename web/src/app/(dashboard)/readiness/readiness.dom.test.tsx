@@ -126,6 +126,25 @@ test("a strategy with 3 costed trades in quarantine shows that progress, keeps t
   }
 });
 
+test("the Option Runner scorecard shows progress, the verdict and dashes for missing figures", async () => {
+  const previousFetch = g.fetch;
+  const card = { status: "COLLECTING", required: 50, minProfitFactor: 1.2, trades: 3, netPnl: -1250.4, profitFactor: 0.8, netWithoutBest: null, open: 1, repeats: 2, unusable: 0, before: { trades: 0, netPnl: 0, profitFactor: null, netWithoutBest: null } };
+  g.fetch = async () => new Response(JSON.stringify({ ...report, runnerScorecard: card }), { status: 200 });
+  try {
+    const { container, root } = await mount();
+    await settle();
+    const text = container.querySelector('[aria-label="Option Runner scorecard"]')?.textContent ?? "";
+    assert.match(text, /TOO EARLY TO JUDGE/);
+    assert.match(text, /3 of 50/);
+    assert.match(text, /₹0\.80/);
+    assert.match(text, /−₹1,250/);
+    assert.doesNotMatch(text, /NaN|undefined|null|Infinity/);
+    await act(async () => root.unmount());
+  } finally {
+    g.fetch = previousFetch;
+  }
+});
+
 const mcxGroup = (container: HTMLElement) =>
   (Array.from(container.querySelectorAll("details")) as HTMLDetailsElement[]).find((d) => /MCX Options Readiness/.test(d.querySelector("summary")?.textContent ?? ""));
 

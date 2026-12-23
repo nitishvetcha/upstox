@@ -10,6 +10,7 @@ import { getAccessToken } from "@/lib/services/upstoxAuth";
 import { getPaperTradingEngine } from "@/lib/services/paperStore";
 import { COLLECTOR_FILTER_VERSION } from "@/lib/services/executionFilters";
 import { execV1Records, labComparison } from "@/lib/lab/comparison";
+import { runnerScorecard } from "@/lib/lab/runnerScorecard";
 import { allNews } from "@/lib/services/newsApi";
 import { execGateStatus } from "@/lib/services/execGate";
 import { supabaseEnabled, supabasePersistenceIssue } from "@/lib/services/supabasePersistence";
@@ -55,6 +56,7 @@ export async function GET(request: Request) {
     },
     breaker: circuitBreaker.getState(),
     labComparison: labComparison(opportunities, trades),
+    runnerScorecard: runnerScorecard(opportunities, trades),
     // Today's Exec-V1 option scan: candidates evaluated, passed, and why the rest were refused (null before the first cycle).
     execV1Scan: execV1ScanOn(istDay(new Date())),
     // IVP warm-up per index. Telemetry only: Exec-V1 grading keeps ivPercentile null (exec-v1.1 is unchanged).
