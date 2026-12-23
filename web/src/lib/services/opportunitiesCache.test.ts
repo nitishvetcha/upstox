@@ -96,4 +96,13 @@ describe("getOpportunitiesSWR", () => {
     await getOpportunitiesSWR({ ...deps, refreshStamp: Date.now() + 3000 });
     assert.equal(scans, afterFirst + 2);
   });
+
+  it("a slow scan never falls back to yesterday's result: the page gets a refreshing payload", async () => {
+    const day = 24 * 3600_000;
+    g.__warmOpportunities = { data: { indexOptions: [{ underlying: "NIFTY" }], scanErrors: [], now: new Date(Date.now() - day) }, updatedAt: Date.now() - day };
+    const slow = () => new Promise((resolve) => setTimeout(() => resolve(stockResult("intraday", "LIVE")), 1_800));
+    const payload = await getOpportunitiesSWR({ scanStocks: slow as never, getSnapshot: noSnapshot as never });
+    assert.equal(payload.warming, true);
+    assert.deepEqual(payload.indexOptions, []);
+  });
 });

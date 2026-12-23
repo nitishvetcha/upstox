@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach } from "node:test";
+import { describe, it, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import {
   isGradeEligible,
@@ -22,6 +22,9 @@ import {
 } from "./notificationService.ts";
 import type { PaperOpportunity } from "./paperOpportunityStore.ts";
 import type { DurableIo } from "./durableState.ts";
+
+// 11:00 IST on a trading day: a BUY is only sent inside the entry window, so these tests must not depend on when they run.
+mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-16T05:30:00.000Z") });
 
 function createDummyOpportunity(overrides?: Partial<PaperOpportunity>): PaperOpportunity {
   return {

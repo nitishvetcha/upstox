@@ -23,6 +23,7 @@ export interface CandidateRow {
   entry_spread_pct: number | null;
   entry_quote_age_ms: number | null;
   raw_json?: string | null;
+  created_at?: string | null;
 }
 
 // The stored opportunity is JSON (sqliteLedger writes JSON.stringify(opp)): the instrument key and the provider's lot live there.
@@ -61,6 +62,7 @@ export function candidateFromRow(row: CandidateRow): RawCandidate {
     instrumentKey: stored.instrumentKey,
     expiry: stored.expiry,
     lotSize,
+    createdAt: row.created_at ?? null,
     liveLtp: null,
     liveLtpAt: null,
   };
@@ -79,7 +81,7 @@ function istMidnightIso(now: Date): string {
 
 export function loadLiveCandidates(now: Date = new Date(), db: DatabaseSync = getSqliteDb()): RawCandidate[] {
   const rows = db.prepare(
-    `SELECT id, underlying, strike, option_type, entry, stop, target1, grade, entry_spread_pct, entry_quote_age_ms, raw_json
+    `SELECT id, underlying, strike, option_type, entry, stop, target1, grade, entry_spread_pct, entry_quote_age_ms, raw_json, created_at
        FROM paper_opportunities
       WHERE filter_version = ? AND provenance = 'LIVE_COLLECTOR' AND created_at >= ?
       ORDER BY created_at DESC`,

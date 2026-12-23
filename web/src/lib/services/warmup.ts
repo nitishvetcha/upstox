@@ -1,7 +1,7 @@
 // Background workspace pre-warmer: deduplicated async warming for Overview, Opportunities,
 // and real-time Upstox streaming ticks so login and first render finish in <2s.
 import { triggerDashboardRevalidate } from "./market.ts";
-import { triggerAuthoritativeRevalidate } from "./authoritativeOpportunity.ts";
+import { getLiveDecision } from "./liveDecision.ts";
 import { triggerOpportunitiesRevalidate } from "./opportunitiesCache.ts";
 import { upstoxStreamClient } from "./upstoxStreamClient.ts";
 
@@ -14,7 +14,7 @@ export function warmWorkspaceCaches(): Promise<void> {
     void upstoxStreamClient.ensureStarted().catch(() => {});
     await Promise.allSettled([
       triggerDashboardRevalidate(),
-      triggerAuthoritativeRevalidate(),
+      getLiveDecision(),
       triggerOpportunitiesRevalidate(),
     ]);
   })().finally(() => {

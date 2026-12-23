@@ -7,6 +7,7 @@ import { LabAlertChannel, renderEntryAlert, renderExitAlert, type AlertStatus, t
 import { istMinutes, istToday } from "../time.ts";
 import { sendTelegramMessage } from "./notificationService.ts";
 import { actionVerdict, type ActionVerdict } from "../recommendations/actionVerdict.ts";
+import { entryTimeBlock } from "../recommendations/entryGate.ts";
 import { gradeCandidate } from "../recommendations/grade.ts";
 import { labCardMoney } from "../lab/cardMoney.ts";
 import { tradingDaysUntil } from "../recommendations/rationale.ts";
@@ -55,6 +56,7 @@ export function entryAlertFor(t: PaperTrade, ctx: EntryContext = {}): LabEntryAl
     ltp: leg?.entryLtp ?? null, // the LTP at entry: the price the fill was taken from
     maxEntry: money.maxEntry,
     lockedOut: ctx.lockedOut ?? null,
+    gateBlock: ctx.now ? entryTimeBlock("EXEC_V1", t.expiry, ctx.now) : null,
   });
   return {
     tradeId: t.id,
@@ -178,7 +180,7 @@ export async function dispatchPendingTradeAlerts(ledger: AlertLedger, now: Date,
       if (pendingEntry) {
         const grade = t.opportunityId ? getPaperOpportunity(t.opportunityId)?.grade ?? null : null;
         const alert = entryAlertFor(t, { grade, lockedOut, now });
-        if (alert.verdict?.buy !== true) continue; // only an actionable BUY reaches Telegram; WAIT stays pending and sends if it turns BUY
+        if (alert.verdict?.buy !== true) continue; // only an actionable BUY reaches Telegram. These are entry-time prices, so a WAIT here never turns; buyAlerts.ts re-checks it live
         entryBuy = alert.verdict.buy === true;
         text = renderEntryAlert(alert);
       } else {

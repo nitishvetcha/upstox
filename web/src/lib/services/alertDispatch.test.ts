@@ -1,6 +1,9 @@
-import { describe, it, before, after } from "node:test";
+import { describe, it, before, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import { evaluateAlertGuard, MAX_SIGNAL_AGE_MS } from "./alertGuard.ts";
+
+// 11:00 IST on a trading day: a BUY is only sent inside the entry window, so these tests must not depend on when they run.
+mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-16T05:30:00.000Z") });
 
 describe("alert guard (pure)", () => {
   const base = { nowMs: 1_000_000_000, direction: "LONG_CALL", target1: 160, stop: 60 };
@@ -31,6 +34,8 @@ describe("alert guard (pure)", () => {
   });
 });
 
+const strikes = new Map<string, number>(); // one contract per pick id: a contract is sent once per day
+
 // Dispatch tests: a stubbed fetch counts Telegram sends. Each pick has a unique id, so the alert cache cannot leak across tests.
 const sent: string[] = [];
 const realFetch = globalThis.fetch;
@@ -58,8 +63,9 @@ after(() => {
 });
 
 function pick(id: string, overrides: Record<string, unknown> = {}) {
+  if (!strikes.has(id)) strikes.set(id, 22100 + strikes.size * 50);
   return {
-    id, underlying: "NIFTY", strike: 22100, optionType: "CE", strategyType: "LONG_CALL", expiry: "2099-12-31",
+    id, underlying: "NIFTY", strike: strikes.get(id), optionType: "CE", strategyType: "LONG_CALL", expiry: "2099-12-31",
     direction: "BULLISH", grade: "A", confidence: 70, opportunityScore: 70, entry: 100, stop: 60,
     target1: 200, target2: 240, rr: 2.2, reasons: ["test"], spread: 0.8,
     ...overrides,
@@ -93,6 +99,23 @@ describe("Telegram pick alerts: instant, per-pick, guarded", () => {
     assert.equal(a.telegram, true);
     assert.equal(b.telegram, true);
     assert.equal(sent.length, 2);
+  });
+
+  it("a second pick on the same contract the same day is not sent again", async () => {
+    sent.length = 0;
+    const args = { verifiedChain: true, signalAt: new Date().toISOString(), underlying: "NIFTY", liveLtp: 98 };
+    assert.equal((await notify(pick("pick-same-a", { strike: 30000 }), args)).telegram, true);
+    assert.equal((await notify(pick("pick-same-b", { strike: 30000, entry: 101 }), args)).telegram, false);
+    assert.equal(sent.length, 1);
+  });
+
+  it("a BUY after the last entry time stays off Telegram", async () => {
+    sent.length = 0;
+    mock.timers.setTime(Date.parse("2026-12-16T09:00:00.000Z")); // 14:30 IST
+    const r = await notify(pick("pick-late"), { verifiedChain: true, signalAt: new Date().toISOString(), underlying: "NIFTY", liveLtp: 98 });
+    mock.timers.setTime(Date.parse("2026-12-16T05:30:00.000Z"));
+    assert.equal(r.telegram, false);
+    assert.equal(sent.length, 0);
   });
 
   it("a pick that is not BUY (WAIT: entry above its max entry) stays off Telegram", async () => {

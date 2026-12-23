@@ -1,4 +1,4 @@
-import { listPaperOpportunities, isFixture } from "@/lib/services/paperOpportunityStore";
+import { firstPerContractDay, listPaperOpportunities, isFixture } from "@/lib/services/paperOpportunityStore";
 import type { PaperOpportunity, PaperStatus } from "@/lib/services/paperOpportunityStore";
 import { listSessionRecords, buildMultiSessionSummary } from "@/lib/services/sessionEvidenceStore";
 import { listCollectionRuns } from "@/lib/services/liveOpportunityCollector";
@@ -204,7 +204,7 @@ export default async function OpportunityJournalPage({ searchParams }: { searchP
   const filter = parseProfileFilter((await searchParams).profile);
   const stored = listPaperOpportunities();
   // Performance evidence is exec-v1 only: lab records never enter the exec-v1 summary.
-  const evidence = stored.filter((o) => !isFixture(o) && profileOf(o) === "exec-v1");
+  const evidence = firstPerContractDay(stored.filter((o) => !isFixture(o) && profileOf(o) === "exec-v1"));
   // Manual UI records are visible for monitoring, but remain excluded from performance evidence.
   const all = stored.filter((o) => (!isFixture(o) || o.provenance === "MANUAL_UI") && matchesProfileFilter(o, filter));
   const sessions = listSessionRecords();
@@ -219,8 +219,11 @@ export default async function OpportunityJournalPage({ searchParams }: { searchP
 
   const open = all.filter((o) => o.status === "OPEN");
   // Priced closures only: EOD_UNPRICED has no verified exit, so it is kept out of the completed list and win rate.
-  const completed = all.filter((o) => o.status !== "OPEN" && o.status !== "EOD_UNPRICED").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const eodUnpriced = all.filter((o) => o.status === "EOD_UNPRICED").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  // The same contract signalled again on the same day is one idea, so only its first record is listed and counted.
+  const unique = firstPerContractDay(all);
+  const repeats = all.length - unique.length;
+  const completed = unique.filter((o) => o.status !== "OPEN" && o.status !== "EOD_UNPRICED").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const eodUnpriced = unique.filter((o) => o.status === "EOD_UNPRICED").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -241,6 +244,11 @@ export default async function OpportunityJournalPage({ searchParams }: { searchP
       </dl>
 
       <MultiSessionCard summary={multiSummary} />
+      {repeats > 0 && (
+        <p role="note" className="mb-6 text-sm text-zinc-400">
+          Each contract counts once per day (its first signal). {repeats} repeat signal{repeats === 1 ? " is" : "s are"} hidden here; no records were deleted.
+        </p>
+      )}
 
       <section className="mb-8">
         <h2 className="mb-3 text-lg font-semibold text-zinc-100">

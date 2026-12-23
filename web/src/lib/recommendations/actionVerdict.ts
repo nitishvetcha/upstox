@@ -15,6 +15,7 @@ export interface VerdictInput {
   ltp: number | null | undefined; // live LTP, or the price the caller can vouch for
   maxEntry: number | null | undefined;
   lockedOut: boolean | null | undefined; // daily loss lockout; null or undefined means unknown
+  gateBlock?: string | null; // why no entry may be taken now: outside the entry time, or an old scan (entryGate.ts)
 }
 
 export type VerdictState = "BUY" | "ABOVE_MAX_ENTRY" | "NO_LIVE_PRICE" | "SPREAD_WAIT" | "LOW_CONVICTION" | "BLOCKED" | "PAPER_ONLY";
@@ -60,6 +61,7 @@ export function actionVerdict(input: VerdictInput): ActionVerdict {
   }
   if (input.lockedOut === true) return blocked("Daily loss lockout reached: no new entries today");
   if (input.lockedOut == null) return blocked("Daily breaker status unknown: fail closed");
+  if (input.gateBlock) return blocked(input.gateBlock);
   if (input.fill === "Rejected") return blocked("Rejected fill: spread or quote freshness is outside the entry gate");
   if (input.fill == null) return blocked("Fill grade unavailable: fail closed");
   const conviction = input.conviction ?? null;

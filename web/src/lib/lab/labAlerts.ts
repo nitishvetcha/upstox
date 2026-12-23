@@ -9,6 +9,7 @@ import { escapeTelegramHtml, signedRupees } from "../services/notificationServic
 import { istToday } from "../time.ts";
 import { labCardMoney } from "./cardMoney.ts";
 import { actionVerdict, type ActionVerdict, type VerdictLane } from "../recommendations/actionVerdict.ts";
+import { entryTimeBlock } from "../recommendations/entryGate.ts";
 import { gradeCandidate } from "../recommendations/grade.ts";
 import { dailyRisk } from "../execution/guardState.ts";
 import { runnerRvolAt, tradingDaysAfter } from "./runner.ts";
@@ -52,7 +53,7 @@ const contractOf = (t: PaperTrade) => {
 };
 
 // Lab lanes: only the runner on the live indexes can be real-money eligible; the 5m candle lab is paper only.
-export function labEntryVerdict(trade: PaperTrade, opp: PaperOpportunity | null, lockedOut: boolean | null): ActionVerdict {
+export function labEntryVerdict(trade: PaperTrade, opp: PaperOpportunity | null, lockedOut: boolean | null, now?: Date): ActionVerdict {
   const money = labCardMoney({ entry: trade.entryPrice, stop: trade.stopLoss, target1: trade.target1, lotSize: trade.quantity });
   return actionVerdict({
     lane: (trade.strategyProfile === "lab-options-runner" ? "OPTION_RUNNER" : "CANDLE_5M") as VerdictLane,
@@ -62,6 +63,7 @@ export function labEntryVerdict(trade: PaperTrade, opp: PaperOpportunity | null,
     ltp: trade.legs[0]?.entryLtp ?? null,
     maxEntry: money.maxEntry,
     lockedOut,
+    gateBlock: now && trade.strategyProfile === "lab-options-runner" ? entryTimeBlock("OPTION_RUNNER", trade.expiry, now) : null,
   });
 }
 
@@ -208,7 +210,7 @@ export async function runLabAlerts(deps: LabAlertDeps): Promise<{ entries: numbe
     if (t.status !== "PENDING" && t.status !== "CANCELLED" && t.status !== "REJECTED" && fresh(t.entryTimestamp)) {
       const opp = t.opportunityId ? deps.opportunity(t.opportunityId) : null;
       // Only an actionable Option Runner BUY reaches Telegram; paper candle and ORB entries and WAIT states stay off it.
-      const sendable = t.strategyProfile === "lab-options-runner" && labEntryVerdict(t, opp, lockedOut).buy === true;
+      const sendable = t.strategyProfile === "lab-options-runner" && labEntryVerdict(t, opp, lockedOut, deps.now).buy === true;
       if (sendable && await deliver(`LAB_ENTRY|${t.id}`, () => labEntryMessage(t, opp, deps.now, lockedOut))) {
         out.entries++;
         deps.markEntryAnnounced?.(t.id);

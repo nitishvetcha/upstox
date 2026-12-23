@@ -4,6 +4,7 @@
 // Fail-safe, non-blocking, and deduplicated.
 
 import { actionVerdict, realMoneyEligibility, type VerdictLane } from "../recommendations/actionVerdict.ts";
+import { entryTimeBlock } from "../recommendations/entryGate.ts";
 import { gradeCandidate } from "../recommendations/grade.ts";
 import { rationaleLine, tradingDaysUntil } from "../recommendations/rationale.ts";
 import { resolveIndexLot } from "./indexLotSizes.ts";
@@ -374,6 +375,10 @@ async function dailyLockedOutNow(now: Date): Promise<boolean | null> {
   }
 }
 
+// One Telegram BUY per contract per day: a repeat scan at a new price, or the minute check in buyAlerts.ts, must not send it again.
+export const buyAlertKey = (underlying: string, strike: number | string, type: string, expiry: string | null | undefined, day: string) =>
+  `TG_BUY|${underlying.toUpperCase()}|${strike}|${type}|${expiry ?? ""}|${day}`;
+
 export async function notifyOpportunitySignal(
   item: PaperOpportunity | ContractOpportunity,
   context?: {
@@ -502,6 +507,7 @@ export async function notifyOpportunitySignal(
     ltp: entry,
     maxEntry: money.maxEntry,
     lockedOut: await dailyLockedOutNow(new Date(now)),
+    gateBlock: lane === "EXEC_V1" || lane === "OPTION_RUNNER" ? entryTimeBlock(lane, "expiry" in item ? item.expiry : null, new Date(now)) : null,
   });
   // Green or blue on a real-money lane (Exec-V1, Option Runner on the live indexes): the guarded 1-lot label. Anything else keeps the paper header.
   const guarded = verdict.sendTelegram && realMoneyEligibility(lane, underlying).eligible;
@@ -592,12 +598,15 @@ export async function notifyOpportunitySignal(
   };
 
   // Dispatch in parallel. Telegram carries only an actionable BUY; WAIT, paper and blocked states stay off it (Discord unchanged).
-  // A held-back send carries no error, so the claim stays set.
-  const tgAllowed = verdict.buy === true;
+  // A held-back send carries no error, so the claim stays set; buyAlerts.ts sends the contract if it becomes a BUY later.
+  const buyKey = buyAlertKey(underlying, strike, String(optType), "expiry" in item ? item.expiry : null, istDay);
+  const tgAllowed = verdict.buy === true && !alertCache.has(buyKey);
+  if (tgAllowed) rememberAlert(buyKey, now);
   const [tgRes, dcRes] = await Promise.all([
     tgAllowed ? sendTelegramMessage(tgHtml, cfg, inlineKeyboard) : Promise.resolve({ success: false, error: undefined }),
     sendDiscordWebhook(discordEmbed, cfg),
   ]);
+  if (tgAllowed && !tgRes.success) alertCache.delete(buyKey);
   const delivered = tgRes.success || dcRes.success;
   await settleAlert(pickKey, cfg, delivered, tgRes.error || dcRes.error);
 

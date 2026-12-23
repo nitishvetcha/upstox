@@ -1,6 +1,7 @@
 import type { GradedCandidate } from "@/lib/recommendations/candidates";
 import type { FillGrade } from "@/lib/recommendations/grade";
 import { actionVerdict, type ActionVerdict } from "@/lib/recommendations/actionVerdict";
+import { entryTimeBlock, scanAgeBlock } from "@/lib/recommendations/entryGate";
 import { labCardMoney } from "@/lib/lab/cardMoney";
 import { rationaleLine, tradingDaysUntil } from "@/lib/recommendations/rationale";
 import { istToday } from "@/lib/time";
@@ -62,7 +63,7 @@ export function candidateRationale(c: GradedCandidate, now: Date): string {
   });
 }
 
-export function candidateVerdict(c: GradedCandidate, lockedOut: boolean | null): ActionVerdict {
+export function candidateVerdict(c: GradedCandidate, lockedOut: boolean | null, now?: Date): ActionVerdict {
   return actionVerdict({
     lane: "EXEC_V1",
     underlying: c.symbol,
@@ -71,12 +72,13 @@ export function candidateVerdict(c: GradedCandidate, lockedOut: boolean | null):
     ltp: c.liveLtp ?? null,
     maxEntry: candidateMaxEntry(c),
     lockedOut,
+    gateBlock: now ? entryTimeBlock("EXEC_V1", c.expiry, now) ?? scanAgeBlock(c.createdAt, now) : null,
   });
 }
 
 // lockedOut: the daily loss lockout from the ledger (null when unknown).
-export function CandidateCard({ c, lockedOut = null }: { c: GradedCandidate; lockedOut?: boolean | null }) {
-  const verdict = candidateVerdict(c, lockedOut);
+export function CandidateCard({ c, lockedOut = null, now }: { c: GradedCandidate; lockedOut?: boolean | null; now?: Date }) {
+  const verdict = candidateVerdict(c, lockedOut, now);
   const maxEntry = candidateMaxEntry(c);
   return (
     <article className="rounded-lg border border-zinc-800 p-4">
@@ -99,8 +101,8 @@ export function CandidateCard({ c, lockedOut = null }: { c: GradedCandidate; loc
   );
 }
 
-export function CandidateRow({ c, lockedOut = null }: { c: GradedCandidate; lockedOut?: boolean | null }) {
-  const verdict = candidateVerdict(c, lockedOut);
+export function CandidateRow({ c, lockedOut = null, now }: { c: GradedCandidate; lockedOut?: boolean | null; now?: Date }) {
+  const verdict = candidateVerdict(c, lockedOut, now);
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 py-2 text-sm">
       <span className="font-medium text-zinc-100">{c.symbol} {c.strike} {c.optionType}</span>

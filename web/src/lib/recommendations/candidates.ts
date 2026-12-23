@@ -18,6 +18,7 @@ export interface RawCandidate {
   expiry?: string | null;                // YYYY-MM-DD, for DTE on the rationale line
   lotSize?: number | null;               // one lot's units, for Max Entry; null when unknown (no BUY)
   liveLtp?: number | null;               // fresh option LTP from this page load; null when no quote came back
+  createdAt?: string | null;             // when the scan recorded it (ISO): an old row must not read BUY
   liveLtpAt?: string | null;             // when that quote arrived (ISO)
 }
 

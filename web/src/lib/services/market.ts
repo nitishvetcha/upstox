@@ -158,8 +158,10 @@ const inFlightSnapshot = new Map<UnderlyingId, Promise<Snapshot>>();
 const SNAPSHOT_TTL_MS = 5_000;
 const LIVE_GRACE_MS = 90_000;
 
+// Null once the snapshot is over 10 minutes old: an old one must not be shown as the current market.
 export function getCachedSnapshot(index: UnderlyingId): Snapshot | null {
-  return lastLiveSnapshotCache.get(index)?.snap ?? null;
+  const hit = lastLiveSnapshotCache.get(index);
+  return hit && Date.now() - hit.cachedAt <= DASHBOARD_STALE_MS ? hit.snap : null;
 }
 
 function syncSnapshotTickToStream(index: UnderlyingId, snap: Snapshot): void {
@@ -269,7 +271,7 @@ const gMarket = globalThis as typeof globalThis & {
 };
 
 function buildWarmingSnapshot(id: UnderlyingId): Snapshot {
-  const cachedSnap = lastLiveSnapshotCache.get(id)?.snap;
+  const cachedSnap = getCachedSnapshot(id);
   if (cachedSnap) return cachedSnap;
   const inst = getUnderlyingInstrument(id);
   const unavail: SourceInfo = { source: "UNAVAILABLE", provider: "UPSTOX", fetchedAt: null };
@@ -364,7 +366,8 @@ export const getDashboard = cache(async (): Promise<DashboardData> => {
   if (completed) return completed;
 
   // Re-check in case another concurrent call just finished
-  if (gMarket.__warmDashboard) return gMarket.__warmDashboard.data;
+  const latest = gMarket.__warmDashboard;
+  if (latest && Date.now() - latest.updatedAt <= DASHBOARD_STALE_MS) return latest.data;
 
   const now = new Date();
   const commActive = commodityMarketStatus(now) === "OPEN";

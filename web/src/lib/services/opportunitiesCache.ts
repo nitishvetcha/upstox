@@ -175,7 +175,9 @@ export async function getOpportunitiesSWR(req: OpportunitiesRequest = {}): Promi
   ]);
 
   if (completed) return completed;
-  if (gOpps.__warmOpportunities) return gOpps.__warmOpportunities.data;
+  // Never an expired scan: on the first open of the day this used to show yesterday's as if it were current.
+  const latest = gOpps.__warmOpportunities;
+  if (latest && Date.now() - latest.updatedAt <= OPPS_STALE_MS) return latest.data;
 
   // Cold boot beyond 1.5s: render immediately with any already-cached snapshots; the full scan keeps running.
   const now = new Date();

@@ -15,7 +15,8 @@ import { TERMINAL_STATES } from "./paperStatus.ts";
 import { classifyPopulation, inWindow, istDayWindow } from "./readinessPopulation.ts";
 import { EXEC_V1_EFFECTIVE_FROM } from "./executionFilters.ts";
 import type { PaperTrade } from "../paperTypes.ts";
-import type { LabOpportunityMeta, StrategyProfile } from "../lab/profiles.ts";
+import { profileOf, type LabOpportunityMeta, type StrategyProfile } from "../lab/profiles.ts";
+import { istToday } from "../time.ts";
 
 export { TERMINAL_STATES };
 
@@ -294,6 +295,19 @@ export function getPaperOpportunity(id: string): PaperOpportunity | null {
   } catch {
     return null;
   }
+}
+
+// The first signal per contract, lane and IST day. The collector records a new row whenever the premium moves, so one idea can
+// fill dozens of rows; statistics and the journal count it once. Read-side only: no record is changed or deleted.
+export function firstPerContractDay(opps: PaperOpportunity[]): PaperOpportunity[] {
+  const first = new Map<string, PaperOpportunity>();
+  for (const o of opps) {
+    const legs = (o.legs ?? []).map((l) => `${l.side}${l.strike}${l.type}`).join("+");
+    const key = [istToday(new Date(o.createdAt)), profileOf(o), o.underlying, o.symbol, o.strike, o.optionType, o.expiry, legs].join("|");
+    const seen = first.get(key);
+    if (!seen || o.createdAt < seen.createdAt) first.set(key, o);
+  }
+  return [...first.values()];
 }
 
 export function listPaperOpportunities(): PaperOpportunity[] {

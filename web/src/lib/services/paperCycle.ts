@@ -26,7 +26,9 @@ import { regimeCountsOn } from "../lab/regimeLog.ts";
 import { persistLabScanSnapshot } from "../lab/scanSnapshot.ts";
 import { labScanSnapshot, spreadBlocksOn } from "../lab/scanStatus.ts";
 import { forgetAlert, getNotificationConfig, rememberAlert, sendTelegramMessage, wasAlertRemembered } from "./notificationService.ts";
-import { getPaperOpportunity } from "./paperOpportunityStore.ts";
+import { getPaperOpportunity, listPaperOpportunities } from "./paperOpportunityStore.ts";
+import { dispatchBuyAlert } from "./buyAlerts.ts";
+import { getLiveDecision } from "./liveDecision.ts";
 import { reconcileOptionOpportunities, syncLinkedOpportunities } from "./paperOpportunitySync.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
 import { manualRealizedTodayRs, readManualTrades } from "./manualTradeLog.ts";
@@ -407,7 +409,25 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
         announced: (key) => wasAlertRemembered(key),
         send: async (text) => (await sendTelegramMessage(text, cfg)).success,
       });
-      return { snapshot, ...alerts };
+      const engine = getPaperTradingEngine();
+      const buys = await dispatchBuyAlert({
+        now,
+        opportunities: listPaperOpportunities(),
+        trades: engine.getTrades(),
+        decision: (indexes) => getLiveDecision(indexes),
+        claim: (key) => {
+          if (!cfg.enabled || wasAlertRemembered(key)) return false;
+          rememberAlert(key, now.getTime());
+          return true;
+        },
+        release: (key) => forgetAlert(key),
+        markAnnounced: (t) => {
+          engine.recordAlertStatus(t.id, "entryAlertStatus", "SENT");
+          if (t.strategyProfile !== "lab-options-runner") engine.recordEntryBuy(t.id); // milestones are Exec-V1 only
+        },
+        send: async (text) => (await sendTelegramMessage(text, cfg)).success,
+      });
+      return { snapshot, ...alerts, buys };
     },
     evaluateOptions: async (now) => {
       const engine = getPaperTradingEngine();

@@ -4,6 +4,7 @@ import { requireOperator } from "@/lib/operatorSession";
 import { listPaperOpportunities } from "@/lib/services/paperOpportunityStore";
 import { currentPaperReadiness, PAPER_READINESS_REQUIREMENTS } from "@/lib/services/strategyReadiness";
 import { mcxContractHealth } from "@/lib/services/mcxContractHealth";
+import { boundedAwait } from "@/lib/boundedAwait";
 import { warmMcxContractCache } from "@/lib/services/mcxContractResolver";
 import { getAccessToken } from "@/lib/services/upstoxAuth";
 import { getPaperTradingEngine } from "@/lib/services/paperStore";
@@ -30,7 +31,8 @@ export async function GET(request: Request) {
   if (refused) return refused;
   const token = await getAccessToken().catch(() => null);
   if (token) {
-    await warmMcxContractCache(token).catch(() => {});
+    // Bounded: the contract lookup can download the full MCX list, and this page must not wait on it.
+    await boundedAwait(warmMcxContractCache(token).catch(() => {}), 3_000, undefined);
   }
   // exec-v1 metrics see only exec-v1 records; lab profiles are reported in their own comparison table.
   const opportunities = listPaperOpportunities();

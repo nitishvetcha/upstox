@@ -11,8 +11,8 @@ import { RecommendationJournal } from "@/components/RecommendationJournal";
 import { loadInventories } from "@/lib/research/inventoryStore";
 import { OpsPanel } from "@/components/OpsPanel";
 import { BookOpen, Target } from "lucide-react";
-import { getAuthoritativeRecommendation } from "@/lib/services/authoritativeOpportunity";
-import { AuthoritativeRecommendationHero } from "@/components/AuthoritativeRecommendationHero";
+import { getLiveDecision } from "@/lib/services/liveDecision";
+import { DecisionPanel } from "@/components/recommendations/DecisionPanel";
 import { SwingCheckCard } from "@/components/research/SwingCheckCard";
 import { MarketPulseTable } from "@/components/MarketPulseTable";
 import { AccordionSection } from "@/components/ui/AccordionSection";
@@ -26,15 +26,17 @@ import { lastLabBarReadiness, lastLabScan } from "@/lib/lab/scanStatus";
 import { listPaperOpportunities } from "@/lib/services/paperOpportunityStore";
 
 export default async function Dashboard() {
-  const [{ analyses, today, generatedAt, warming }, authoritativeBest] = await Promise.all([
+  const [{ analyses, today, generatedAt, warming }, decision] = await Promise.all([
     getDashboard(),
-    getAuthoritativeRecommendation(),
+    getLiveDecision(),
   ]);
   const now = new Date();
   const labStatus = labHomeStatus(listPaperOpportunities(), now, lastLabBarReadiness(), lastLabScan());
 
   return (
     <div className="mx-auto max-w-360 space-y-4">
+      <DecisionPanel decision={decision} />
+
       {/* 1. Top status strip: header, regime and index pulse, quote freshness, data state (always open) */}
       <section className="app-surface rounded-2xl p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -67,11 +69,7 @@ export default async function Dashboard() {
         </div>
       </section>
 
-      {/* 2. Primary actionable row: verified options recommendation beside the live 5m lab status */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <AuthoritativeRecommendationHero best={authoritativeBest} />
-        <LabStatusCard status={labStatus} />
-      </div>
+      <LabStatusCard status={labStatus} />
 
       {/* 3. On-demand checks: manual stock lookups and the long-term summary, kept apart from the actionable row */}
       <section aria-label="On-demand checks" className="space-y-3">
@@ -169,9 +167,9 @@ function StrategyMap() {
     },
     {
       title: "Swing stocks",
-      status: "ACTIVE — SWING-V1 MODE B (₹10k)",
-      statusClass: "border-emerald-700/60 bg-emerald-950/30 text-emerald-300",
-      detail: "Daily EOD delivery swing engine (₹10k / 1 position / 15-day cap, +1.5R BE, 2.5x target).",
+      status: "RESEARCH ONLY",
+      statusClass: "border-zinc-700 bg-zinc-900 text-zinc-400",
+      detail: "Swing-V1 lost money after costs in backtests (profit factor 0.58). Paper research, not a buy signal.",
     },
     {
       title: "Intraday stocks",

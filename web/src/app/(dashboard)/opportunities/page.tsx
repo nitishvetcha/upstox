@@ -10,7 +10,7 @@ import { getAccessToken } from "@/lib/services/upstoxAuth";
 import { fetchOptionLtps, instrumentKeysOf, withLiveLtp } from "@/lib/services/liveOptionLtp";
 import Link from "next/link";
 import { listOpportunityRecords } from "@/lib/services/opportunityTrackingStore";
-import { listPaperOpportunities, isFixture, scoreBandAccuracy, type ScoreBandStat } from "@/lib/services/paperOpportunityStore";
+import { firstPerContractDay, listPaperOpportunities, isFixture, scoreBandAccuracy, type ScoreBandStat } from "@/lib/services/paperOpportunityStore";
 import { gradeGap, scoreBreakdownRows, type GradeGap, type BreakdownRow } from "@/lib/engine/gradeGap";
 import type { ContractOpportunity, OpportunityGrade, OptionsOpportunityResult, RejectedContract } from "@/lib/engine/opportunityEngine";
 import type { StockOpportunity, SectorBreadthSummary } from "@/lib/engine/stockOpportunityEngine";
@@ -29,12 +29,14 @@ import { OptionPayoffVisualizer } from "@/components/OptionPayoffVisualizer";
 import { PositionSizeCalculator } from "@/components/PositionSizeCalculator";
 import { summarizeSources } from "@/lib/provenanceDisplay";
 import { pickFromStock, pickFromContract } from "@/lib/savedPickMapping";
-import { selectBestRecommendation, type RecommendationCandidate } from "@/lib/bestRecommendation";
+import { evaluateSetup, setupFromContract } from "@/lib/recommendations/decision";
+import { decideWith } from "@/lib/services/liveDecision";
+import { DecisionPanel } from "@/components/recommendations/DecisionPanel";
+import { ExpiresAt } from "@/components/recommendations/ExpiresAt";
 import { TradingViewQuickBar } from "@/components/ui/TradingViewQuickBar";
 import { ResearchOnlyBadge, ResearchShadowSection } from "@/components/home/ResearchShadowSection";
 import { VerdictLine } from "@/components/recommendations/CandidateViews";
 import { actionVerdict } from "@/lib/recommendations/actionVerdict";
-import { gradeCandidate } from "@/lib/recommendations/grade";
 import { dailyRiskWithManual } from "@/lib/execution/guardState";
 import { openManualOn, readManualTrades, type ManualTrade } from "@/lib/services/manualTradeLog";
 import { DoubleExposureBadge } from "@/components/DoubleExposureBadge";
@@ -49,7 +51,6 @@ import { rationaleLine } from "@/lib/recommendations/rationale";
 import { getTradingViewChartUrl } from "@/lib/tradingView";
 import { ExternalLink, BarChart3 } from "lucide-react";
 import { numText, signedText } from "@/lib/displayNumbers";
-import { STALE_QUOTE_MAX_AGE_SECONDS } from "@/lib/tradeReadiness";
 import { TradeReadinessBanner } from "@/components/TradeReadinessBanner";
 import { bannerServerInputs, dailyLossCapHitNow } from "@/lib/services/readinessInputs";
 // ── Decision funnel: real engine counts only. Rejections are reported as one total; the engines do not split them into data-quality, strategy and risk categories. ──
@@ -209,82 +210,13 @@ function SafetyNotice() {
   );
 }
 
-interface BestDisplay {
-  label: string;
-  strategy: string;
-  horizon: string;
-  entry: number;
-  stop: number;
-  target1: number;
-  target2: number;
-  grossRr: number;
-  netRr: number | null;
-  dataAgeSeconds: number | null;
-  invalidation: string;
-  executablePrice: string;
-  // Only a live option quote no older than STALE_QUOTE_MAX_AGE_SECONDS may be called "Best available now".
-  liveExecutable: boolean;
-}
-
-function BestAvailableNow({ candidates: all }: { candidates: RecommendationCandidate<BestDisplay>[] }) {
-  // Stale, unpriced or stock-lane candidates stay on the page but are never picked as the best.
-  const candidates = all.filter((c) => c.item.liveExecutable);
-  const excluded = all.length - candidates.length;
-  const excludedNote = excluded > 0
-    ? `${excluded} candidate(s) excluded from this pick: stale over ${STALE_QUOTE_MAX_AGE_SECONDS}s, no live option quote, or stock lane (not index-executable).`
-    : null;
-  const best = selectBestRecommendation(candidates);
-  if (best.status === "NO_TRADE") {
-    return (
-      <section aria-label="Best available now" className="rounded-2xl border border-amber-700/60 bg-amber-950/30 p-5 sm:p-6">
-        <div className="text-xs font-semibold uppercase tracking-widest text-amber-400">Best Available Now</div>
-        <div className="mt-2 text-2xl font-bold text-amber-200">NO TRADE</div>
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-amber-100/80">{best.reason}</p>
-        <p className="mt-3 text-xs text-zinc-400">{best.watchOnlyCount} candidate(s) retained for monitoring only.</p>
-        {excludedNote && <p className="mt-1 text-xs text-zinc-500">{excludedNote}</p>}
-      </section>
-    );
-  }
-  const { candidate } = best;
-  const item = candidate.item;
-  const age = item.dataAgeSeconds == null ? "Unavailable" : `${Math.round(item.dataAgeSeconds)}s`;
-  return (
-    <section aria-label="Best available now" className="rounded-2xl border border-emerald-700/60 bg-emerald-950/25 p-5 shadow-xl shadow-emerald-950/10 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <div className="text-xs font-semibold uppercase tracking-widest text-emerald-400">Best Available Now · manual review</div>
-          <h2 className="mt-2 text-2xl font-bold text-zinc-100">{item.label}</h2>
-          <p className="mt-1 text-sm text-zinc-300">{candidate.engine} · {item.strategy} · {item.horizon}</p>
-        </div>
-        <div className="flex gap-2"><GradeChip grade={candidate.grade} /><span className={tw.pill("teal")}>score {candidate.score}</span></div>
-      </div>
-      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
-        <Cell label="Live LTP / Exec" value={item.executablePrice} />
-        <Cell label="Signal entry" value={fmt(item.entry)} />
-        <Cell label="Stop" value={fmt(item.stop)} />
-        <Cell label="Target 1" value={fmt(item.target1)} />
-        <Cell label="Target 2" value={fmt(item.target2)} />
-        <Cell label="Gross R:R" value={xText(item.grossRr)} />
-        <Cell label="Net R:R after costs" value={item.netRr == null ? "Unavailable" : xText(item.netRr)} />
-        <Cell label="Data age" value={age} tone={item.dataAgeSeconds != null && item.dataAgeSeconds <= 60 ? "text-emerald-300" : "text-amber-300"} />
-      </div>
-      <p className="mt-4 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-sm text-zinc-300"><span className="font-semibold text-zinc-100">Invalidation:</span> {item.invalidation}</p>
-      {excludedNote && <p className="mt-2 text-xs text-zinc-500">{excludedNote}</p>}
-      <details className="mt-3 text-xs text-zinc-500">
-        <summary className="cursor-pointer hover:text-zinc-300">How this is chosen</summary>
-        <p className="mt-1">Selection is grade-first across active engines. Grade C and REJECT are never promoted. No order is placed.</p>
-      </details>
-    </section>
-  );
-}
-
 function EngineGovernanceBanner() {
   const engines = [
     { name: "Index Options", status: "ACTIVE SCREENING", tone: "border-emerald-700/60 bg-emerald-950/30 text-emerald-300", desc: "Tactical Greeks screening with structural invalidation stops & live execution quotes." },
     { name: "Intraday Stocks", status: "PAPER EVALUATION", tone: "border-sky-700/60 bg-sky-950/30 text-sky-300", desc: "1.5% max-risk structural stops, real volume/VWAP validation. Forward paper tracking." },
     { name: "Long-Term Bluechips", status: "FUNDAMENTAL RESEARCH", tone: "border-teal-700/60 bg-teal-950/30 text-teal-300", desc: "Quality balance sheet screener (ROCE > 15%, ROE > 15%, low D/E, moat analysis)." },
     { name: "Strategy 11.4", status: "FROZEN BENCHMARK", tone: "border-zinc-700 bg-zinc-900 text-zinc-400", desc: "SHA-256 byte-for-byte immutable historical baseline; not the unified pick engine." },
-    { name: "Swing Stocks", status: "ACTIVE — SWING-V1 MODE B (₹10k)", tone: "border-emerald-700/60 bg-emerald-950/30 text-emerald-300", desc: "Only actionable swing source: Today's Swing Pick (Swing-V1 Mode B, ₹10k / 1 position / 15-day cap). The legacy swing scanner is research-only." },
+    { name: "Swing Stocks", status: "RESEARCH ONLY", tone: "border-zinc-700 bg-zinc-900 text-zinc-400", desc: "Swing-V1 lost money after costs in backtests (profit factor 0.58). Paper research, not a buy signal." },
   ];
 
   return (
@@ -582,10 +514,13 @@ function signedRupees(v: number): string {
   return `${v < 0 ? "−" : "+"}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`;
 }
 
-function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scoreBands, risk, openManual }: {
+function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scoreBands, risk, openManual, dataQuality, scanAt, counter = false }: {
   contract: ContractOpportunity;
   snapshotSource: string;
   lotSize: number | null | undefined;
+  dataQuality: Record<string, string>;
+  scanAt: string | null;
+  counter?: boolean; // counter-direction scenario: for comparison only, never a BUY
   rank: number;
   daysLeft: number | null;
   scoreBands: ScoreBandStat[];
@@ -642,18 +577,12 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
   const cutoffMinutes = minutesToSessionCutoff(now, contract.underlying);
   const spreadTier = spreadQuality(contract.spreadPct);
   const blockedBy = actionable ? null : (contract.gradeReasons?.[0] ?? `grade ${grade}`);
-  // Actionable verdict: fill from the live spread and the quote's age, LTP only when it is a live quote (no snapshot fallback).
-  const quoteAt = contract.liveLtpAt ?? contract.quoteResponseTime ?? null;
-  const quoteAgeMs = quoteAt ? now.getTime() - Date.parse(quoteAt) : null;
-  const fill = gradeCandidate({ entry_spread_pct: contract.spreadPct ?? null, entry_quote_age_ms: quoteAgeMs });
-  const verdict = actionVerdict({
-    lane: isMultiLeg ? "MULTI_LEG" : "EXEC_V1",
-    underlying: contract.underlying,
-    conviction: contract.grade,
-    fill,
-    ltp: contract.liveLtp ?? contract.independentQuoteLtp ?? null,
-    maxEntry,
-    lockedOut: risk ? risk.lockedOut : null,
+  // The same evaluation as the decision at the top of the page. Multi-leg contracts have no setup and stay paper only.
+  const setup = counter ? null : setupFromContract(contract, { dataQuality, lotSize }, scanAt);
+  const evaluated = setup && evaluateSetup(setup, { now, lockedOut: risk ? risk.lockedOut : null });
+  const verdict = evaluated?.verdict ?? actionVerdict({
+    lane: isMultiLeg ? "MULTI_LEG" : "EXEC_V1", underlying: contract.underlying, conviction: null, fill: null, ltp: null, maxEntry: null, lockedOut: false,
+    gateBlock: "Counter-direction scenario: for comparison only",
   });
 
   // Trend, RVOL and quote age are not on the contract, so they read n/a. Post-tax R:R uses the card's own levels.
@@ -671,7 +600,7 @@ function OptionRecCard({ contract, snapshotSource, lotSize, rank, daysLeft, scor
   return (
     <article className={actionable ? (isBullish ? tw.cardLong : tw.cardShort) : tw.card}>
       <p className="px-3 pt-3 text-xs text-zinc-300">{rationale}</p>
-      <div className="mb-2.5"><VerdictLine verdict={verdict} /></div>
+      <div className="mb-2.5">{verdict.buy && evaluated ? <ExpiresAt at={evaluated.expiresAt}><VerdictLine verdict={verdict} /></ExpiresAt> : <VerdictLine verdict={verdict} />}</div>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <span className="font-bold text-zinc-100 text-base">
@@ -1081,7 +1010,7 @@ function NewsPanel({ nd }: { nd: NonNullable<OptionsOpportunityResult["newsDiagn
 
 // ── Options index section ─────────────────────────────────────────────────────
 
-function OptionsIndexSection({ result, altResult, now, scoreBands, risk, manualTrades = [] }: { result: OptionsOpportunityResult; altResult?: OptionsOpportunityResult; now: Date; scoreBands: ScoreBandStat[]; risk: { lockedOut: boolean; headroomRs: number } | null; manualTrades?: readonly ManualTrade[] }) {
+function OptionsIndexSection({ result, altResult, now, scanAt, scoreBands, risk, manualTrades = [] }: { result: OptionsOpportunityResult; altResult?: OptionsOpportunityResult; now: Date; scanAt: string | null; scoreBands: ScoreBandStat[]; risk: { lockedOut: boolean; headroomRs: number } | null; manualTrades?: readonly ManualTrade[] }) {
   const calls = result.topOpportunities.filter((c) => c.optionType === "CE");
   const puts = result.topOpportunities.filter((c) => c.optionType === "PE");
   const rec = result.recommendedStrategy;
@@ -1237,6 +1166,8 @@ function OptionsIndexSection({ result, altResult, now, scoreBands, risk, manualT
                 contract={c}
                 snapshotSource={result.source}
                 lotSize={result.lotSize}
+                dataQuality={result.dataQuality}
+                scanAt={scanAt}
                 rank={i + 1}
                 daysLeft={daysTo(c.expiry, now)}
                 scoreBands={scoreBands} risk={risk}
@@ -1257,6 +1188,8 @@ function OptionsIndexSection({ result, altResult, now, scoreBands, risk, manualT
                 contract={c}
                 snapshotSource={result.source}
                 lotSize={result.lotSize}
+                dataQuality={result.dataQuality}
+                scanAt={scanAt}
                 rank={i + 1}
                 daysLeft={daysTo(c.expiry, now)}
                 scoreBands={scoreBands} risk={risk}
@@ -1302,6 +1235,9 @@ function OptionsIndexSection({ result, altResult, now, scoreBands, risk, manualT
                   contract={c}
                   snapshotSource={altResult.source}
                   lotSize={altResult.lotSize}
+                  dataQuality={altResult.dataQuality}
+                  scanAt={scanAt}
+                  counter
                   rank={i + 1}
                   daysLeft={daysTo(c.expiry, now)}
                   scoreBands={scoreBands} risk={risk}
@@ -1381,7 +1317,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   ]);
   const outcomes: OpportunityRecord[] = listOpportunityRecords().slice(0, 5);
   // Exec-v1 score bands: lab records are excluded.
-  const scoreBands: ScoreBandStat[] = scoreBandAccuracy(listPaperOpportunities().filter((o) => !isFixture(o) && profileOf(o) === "exec-v1"));
+  const scoreBands: ScoreBandStat[] = scoreBandAccuracy(firstPerContractDay(listPaperOpportunities().filter((o) => !isFixture(o) && profileOf(o) === "exec-v1")));
 
   if ("error" in result) {
     return (
@@ -1422,54 +1358,21 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   const swingLong = swingEligible.filter((s) => s.direction === "BULLISH");
   const swingShort = swingEligible.filter((s) => s.direction === "BEARISH");
 
-  const recommendationCandidates: RecommendationCandidate<BestDisplay>[] = [
-    ...indexOptions.flatMap((result) => result.topOpportunities.map((item) => { // primary only
-      const tradeAt = item.lastTradeTime ? Date.parse(item.lastTradeTime) : NaN;
-      const dataAge = Number.isFinite(tradeAt) ? Math.max(0, (now.getTime() - tradeAt) / 1000) : null;
-      return {
-        engine: "OPTIONS" as const,
-        grade: item.grade,
-        score: item.opportunityScore,
-        netRewardToRisk: item.estimatedValues?.netRewardToRisk ?? null,
-        item: {
-          label: `${item.underlying} ${item.strike} ${item.optionType}`,
-          strategy: item.strategyType,
-          horizon: item.expiry ? `Expires ${item.expiry}` : "Intraday options",
-          entry: item.entry, stop: item.stop, target1: item.target1, target2: item.target2,
-          grossRr: item.rr,
-          netRr: item.estimatedValues?.netRewardToRisk ?? null,
-          dataAgeSeconds: dataAge,
-          liveExecutable: item.liveLtp != null && dataAge !== null && dataAge <= STALE_QUOTE_MAX_AGE_SECONDS,
-          invalidation: item.invalidation,
-          executablePrice: item.liveLtp != null
-            ? `${fmt(item.liveLtp)} live${item.executablePricing ? ` · exec ${fmt(item.executablePricing.entryPrice)}` : ""}`
-            : item.executablePricing ? fmt(item.executablePricing.entryPrice) : "Unavailable",
-        },
-      };
-    })),
-    ...intradayResult.topOpportunities.map((item) => ({
-      engine: "STOCK_INTRADAY" as const,
-      grade: item.grade,
-      score: item.opportunityScore,
-      netRewardToRisk: null,
-      item: {
-        label: item.symbol, strategy: item.setup, horizon: "Intraday · exit by session close",
-        entry: item.entry, stop: item.stop, target1: item.target1, target2: item.target2,
-        grossRr: item.rr, netRr: null, dataAgeSeconds: item.dataAgeSeconds ?? null,
-        invalidation: item.invalidation,
-        liveExecutable: false,
-        executablePrice: "Unavailable — use live bid/ask before manual entry",
-      },
-    })),
-  ];
-
+  // While a scan is still running its setups have no scan time, so none of them can read BUY.
+  const scanAt = result.warming ? null : now.toISOString();
+  const execSetups = indexOptions.flatMap((o) => o.topOpportunities.flatMap((c) => setupFromContract(c, o, scanAt) ?? []));
+  const decision = await decideWith(execSetups, scanAt);
+  const renderedAt = new Date();
+  const quoteAges = execSetups.filter((x) => x.quoteAt && x.ltp !== null).map((x) => (renderedAt.getTime() - Date.parse(x.quoteAt!)) / 1000);
 
   const scannedAt = now.toLocaleString("en-IN", {
-    timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+    timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
   });
 
   return (
     <div className="mx-auto max-w-360 space-y-8 tabular-nums">
+      <DecisionPanel decision={decision} />
+
       <ProfileFilterBar basePath="/opportunities" active={filter} />
       {filter === "all" && <LabOpportunitySection filter="all" />}
 
@@ -1479,7 +1382,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           <p className="app-kicker">Unified recommendation review</p>
           <h1 className="mt-2 text-2xl font-bold text-zinc-100 sm:text-3xl">Opportunities</h1>
           <p className="mt-2 text-sm text-zinc-400">
-            Opportunity Engine v20.2 · scanned {scannedAt} IST
+            Opportunity Engine v20.2 · {result.warming ? "refreshing the scan" : `scanned ${scannedAt} IST`}
           </p>
           {/* G5: one data-source label for everything on this page. MOCK, MIXED, UNAVAILABLE and LIVE are shown as they are. */}
           <p className="mt-1 text-xs font-mono text-zinc-400">
@@ -1508,12 +1411,8 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
       <TradeReadinessBanner
         {...(await bannerServerInputs(now))}
         dailyLossCapHit={dailyLossCapHitNow(now)}
-        worstQuoteAgeSeconds={recommendationCandidates
-          .filter((c) => c.item.liveExecutable && c.item.dataAgeSeconds !== null)
-          .reduce<number | null>((worst, c) => Math.max(worst ?? 0, c.item.dataAgeSeconds ?? 0), null)}
+        worstQuoteAgeSeconds={quoteAges.length ? Math.max(...quoteAges) : null}
       />
-      <BestAvailableNow candidates={recommendationCandidates} />
-
       <EngineGovernanceBanner />
 
       {/* ── TradingView Quick Links Bar ── */}
@@ -1651,7 +1550,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
         </p>
         <div className="space-y-6">
           {indexOptions.map((o, idx) => (
-            <OptionsIndexSection key={`${o.underlying}-${idx}`} result={o} altResult={altByUnderlying.get(o.underlying)} now={now} scoreBands={scoreBands} risk={risk} manualTrades={manualTrades} />
+            <OptionsIndexSection key={`${o.underlying}-${idx}`} result={o} altResult={altByUnderlying.get(o.underlying)} now={now} scanAt={scanAt} scoreBands={scoreBands} risk={risk} manualTrades={manualTrades} />
           ))}
           {indexOptions.length === 0 && (
             <Empty msg="No index options data loaded." />

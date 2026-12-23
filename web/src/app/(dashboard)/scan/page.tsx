@@ -84,12 +84,12 @@ export default async function RecommendationsPage({ searchParams }: { searchPara
       <details open className="space-y-3">
         <summary className="cursor-pointer text-sm font-semibold text-zinc-100">Prime ({prime.length})</summary>
         <p className="text-xs text-zinc-500">{PROVISIONAL_PRIME_NOTE}</p>
-        {prime.map((c) => <CandidateCard key={c.id} c={c} lockedOut={lockedOut} />)}
+        {prime.map((c) => <CandidateCard key={c.id} c={c} lockedOut={lockedOut} now={now} />)}
       </details>
 
       <details open>
         <summary className="cursor-pointer text-sm font-semibold text-zinc-100">Standard ({standard.length})</summary>
-        <div className="mt-2">{standard.map((c) => <CandidateRow key={c.id} c={c} lockedOut={lockedOut} />)}</div>
+        <div className="mt-2">{standard.map((c) => <CandidateRow key={c.id} c={c} lockedOut={lockedOut} now={now} />)}</div>
       </details>
 
       {debug && (
