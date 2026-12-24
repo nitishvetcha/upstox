@@ -55,6 +55,7 @@ export interface LabEntryAlert {
   netRr?: number | null; // post-tax net R:R to T1; missing reads n/a on the rationale line
   dte?: number | null; // trading days to expiry; missing reads n/a
   verdict?: ActionVerdict | null; // first line of the alert; missing means paper-only
+  riskLine?: string | null; // one lot's cost and loss at the stop, with the per-trade limit warning
 }
 
 export function renderEntryAlert(a: LabEntryAlert): string {
@@ -72,6 +73,7 @@ export function renderEntryAlert(a: LabEntryAlert): string {
     `Stop: ${rupee(a.premiumStop)} (${num(a.premiumStopPct)}% premium | underlying invalidation @ ${num(a.underlyingLevel)})`,
     `T1: ${rupee(a.t1)} (${signedR(a.t1R)}R) | T2: ${rupee(a.t2)} (${signedR(a.t2R)}R)`,
     `1-lot capital: ${rupee(a.capital1Lot)} | Net T1: ${signedRupee(a.netT1)}`,
+    ...(a.riskLine ? [a.riskLine] : []),
     `Net BE floor activates at: ${rupee(a.beFloor)} (+0.6R net)`,
     "Charges deducted: STT 0.15% sell + brokerage + GST + stamp",
     `Exit rule: ${LANE_GUIDE.EXEC_V1.exit}`,

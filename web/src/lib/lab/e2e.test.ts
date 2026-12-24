@@ -254,7 +254,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     assert.equal(created.filter((o) => o.strategyProfile === "lab-scalp-2m").length, 0, "the pullback lane records nothing live");
   });
 
-  it("default production config opens a 1-lot NIFTY ATM lab trade while exec-v1 stays strictly at ₹1,00,000 / 1%", async () => {
+  it("default production config opens a 1-lot NIFTY ATM lab trade while exec-v1 keeps its own capital and trades one paper lot above its limit", async () => {
     const prevCapital = process.env.ACCOUNT_CAPITAL;
     delete process.env.ACCOUNT_CAPITAL;
     try {
@@ -302,9 +302,18 @@ describe("Strategy Lab end to end (simulated market session)", () => {
           legs: [{ side: "BUY" as const, type: "CE" as const, strike: atmStrike, ltp: 150 }],
         },
       };
-      const execRejected = procRec(engine, execPlan, now);
-      assert.equal(execRejected.created, false, "exec-v1 rejects the identical 1-lot NIFTY ATM risk under ₹1,00,000 / 1%");
-      assert.match(execRejected.reason, /RISK_REJECTED/);
+      // Paper only (owner decision 2026-12-24): above the per-trade limit Exec-V1 still trades one lot; the daily loss limit still refuses.
+      const locked = procRec(engine, execPlan, now, { realizedDailyLoss: 100_000 });
+      assert.equal(locked.created, false);
+      assert.match(locked.reason, /RISK_REJECTED: .*daily loss/i);
+      const mcx = procRec(engine, { ...execPlan, snapshot: { ...execPlan.snapshot, index: "crudeoil" as Snapshot["index"] } }, now);
+      assert.equal(mcx.created, false, "commodities get no one-lot allowance");
+      assert.match(mcx.reason, /^RISK_REJECTED: one lot risks ₹\d+, above the ₹1000 per-trade limit$/);
+      process.env.ACCOUNT_CAPITAL = "25000";
+      const execRes = procRec(engine, execPlan, now);
+      assert.equal(execRes.created, true, execRes.reason);
+      assert.equal(execRes.trade?.lots, 1);
+      assert.ok(execRes.trade!.riskAmount > 250, "one lot risks more than the 1% limit of ₹250");
     } finally {
       if (prevCapital === undefined) delete process.env.ACCOUNT_CAPITAL;
       else process.env.ACCOUNT_CAPITAL = prevCapital;

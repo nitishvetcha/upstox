@@ -589,19 +589,16 @@ export class PaperTradingEngine {
       overrideInputs?.realizedDailyLoss ??
       Math.abs(closedToday.filter((t) => (t.realizedPnL ?? 0) < 0).reduce((acc, t) => acc + (t.realizedPnL ?? 0), 0));
 
-    const effectiveOverride = labRiskOverride(lane, this.overrideConfig);
+    const riskInputs = { currentOpenPositions, existingOpenRisk, realizedDailyLoss };
+    let effectiveOverride = labRiskOverride(lane, this.overrideConfig);
+    let riskAssessment = evaluateTradeRisk(plan, snapshot, riskInputs, effectiveOverride, now);
+    // Paper only (owner decision 2026-12-24): an Exec-V1 index option too big for the per-trade limit still trades one lot,
+    // so the lane collects results. The daily loss and position-count limits still apply, and real-money sizing never reads this.
+    if (lane === "exec-v1" && riskAssessment.allowed && riskAssessment.sizingStatus === "ZERO_LOTS" && !isCommodityId(String(snapshot.index).toLowerCase())) {
+      effectiveOverride = { ...effectiveOverride, singleLotRiskPercent: 100, maxPositionValuePercent: 100, maxOpenRiskPercent: 100, maxLotsPerTrade: 1 };
+      riskAssessment = evaluateTradeRisk(plan, snapshot, riskInputs, effectiveOverride, now);
+    }
     const riskConfig = getRiskConfig(effectiveOverride);
-    const riskAssessment = evaluateTradeRisk(
-      plan,
-      snapshot,
-      {
-        currentOpenPositions,
-        existingOpenRisk,
-        realizedDailyLoss,
-      },
-      effectiveOverride,
-      now,
-    );
 
     if (riskAssessment.allowed && riskAssessment.sizingStatus === "ZERO_LOTS") {
       // Name the limit that stopped the first lot, so a skipped strike never looks like a silent drop.

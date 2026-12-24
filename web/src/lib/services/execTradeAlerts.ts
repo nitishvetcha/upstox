@@ -9,6 +9,8 @@ import { sendTelegramMessage } from "./notificationService.ts";
 import { actionVerdict, type ActionVerdict } from "../recommendations/actionVerdict.ts";
 import { entryTimeBlock } from "../recommendations/entryGate.ts";
 import { gradeCandidate } from "../recommendations/grade.ts";
+import { oneLotRiskLine } from "../recommendations/decision.ts";
+import { getRiskConfig } from "./risk/riskConfig.ts";
 import { labCardMoney } from "../lab/cardMoney.ts";
 import { tradingDaysUntil } from "../recommendations/rationale.ts";
 import { dailyRiskWithManual } from "../execution/guardState.ts";
@@ -58,6 +60,8 @@ export function entryAlertFor(t: PaperTrade, ctx: EntryContext = {}): LabEntryAl
     lockedOut: ctx.lockedOut ?? null,
     gateBlock: ctx.now ? entryTimeBlock("EXEC_V1", t.expiry, ctx.now) : null,
   });
+  const { accountCapital, riskPerTradePercent } = getRiskConfig();
+  const risk = oneLotRiskLine({ ltp: entry, stop: t.stopLoss, lotSize: t.quantity }, (accountCapital * riskPerTradePercent) / 100);
   return {
     tradeId: t.id,
     lane: EXEC_V12_LANE,
@@ -91,6 +95,7 @@ export function entryAlertFor(t: PaperTrade, ctx: EntryContext = {}): LabEntryAl
     netRr: money.netAtTarget1 !== null && money.netAtStop !== null && money.netAtStop < 0 ? money.netAtTarget1 / -money.netAtStop : null,
     dte: t.expiry ? tradingDaysUntil(istToday(ctx.now ?? new Date()), t.expiry) : null,
     verdict,
+    riskLine: risk ? `${risk.over ? "⚠️ " : ""}${risk.text}` : null,
   };
 }
 

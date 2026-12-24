@@ -65,9 +65,10 @@ test("4. Paper Engine: STALE market data cannot create a trade", () => {
 });
 
 test("5. Paper Engine: Risk rejection prevents paper trade creation", () => {
-  const engine = new PaperTradingEngine({ accountCapital: 100_000, riskPerTradePercent: 0.01 }); // Tiny capital to trigger risk limit
+  // One lot is above the whole account, so even the paper one-lot rule refuses it.
+  const engine = new PaperTradingEngine({ accountCapital: 1_000, riskPerTradePercent: 0.01 });
   const snapshot = mockSnapshot("nifty", MIDDAY);
-  const analysis = analyze(snapshot, MIDDAY, { accountCapital: 100_000, riskPerTradePercent: 0.01 });
+  const analysis = analyze(snapshot, MIDDAY, { accountCapital: 1_000, riskPerTradePercent: 0.01 });
 
   const result = engine.processRecommendation(analysis, MIDDAY);
   assert.equal(result.created, false);

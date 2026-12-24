@@ -89,3 +89,12 @@ Owner request after Monday's E2E. The freeze on `CandidateViews.tsx` is lifted f
 - **Known gap:** the Exec-V1 signal card still says `PAPER VALIDATION — DO NOT TRADE LIVE` in its header, under the new verdict line.
 - **Not changed:** `ACTIVE_FILTER_VERSION` stays `exec-v1.1`. Switching it to exec-v1.2 is a separate decision.
 - **Not pushed:** the exec-v1.2 commits and this change stay local until the owner confirms the E2E result.
+
+## Exec-V1 paper sizing (2026-12-24)
+
+Owner decision. One lot of an index option risks more than the per-trade limit, so Exec-V1 could not open any paper trade.
+
+- **Changed, paper only:** when no whole lot fits the limit, Exec-V1 opens exactly one lot of an index option in the paper ledger. Larger capital keeps its normal sizing. Commodities get no allowance.
+- **Not changed:** the strategy rules, the real-money per-trade limit and its warning, the daily loss limits, and the position-count limit.
+- **Alert:** the Exec-V1 entry message now carries the same one-lot loss line as the BUY box.
+- **Effect to know:** paper losses count towards the shared daily lockout, so an Exec-V1 paper loss can block a BUY later that day.

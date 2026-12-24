@@ -64,6 +64,20 @@ function fakeLedger(trades: PaperTrade[]) {
 const now = new Date("2026-12-11T05:10:00.000Z");
 const okSender = (sent: string[]) => async (text: string) => { sent.push(text); return true; };
 
+it("entry alert warns when one lot loses more than the per-trade limit", () => {
+  const prev = [process.env.ACCOUNT_CAPITAL, process.env.RISK_PER_TRADE_PERCENT];
+  process.env.ACCOUNT_CAPITAL = "25000";
+  process.env.RISK_PER_TRADE_PERCENT = "1.5";
+  try {
+    assert.match(renderEntryAlert(entryAlertFor(trade(), { grade: "A+", lockedOut: false, now })), /⚠️ 1 lot costs .* above your own limit of ₹375 per trade/u);
+  } finally {
+    for (const [i, k] of ["ACCOUNT_CAPITAL", "RISK_PER_TRADE_PERCENT"].entries()) {
+      if (prev[i] === undefined) delete process.env[k];
+      else process.env[k] = prev[i];
+    }
+  }
+});
+
 describe("dispatchPendingTradeAlerts", () => {
   it("sends the entry alert once for an A+ open exec-v1.2 trade and records SENT", async () => {
     const t = trade({ legs: [{ side: "BUY", type: "CE", strike: 24500, entryLtp: 139.5 }] });
