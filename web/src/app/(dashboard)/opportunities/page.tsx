@@ -30,7 +30,7 @@ import { PositionSizeCalculator } from "@/components/PositionSizeCalculator";
 import { summarizeSources } from "@/lib/provenanceDisplay";
 import { pickFromStock, pickFromContract } from "@/lib/savedPickMapping";
 import { evaluateSetup, setupFromContract } from "@/lib/recommendations/decision";
-import { decideWith } from "@/lib/services/liveDecision";
+import { getLiveDecision } from "@/lib/services/liveDecision";
 import { DecisionPanel } from "@/components/recommendations/DecisionPanel";
 import { ExpiresAt } from "@/components/recommendations/ExpiresAt";
 import { TradingViewQuickBar } from "@/components/ui/TradingViewQuickBar";
@@ -1361,7 +1361,8 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   // While a scan is still running its setups have no scan time, so none of them can read BUY.
   const scanAt = result.warming ? null : now.toISOString();
   const execSetups = indexOptions.flatMap((o) => o.topOpportunities.flatMap((c) => setupFromContract(c, o, scanAt) ?? []));
-  const decision = await decideWith(execSetups, scanAt);
+  // The box uses the same quick index scan as Overview and Telegram: the full scan below can take longer than the 2-minute age limit.
+  const decision = await getLiveDecision();
   const renderedAt = new Date();
   const quoteAges = execSetups.filter((x) => x.quoteAt && x.ltp !== null).map((x) => (renderedAt.getTime() - Date.parse(x.quoteAt!)) / 1000);
 

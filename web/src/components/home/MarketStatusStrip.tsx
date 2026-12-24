@@ -23,6 +23,7 @@ export function quoteFreshnessText(oldestFetchedAt: string | null, now: Date): {
 export function indexPulses(analyses: readonly Analysis[]): IndexPulse[] {
   return analyses.map((a) => {
     const s = a.snapshot;
+    if (s.fallbackReason) return { symbol: s.index.toUpperCase(), spot: null, changePct: null, regime: "live data unavailable" }; // never simulated numbers
     const changePct = s.spot && s.prevClose ? ((s.spot - s.prevClose) / s.prevClose) * 100 : null;
     return { symbol: s.index.toUpperCase(), spot: s.spot ?? null, changePct, regime: a.regime.toLowerCase() };
   });

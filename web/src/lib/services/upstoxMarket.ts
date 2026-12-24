@@ -240,7 +240,12 @@ export function validateCanonicalOptionRows(
     // If coverage of paired strikes is >= 98% and only 1-2 asymmetric edge contracts are absent from the paired chain, do not abort the live session.
     const coverage = expected.length > 0 ? seen.size / expected.length : 0;
     const isIsolatedOddContract = expected.length >= 50 && missing.length <= 2 && coverage >= 0.98;
-    if (!isIsolatedOddContract) {
+    // Upstox's chain lists only strikes with both legs. A contract listed with one leg is absent by design, however many
+    // there are (NIFTY on 2026-12-24 had six), so it says nothing about a truncated chain. A missing paired strike still fails.
+    const legs = new Map<number, Set<string>>();
+    for (const c of expected) legs.set(c.strike, (legs.get(c.strike) ?? new Set()).add(c.type));
+    const onlySingleLeg = expected.length >= 50 && missing.length > 0 && missing.every((c) => legs.get(c.strike)!.size === 1);
+    if (!isIsolatedOddContract && !onlySingleLeg) {
       throw new UpstoxError("UPSTOX_BAD_RESPONSE", `incomplete canonical contract coverage: expected ${expected.length}, received ${seen.size}`);
     }
   }

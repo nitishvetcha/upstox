@@ -52,7 +52,7 @@ export function MarketPulseTable({ analyses }: { analyses: Analysis[] }) {
               const ind = s.indicators;
               const isOpen = expandedIndex === s.index;
               const src = s.sources?.market?.source ?? "UNAVAILABLE";
-              const isUnavailable = src === "UNAVAILABLE";
+              const isUnavailable = src === "UNAVAILABLE" || Boolean(s.fallbackReason); // simulated numbers are not shown
               const streamQ = quoteBySymbol.get(s.index.toUpperCase());
               const fetchedMs = s.sources?.market?.fetchedAt ? Date.parse(s.sources.market.fetchedAt) : 0;
               const useStream = Boolean(streamQ && streamQ.ltp > 0 && streamQ.ltt > fetchedMs && !isUnavailable);

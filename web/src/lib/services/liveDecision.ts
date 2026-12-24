@@ -5,7 +5,7 @@ import type { PaperOpportunity } from "./paperOpportunityStore.ts";
 import { listPaperOpportunities } from "./paperOpportunityStore.ts";
 import { decide, setupFromContract, spreadPctOf, type LiveDecision, type LiveSetup } from "../recommendations/decision.ts";
 import { REAL_MONEY_INDEXES } from "../recommendations/actionVerdict.ts";
-import { entryTimeBlock, SIGNAL_MAX_AGE_MS } from "../recommendations/entryGate.ts";
+import { entryTimeBlock, SCAN_MAX_AGE_MS, SIGNAL_MAX_AGE_MS } from "../recommendations/entryGate.ts";
 import { labCardMoney } from "../lab/cardMoney.ts";
 import { lastLabScan } from "../lab/scanStatus.ts";
 import { profileOf } from "../lab/profiles.ts";
@@ -63,14 +63,14 @@ function lockedOutNow(now: Date): boolean | null {
   }
 }
 
-// Exec-V1 setups the caller already scanned and quoted, plus the Option Runner's. `now` is read last: the 5s quote limit counts from here.
-export async function decideWith(execSetups: LiveSetup[], scannedAt: string | null): Promise<LiveDecision> {
+// Scanned and quoted Exec-V1 setups, plus the Option Runner's. `now` is read last: the 5s quote limit counts from here.
+async function decideWith(execSetups: LiveSetup[], scannedAt: string | null): Promise<LiveDecision> {
   const runner = await quoteAll(runnerSetups(new Date()));
   const now = new Date();
   return decide([...execSetups, ...runner], { now, lockedOut: lockedOutNow(now) }, scannedAt);
 }
 
-type Scan = { setups: LiveSetup[]; scannedAt: string };
+export type Scan = { setups: LiveSetup[]; scannedAt: string };
 const scanCache = new Map<UnderlyingId, Scan>();
 const inFlight = new Map<UnderlyingId, Promise<Scan>>();
 
@@ -81,7 +81,9 @@ function scanIndex(id: UnderlyingId): Promise<Scan> {
   if (running) return running;
   const run = (async () => {
     const at = new Date();
-    const r = evaluateVerifiedOptions(await getSnapshot(id), id.toUpperCase(), at);
+    const snap = await getSnapshot(id);
+    if (snap.fallbackReason) throw new Error(`${id}: live data unavailable (${snap.fallbackReason})`); // simulated data is not a scan
+    const r = evaluateVerifiedOptions(snap, id.toUpperCase(), at);
     const scan = { setups: r.topOpportunities.flatMap((c) => setupFromContract(c, r, at.toISOString()) ?? []), scannedAt: at.toISOString() };
     scanCache.set(id, scan);
     return scan;
@@ -90,10 +92,18 @@ function scanIndex(id: UnderlyingId): Promise<Scan> {
   return run;
 }
 
-// Scans the real-money indexes and answers. A scan that is slow or fails leaves that index out and never falls back to an old one;
-// the scan keeps running, so the next refresh has it.
+// The last finished scan while the entry gate would still accept it. Its option prices are quoted again before any BUY.
+export function usableScan(hit: Scan | undefined, nowMs: number): Scan | null {
+  return hit && nowMs - Date.parse(hit.scannedAt) <= SCAN_MAX_AGE_MS ? hit : null;
+}
+
+// Scans the real-money indexes and answers. When a scan is slow or fails, the last finished one stands in only while it is
+// within the entry gate's age limit; after that the index is left out. The slow scan keeps running for the next refresh.
 export async function getLiveDecision(indexes: readonly string[] = REAL_MONEY_INDEXES): Promise<LiveDecision> {
-  const scans = await Promise.all(indexes.map((i) => boundedAwait<Scan | null>(scanIndex(i.toLowerCase() as UnderlyingId).catch(() => null), COLD_BUDGET_MS, null)));
+  const scans = await Promise.all(indexes.map(async (i) => {
+    const id = i.toLowerCase() as UnderlyingId;
+    return (await boundedAwait<Scan | null>(scanIndex(id).catch(() => null), COLD_BUDGET_MS, null)) ?? usableScan(scanCache.get(id), Date.now());
+  }));
   const done = scans.filter((s): s is Scan => s !== null);
   // The oldest scan speaks for the whole answer; one missing index means the answer is still refreshing.
   const scannedAt = done.length === indexes.length ? done.map((s) => s.scannedAt).sort()[0] : null;

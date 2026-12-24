@@ -24,6 +24,7 @@ function NavLink({ item, path }: { item: NavItem; path: string | null }) {
   return (
     <Link
       href={item.href}
+      prefetch={false} // every auto-refresh would otherwise re-render all of these pages on a small server
       aria-current={active ? "page" : undefined}
       className={`group flex min-h-10 items-center gap-2.5 rounded-lg border px-2.5 py-2 text-sm ${
         active ? "border-sky-800/50 bg-sky-950/50 font-semibold text-sky-100 shadow-sm" : "border-transparent text-zinc-400 hover:border-zinc-800 hover:bg-zinc-900/80 hover:text-zinc-100"

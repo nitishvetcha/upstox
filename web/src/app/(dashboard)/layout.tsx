@@ -15,8 +15,9 @@ export default async function DashboardLayout({ children }: { children: React.Re
     name: s.name,
     symbol: s.index.toUpperCase(),
     instrumentKey: getActiveUnderlyingKey(s.index),
-    spot: s.spot,
-    change: s.prevClose === null ? null : s.spot - s.prevClose,
+    // Simulated fallback numbers never reach the ticker: a live price over a simulated close shows a false change.
+    spot: s.fallbackReason ? 0 : s.spot,
+    change: s.fallbackReason || s.prevClose === null ? null : s.spot - s.prevClose,
     expiry: fmtDate(s.expiry),
   }));
   return (

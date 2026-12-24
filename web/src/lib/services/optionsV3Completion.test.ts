@@ -186,6 +186,24 @@ describe("Options completion — Full Quotes V3 canonical reconstruction", () =>
     assert.throws(() => validateCanonicalOptionRows(rows(), [...contracts, { ...contracts[0], instrumentKey: "NSE_FO|UNEXPECTED", strike: 24100 }], "NSE_INDEX|Nifty 50", EXPIRY), /incomplete canonical contract coverage/);
   });
 
+  it("accepts a chain that lacks only one-sided strikes, and still rejects a missing paired strike", () => {
+    const strikes = Array.from({ length: 30 }, (_, i) => 23000 + i * 50);
+    const contract = (strike: number, type: "CE" | "PE"): CanonicalOptionContract =>
+      ({ instrumentKey: `NSE_FO|${strike}${type}`, underlyingKey: "NSE_INDEX|Nifty 50", expiry: EXPIRY, strike, type, lotSize: 75 });
+    const template = rows()[0];
+    const chain = strikes.map((strike) => ({
+      strike,
+      call: { ...template.call, instrumentKey: `NSE_FO|${strike}CE` },
+      put: { ...template.put, instrumentKey: `NSE_FO|${strike}PE` },
+    }));
+    const paired = strikes.flatMap((s) => [contract(s, "CE"), contract(s, "PE")]);
+    // NIFTY, 2026-12-24: these six were listed with one leg only.
+    const oneSided = [contract(12000, "PE"), contract(13000, "PE"), contract(14000, "PE"), contract(17000, "PE"), contract(31000, "CE"), contract(34500, "CE")];
+    const check = (r: typeof chain) => validateCanonicalOptionRows(r, [...paired, ...oneSided], "NSE_INDEX|Nifty 50", EXPIRY);
+    assert.doesNotThrow(() => check(chain));
+    assert.throws(() => check(chain.slice(1)), /incomplete canonical contract coverage/);
+  });
+
   it("returns NO_TRADE when every displayed contract is rejected", () => {
     const base = rows();
     const result = evaluateOptionsOpportunity(snapshot(base), "NIFTY", NOW);
