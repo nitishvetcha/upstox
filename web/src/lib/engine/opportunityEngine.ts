@@ -89,6 +89,7 @@ export interface SignalLine {
 
 export interface ContractOpportunity {
   rank: number;
+  execV1Block?: string | null; // set by evaluateVerifiedOptions: why Exec-V1's own final check refuses this contract
   underlying: string;
   expiry: string | null;
   strike: number;

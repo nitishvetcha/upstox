@@ -1,4 +1,4 @@
-import type { LiveDecision } from "@/lib/recommendations/decision";
+import { oneLotRiskLine, type LiveDecision } from "@/lib/recommendations/decision";
 import { LANE_GUIDE } from "@/lib/recommendations/exitRule";
 import { ExpiresAt } from "./ExpiresAt";
 
@@ -17,6 +17,7 @@ const istStamp = (iso: string) =>
 export function DecisionPanel({ decision: d }: { decision: LiveDecision }) {
   const tone = TONE[d.state];
   const s = d.pick?.setup;
+  const risk = s ? oneLotRiskLine(s, d.perTradeLimitRs) : null;
   const panel = (
     <div data-decision={d.state} className={`rounded-2xl border p-5 sm:p-6 ${tone.box}`}>
       <p className={`text-3xl font-bold ${tone.head}`}>{tone.title}</p>
@@ -40,6 +41,7 @@ export function DecisionPanel({ decision: d }: { decision: LiveDecision }) {
               <div key={label}><dt className="text-xs text-zinc-400">{label}</dt><dd className="font-mono font-semibold text-zinc-50">{value}</dd></div>
             ))}
           </dl>
+          {risk && <p className={`mt-3 text-sm ${risk.over ? "font-semibold text-red-300" : "text-zinc-300"}`}>{risk.text}</p>}
           <p className="mt-3 text-sm text-zinc-300"><span className="font-semibold">Exit:</span> {LANE_GUIDE[s.lane].exit}</p>
         </>
       )}

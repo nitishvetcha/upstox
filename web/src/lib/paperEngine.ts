@@ -608,7 +608,7 @@ export class PaperTradingEngine {
       const perTrade = Math.round(riskConfig.accountCapital * (riskConfig.riskPerTradePercent / 100));
       const oneLotLimit = riskConfig.singleLotRiskPercent ? Math.round(riskConfig.accountCapital * (riskConfig.singleLotRiskPercent / 100)) : perTrade;
       const oneLotRisk = Math.round((riskAssessment.fixedCostsInr ?? 0) + (riskAssessment.netRiskPerLot ?? 0));
-      const cause = riskAssessment.maxLotsAllowed < 1
+      const cause = oneLotRisk > oneLotLimit
         ? `one lot risks ₹${oneLotRisk}, above the ₹${oneLotLimit} ${riskConfig.singleLotRiskPercent ? "one-lot" : "per-trade"} limit`
         : `one lot needs ₹${Math.round((riskAssessment.entryFill ?? 0) * riskAssessment.lotSize)} of premium, above the position value limit`;
       return { created: false, trade: null, reason: `RISK_REJECTED: ${cause}` };
@@ -1406,7 +1406,7 @@ export class PaperTradingEngine {
    * stop/target decision is taken on guessed prices. Expiry is time-based and still applies.
    */
   // ok false means the ledger write failed: the change was rolled back and nothing was committed.
-  public evaluateOpenTrades(snapshot: Snapshot, now: Date = new Date()): EvaluateOpenTradesResult {
+  public evaluateOpenTrades(snapshot: Snapshot, now: Date = new Date(), onlyExpiry?: string): EvaluateOpenTradesResult {
     const updated: PaperTrade[] = [];
     const riskConfig = getRiskConfig(this.overrideConfig);
     let changed = false;
@@ -1428,6 +1428,7 @@ export class PaperTradingEngine {
       if (trade.status !== "OPEN") continue;
       if (trade.instrumentType === "STOCK" || trade.strategy === "Swing-V1 Mode B") continue;
       if (trade.index !== snapshot.index) continue;
+      if (onlyExpiry !== undefined && trade.expiry !== onlyExpiry) continue; // priced from its own chain in another call
       if (!touchedBefore.has(trade.id)) touchedBefore.set(trade.id, structuredClone(trade));
 
       const expiryDate = expiryInstant(trade.expiry, isCommodityId(String(trade.index).toLowerCase()));

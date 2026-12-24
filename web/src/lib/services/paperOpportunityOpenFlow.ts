@@ -55,7 +55,7 @@ async function attemptOpen(id: string, opp: PaperOpportunity, earlyFacts: OpenFa
   const index = (opp.underlying ?? "").toLowerCase();
   if (!isIndexId(index)) return finish(id, decideOpen({ ...earlyFacts, opp: { ...opp, instrumentType: "UNSUPPORTED" } }));
 
-  const now = openDeps.now();
+  let now = openDeps.now();
 
   // Portfolio Circuit Breaker Gate
   const ledger = getPaperTradingEngine();
@@ -68,6 +68,7 @@ async function attemptOpen(id: string, opp: PaperOpportunity, earlyFacts: OpenFa
   }
 
   const snapshot = await openDeps.getSnapshot(index);
+  now = openDeps.now(); // loading takes seconds: an older clock reads newer quotes as "from the future"
   // Breadth status lives on the snapshot, not in its sources map.
   const provenance = serverProvenance({ ...snapshot.sources, breadth: { status: snapshot.breadth?.status ?? null, source: snapshot.sources.breadth } } as never);
   if (!provenance.ok) return finish(id, decideOpen({ ...earlyFacts, provenance }));
@@ -99,7 +100,7 @@ async function attemptOpen(id: string, opp: PaperOpportunity, earlyFacts: OpenFa
 
 // MCX options are sized by the options engine, not the frozen Strategy 11.4 analysis. Same gates otherwise.
 async function attemptCommodityOpen(id: string, opp: PaperOpportunity, earlyFacts: OpenFacts, commodity: CommodityId) {
-  const now = openDeps.now();
+  let now = openDeps.now();
   const ledger = getPaperTradingEngine();
   const portfolio = paperPortfolioRiskContext(ledger.getTrades());
   const cb = circuitBreaker.canOpenTrade(
@@ -108,6 +109,7 @@ async function attemptCommodityOpen(id: string, opp: PaperOpportunity, earlyFact
   if (!cb.allowed) return finish(id, decideOpen({ ...earlyFacts, circuitBreakerRejected: cb.reason }));
 
   const snapshot = await openDeps.getSnapshot(commodity);
+  now = openDeps.now(); // loading takes seconds: an older clock reads newer quotes as "from the future"
   const provenance = serverProvenance(
     { ...snapshot.sources, breadth: { status: snapshot.breadth?.status ?? null, source: snapshot.sources.breadth } } as never,
     { requireBreadth: false },
@@ -137,7 +139,7 @@ async function attemptCommodityOpen(id: string, opp: PaperOpportunity, earlyFact
 // Lab profiles (paper-only research): their own breaker and risk lane, and a plan rebuilt from a fresh quote for the
 // contract the signal was recorded on. The exec-v1 analysis is never consulted.
 async function attemptLabOpen(id: string, opp: PaperOpportunity, earlyFacts: OpenFacts, profile: LabProfile) {
-  const now = openDeps.now();
+  let now = openDeps.now();
   if (now.getTime() - Date.parse(opp.createdAt) > labSignalMaxAgeMs(profile)) {
     return finish(id, decideOpen({ ...earlyFacts, hasPlan: false, detail: ["lab signal is older than the freshness window"] }));
   }
@@ -155,9 +157,15 @@ async function attemptLabOpen(id: string, opp: PaperOpportunity, earlyFacts: Ope
   const heat = profileHeatStop(ledger.getTrades(), profile, now);
   if (heat.active) return finish(id, decideOpen({ ...earlyFacts, circuitBreakerRejected: heat.reason }));
 
-  const snapshot = await openDeps.getSnapshot(index);
+  // The signal's own expiry: after an expiry-day roll that is not the nearest one.
+  const snapshot = await openDeps.getSnapshot(index, opp.expiry);
+  now = openDeps.now(); // loading takes seconds: an older clock reads newer quotes as "from the future"
   const provenance = serverProvenance({ ...snapshot.sources, breadth: { status: snapshot.breadth?.status ?? null, source: snapshot.sources.breadth } } as never);
   if (!provenance.ok) return finish(id, decideOpen({ ...earlyFacts, provenance }));
+
+  if (opp.expiry && snapshot.expiry !== opp.expiry) {
+    return finish(id, decideOpen({ ...earlyFacts, provenance, hasPlan: false, detail: [`no live chain for expiry ${opp.expiry}`] }));
+  }
 
   const analysis = buildLabAnalysis(snapshot, { profile, direction: opp.direction === "BULLISH" ? "LONG" : "SHORT", strike: opp.strike, optionType: opp.optionType }, now);
   if (!analysis.plan) return finish(id, decideOpen({ ...earlyFacts, provenance, hasPlan: false, detail: analysis.blockers }));

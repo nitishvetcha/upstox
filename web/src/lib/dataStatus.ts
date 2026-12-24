@@ -6,7 +6,9 @@ const COMMODITIES = new Set(["crudeoil", "naturalgas", "goldm", "silverm"]);
 
 // One honest global label: LIVE only when every required subsystem of every active underlying is live.
 export function dataLabel(snaps: Snapshot[]): DataLabel {
-  if (snaps.some((s) => s.fallbackReason)) return "MOCK FALLBACK";
+  // One commodity without data makes the page partial, not simulated: the indexes decide MOCK FALLBACK when any are shown.
+  const indexes = snaps.filter((s) => !COMMODITIES.has(s.index));
+  if ((indexes.length ? indexes : snaps).some((s) => s.fallbackReason)) return "MOCK FALLBACK";
   const all = snaps.flatMap((s) => Object.values(s.sources).map((x) => x.source));
   if (all.every((x) => x === "MOCK")) return "MOCK DATA";
   // Market closed: all price sources are END_OF_DAY (news stays LIVE — expected and correct).

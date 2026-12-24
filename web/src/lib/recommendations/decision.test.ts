@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { decide, evaluateSetup, type LiveSetup } from "./decision.ts";
+import { decide, evaluateSetup, oneLotRiskLine, type LiveSetup } from "./decision.ts";
 
 const at = (ist: string) => new Date(`2026-12-16T${ist}:00+05:30`); // a Wednesday
 const setup = (now: Date, over: Partial<LiveSetup> = {}): LiveSetup => ({
@@ -32,9 +32,19 @@ describe("decision: BUY / WAIT / NO TRADE", () => {
     ["yesterday's scan with a fresh quote", { scannedAt: "2026-12-15T03:32:00.000Z" }, "NO_TRADE"],
     ["a scan still running", { scannedAt: null }, "NO_TRADE"],
     ["SENSEX", { underlying: "SENSEX" }, "NO_TRADE"],
+    ["a setup Exec-V1's own final check refuses", { strategyBlock: "Exec-V1's final check says no: event risk" }, "NO_TRADE"],
     ["CRUDEOIL", { underlying: "CRUDEOIL" }, "NO_TRADE"],
   ] as const) it(`${name} is never BUY`, () => assert.equal(run(now, over).state, state));
 
+  it("shows the rupee loss at the stop and says when it is above the per-trade limit", () => {
+    const s = { ltp: 72, stop: 43.5, lotSize: 65 };
+    assert.deepEqual(oneLotRiskLine(s, 375), {
+      over: true,
+      text: "1 lot costs ₹4,680 and loses about ₹1,853 at the stop, before charges. This is above your own limit of ₹375 per trade.",
+    });
+    assert.equal(oneLotRiskLine(s, 5_000)?.over, false);
+    assert.equal(oneLotRiskLine({ ...s, ltp: null }, 375), null);
+  });
   it("the daily loss lockout, and an unknown lockout, block", () => {
     assert.match(run(now, {}, true).reason, /loss limit/);
     assert.equal(run(now, {}, null).state, "NO_TRADE");

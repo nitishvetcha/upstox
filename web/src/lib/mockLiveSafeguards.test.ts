@@ -33,6 +33,11 @@ test("MS-2. the global data label is never LIVE DATA while any input is MOCK", (
   fallback.fallbackReason = "UPSTOX_NOT_CONNECTED";
   assert.equal(dataLabel([fallback]), "MOCK FALLBACK");
 
+  const gas = { ...liveSnapshot(), index: "naturalgas" as const, fallbackReason: "UPSTOX_API_ERROR" as const };
+  gas.sources = { ...gas.sources, market: { ...gas.sources.market, source: "MOCK" } };
+  assert.equal(dataLabel([liveSnapshot(), gas]), "PARTIAL LIVE DATA", "one commodity without data does not make live indexes read as simulated");
+  assert.equal(dataLabel([gas]), "MOCK FALLBACK");
+
   const partial = liveSnapshot();
   partial.sources.optionChain = { ...partial.sources.optionChain, source: "MOCK", provider: "MOCK" };
   assert.notEqual(dataLabel([partial]), "LIVE DATA", "one MOCK chain among LIVE inputs must not read as LIVE");

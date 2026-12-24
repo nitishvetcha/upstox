@@ -392,6 +392,7 @@ export async function notifyOpportunitySignal(
     verifiedChain?: boolean;
     // Lab lane that produced the signal, when it is one. Disabled lanes never alert.
     labProfile?: string;
+    execV1Block?: string | null; // why Exec-V1's own final check refuses this setup
   },
 ): Promise<DispatchResult> {
   const cfg = getNotificationConfig();
@@ -508,7 +509,7 @@ export async function notifyOpportunitySignal(
     ltp: entry,
     maxEntry: money.maxEntry,
     lockedOut: await dailyLockedOutNow(new Date(now)),
-    gateBlock: lane === "EXEC_V1" || lane === "OPTION_RUNNER" ? entryTimeBlock(lane, "expiry" in item ? item.expiry : null, new Date(now)) : null,
+    gateBlock: lane === "EXEC_V1" || lane === "OPTION_RUNNER" ? entryTimeBlock(lane, "expiry" in item ? item.expiry : null, new Date(now)) ?? context?.execV1Block ?? null : null,
   });
   // Green or blue on a real-money lane (Exec-V1, Option Runner on the live indexes): the guarded 1-lot label. Anything else keeps the paper header.
   const guarded = verdict.sendTelegram && realMoneyEligibility(lane, underlying).eligible;

@@ -352,6 +352,7 @@ export function labRiskOverride(
       ...baseOverride,
       accountCapital: CONFLUENCE_ACCOUNT_CAPITAL,
       singleLotRiskPercent: 100,
+      maxPositionValuePercent: 100, // one lot may use the lane's full capital: the default 20% is less than one ATM lot
       maxLotsPerTrade: 1,
       blockExtremeEventRisk: false,
       maxConcurrentPositions: 1,
@@ -367,6 +368,7 @@ export function labRiskOverride(
       accountCapital: risk.accountCapital,
       riskPerTradePercent: risk.riskPerTradePercent,
       singleLotRiskPercent: 100,
+      maxPositionValuePercent: 100, // one lot may use the lane's full capital: the default 20% is less than one ATM lot
       maxLotsPerTrade: 1,
       blockExtremeEventRisk: false,
       // Open-risk cap off for this lane: a 1-lot stop (about ₹2,600 on ₹25k) would fail the default 3% cap before any trade

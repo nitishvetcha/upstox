@@ -112,10 +112,11 @@ export function planFocusedOrb(i: FocusedOrbPlanInput): FocusedOrbPlan {
   if (!(i.premium !== null && i.premium > 0)) return blocked("ONE_LOT_UNPRICED", "no usable ATM premium");
 
   const cap = i.premium * FOCUSED_ORB_STOP_CAP;
-  const deltaOk = i.delta !== null && Number.isFinite(i.delta) && i.delta > 0 && i.delta <= 1;
+  const absDelta = i.delta === null ? NaN : Math.abs(i.delta); // put deltas are negative on the chain
+  const deltaOk = absDelta > 0 && absDelta <= 1;
   const warnings: string[] = [];
   if (!deltaOk) warnings.push("DELTA_UNKNOWN: stop set at the 20% premium cap");
-  const structural = deltaOk ? Math.abs(i.delta!) * i.signal.spotRisk : Infinity;
+  const structural = deltaOk ? absDelta * i.signal.spotRisk : Infinity;
   const stopDistance = Math.min(cap, structural);
   if (!(stopDistance > 0)) return blocked("NO_STOP_DISTANCE", "breakout candle has no range to size a stop from");
   const stopCapped = structural >= cap;

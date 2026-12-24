@@ -2,14 +2,15 @@
 // WAIT when first seen is sent if it becomes a BUY. One message per contract per day, shared with the signal alert.
 import type { PaperTrade } from "../paperTypes.ts";
 import type { PaperOpportunity } from "./paperOpportunityStore.ts";
-import type { EvaluatedSetup, LiveDecision } from "../recommendations/decision.ts";
+import { oneLotRiskLine, type EvaluatedSetup, type LiveDecision } from "../recommendations/decision.ts";
 import { LANE_GUIDE } from "../recommendations/exitRule.ts";
 import { istToday } from "../time.ts";
 import { indexesToCheck } from "./liveDecision.ts";
 import { buyAlertKey, escapeTelegramHtml } from "./notificationService.ts";
 
-export function buyMessage(e: EvaluatedSetup, tracked: boolean): string {
+export function buyMessage(e: EvaluatedSetup, tracked: boolean, perTradeLimitRs?: number): string {
   const s = e.setup;
+  const risk = oneLotRiskLine(s, perTradeLimitRs);
   const rs = (n: number | null) => (n === null ? "n/a" : `₹${n.toFixed(2)}`);
   return [
     `<b>${e.verdict.headline}</b>`,
@@ -19,6 +20,7 @@ export function buyMessage(e: EvaluatedSetup, tracked: boolean): string {
     `<b>Price now:</b> ${rs(s.ltp)} | <b>Max entry:</b> ${rs(s.maxEntry)} <i>(LIMIT order, do not chase)</i>`,
     `<b>Stop:</b> ${rs(s.stop)}${s.lane === "EXEC_V1" ? ` | <b>Target:</b> ${rs(s.target1)}` : ""}`,
     `<b>1 lot:</b> ${s.lotSize ?? "n/a"} qty`,
+    risk ? `${risk.over ? "⚠️ " : ""}${risk.text}` : "",
     `<b>Entry valid until:</b> ${e.validUntil} IST, only at or below max entry`,
     `<b>Exit rule:</b> ${LANE_GUIDE[s.lane].exit}`,
     tracked ? "" : "<i>No exit alert will follow: the app has no paper trade open on this contract. Set your stop now.</i>",
@@ -59,7 +61,7 @@ export async function dispatchBuyAlert(deps: BuyAlertDeps): Promise<number> {
     for (const t of trades) deps.markAnnounced(t); // the signal alert sent this contract, so its exit must be sent too
     return 0;
   }
-  const ok = await deps.send(buyMessage(d.pick, trades.length > 0)).catch(() => false);
+  const ok = await deps.send(buyMessage(d.pick, trades.length > 0, d.perTradeLimitRs)).catch(() => false);
   if (!ok) {
     deps.release(key);
     return 0;

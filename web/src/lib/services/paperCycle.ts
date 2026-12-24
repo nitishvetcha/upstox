@@ -16,7 +16,7 @@ import { recordPremiumObservations, tradeObservations } from "../lab/premiumObse
 import { commodityMarketStatus, istMinutes, istToday, isFullExchangeHoliday, marketStatus, MCX_REGULAR_SESSION } from "../time.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 import type { Snapshot, UnderlyingId } from "../types.ts";
-import { getSnapshot } from "./market.ts";
+import { getSnapshotForExpiry } from "./market.ts";
 import { isCommodityId, isUnderlyingId } from "./instrumentRegistry.ts";
 import { runOpenFlow } from "./paperOpportunityOpenFlow.ts";
 import { dispatchPendingTradeAlerts, dispatchTradeMilestones } from "./execTradeAlerts.ts";
@@ -432,22 +432,21 @@ export function defaultPaperCycleDeps(): PaperCycleDeps {
     evaluateOptions: async (now) => {
       const engine = getPaperTradingEngine();
       const windows = activeWindows(now);
-      const underlyings = Array.from(
-        new Set(
-          engine
-            .getTrades()
-            .filter((t) => t.status === "OPEN" && t.instrumentType !== "STOCK" && isUnderlyingId(String(t.index)))
-            .map((t) => String(t.index) as UnderlyingId),
-        ),
-      ).filter((u) => (isCommodityId(u) ? windows.mcx : windows.nse));
+      // One pass per underlying and expiry: a trade rolled to the next expiry needs that expiry's chain.
+      const books = [...new Map(
+        engine
+          .getTrades()
+          .filter((t) => t.status === "OPEN" && t.instrumentType !== "STOCK" && isUnderlyingId(String(t.index)))
+          .map((t) => [`${t.index}|${t.expiry}`, { underlying: String(t.index) as UnderlyingId, expiry: t.expiry }] as const),
+      ).values()].filter((b) => (isCommodityId(b.underlying) ? windows.mcx : windows.nse));
       const errors: string[] = [];
       let evaluated = 0;
-      for (const underlying of underlyings) {
-        const snap = await getSnapshot(underlying).catch(() => null);
+      for (const { underlying, expiry } of books) {
+        const snap = await getSnapshotForExpiry(underlying, expiry).catch(() => null);
         if (snap) {
           // Before evaluation, so a lab trade closed this cycle still keeps its last quote.
-          observeLabTradePremiums(snap, underlying, engine.getTrades(), now);
-          const result = engine.evaluateOpenTrades(snap, now);
+          observeLabTradePremiums(snap, underlying, engine.getTrades().filter((t) => t.expiry === expiry), now);
+          const result = engine.evaluateOpenTrades(snap, now, expiry);
           if (result.ok) {
             evaluated++;
           } else {

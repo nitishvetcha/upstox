@@ -4,9 +4,11 @@
 // with a reason for each rejected leg. Pure: reads the snapshot, changes nothing.
 //
 // Fail closed: a snapshot without the live chain's price verification (mock or fixture data) rejects every leg.
-import type { OptionRow, Snapshot } from "../types.ts";
+import type { Analysis, OptionRow, Snapshot } from "../types.ts";
 import { candidateWindow, CANDIDATE_MAX_STRIKES_ATM } from "./optionCandidateWindow.ts";
 import { evaluateOptionsOpportunity } from "../engine/opportunityEngine.ts";
+import { analyze } from "../engine/strategy.ts";
+import { isIndexId } from "./instrumentRegistry.ts";
 
 export interface PlanLeg {
   side: "BUY" | "SELL";
@@ -74,5 +76,18 @@ export function verifiedOptionItems<T extends { strike: number; optionType: "CE"
 // Every options consumer (hero, /opportunities, API routes) evaluates through this, so unverified chains never surface.
 export function evaluateVerifiedOptions(s: Snapshot, label: string, now?: Date, forceEvaluationType?: "CE" | "PE") {
   const r = evaluateOptionsOpportunity(s, label, now, forceEvaluationType);
-  return { ...r, topOpportunities: verifiedOptionItems(s, r.topOpportunities) };
+  const items = verifiedOptionItems(s, r.topOpportunities);
+  if (items.length === 0 || !isIndexId(s.index)) return { ...r, topOpportunities: items };
+  const analysis = analyze(s, now);
+  return { ...r, topOpportunities: items.map((c) => ({ ...c, execV1Block: execV1Block(analysis, c.optionType) })) };
+}
+
+// Why Exec-V1's own final check (the frozen strategy that opens its paper trades) would refuse this contract now, or null.
+// Without it the scanner can say BUY on a setup the strategy itself will not take.
+export function execV1Block(a: Pick<Analysis, "status" | "plan" | "blockers" | "bias">, optionType: "CE" | "PE"): string | null {
+  if (a.status !== "TRADE" || !a.plan || a.plan.rejected) {
+    return `Exec-V1's final check says no: ${a.blockers[0] ?? a.plan?.rejected ?? "no trade plan"}`;
+  }
+  if (a.bias === (optionType === "CE" ? "BEARISH" : "BULLISH")) return `Exec-V1's final check points the other way (${a.bias.toLowerCase()})`;
+  return null;
 }

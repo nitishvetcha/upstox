@@ -16,6 +16,7 @@ import { fetchOptionLtps, type LiveQuote } from "./liveOptionLtp.ts";
 import { getAccessToken } from "./upstoxAuth.ts";
 import { getPaperTradingEngine } from "./paperStore.ts";
 import { getSnapshot } from "./market.ts";
+import { getRiskConfig } from "./risk/riskConfig.ts";
 
 const FRESH_MS = 20_000;
 const COLD_BUDGET_MS = 4_000;
@@ -67,7 +68,8 @@ function lockedOutNow(now: Date): boolean | null {
 async function decideWith(execSetups: LiveSetup[], scannedAt: string | null): Promise<LiveDecision> {
   const runner = await quoteAll(runnerSetups(new Date()));
   const now = new Date();
-  return decide([...execSetups, ...runner], { now, lockedOut: lockedOutNow(now) }, scannedAt);
+  const { accountCapital, riskPerTradePercent } = getRiskConfig();
+  return { ...decide([...execSetups, ...runner], { now, lockedOut: lockedOutNow(now) }, scannedAt), perTradeLimitRs: (accountCapital * riskPerTradePercent) / 100 };
 }
 
 export type Scan = { setups: LiveSetup[]; scannedAt: string };

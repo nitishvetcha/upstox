@@ -196,6 +196,46 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     assert.equal(m.risk.paperPortfolioRiskContext(engine.getTrades()).openPositionsCount, 0, "the closed lab trade holds no risk");
   });
 
+  it("a signal rolled to the next expiry opens on that chain, is priced only from it, and reads the clock after loading", async () => {
+    const start = at("13:40");
+    const loaded = new Date(start.getTime() + 5_000); // the chain takes 5 s; the live book moves on meanwhile
+    const next = { ...liveSnapshot(loaded), expiry: "2026-10-13" };
+    const front = { ...liveSnapshot(loaded), expiry: DAY };
+    const row = next.chain.reduce((a, b) => (Math.abs(b.strike - next.spot) < Math.abs(a.strike - next.spot) ? b : a));
+    const { createPaperOpportunity } = await import("../services/paperOpportunityMonitor.ts");
+    const record = () => {
+      const o = createPaperOpportunity({
+        instrumentType: "OPTION", underlying: "NIFTY", symbol: null, instrumentKey: row.call.instrumentKey ?? null, optionType: "CE", strike: row.strike,
+        expiry: next.expiry, strategyType: "Confluence NIFTY Scanner", direction: "BULLISH", entry: row.call.ask!, stop: row.call.ask! - 20,
+        target1: row.call.ask! + 30, target2: row.call.ask! + 30, spotAtEntry: next.spot, iv: row.call.iv, delta: row.call.delta, oi: row.call.oi,
+        volume: row.call.volume, spread: null, score: 0, confidence: 0, grade: "UNGRADED", signalAgreement: 0, regime: "BULLISH", eventRisk: null,
+        reasons: [], reasonCodes: [], strategyVersion: "test", source: "LIVE", provenance: "LIVE_COLLECTOR", strategyProfile: "lab-nifty-confluence",
+      });
+      m.store.savePaperOpportunity(o);
+      return o;
+    };
+    const open = async (id: string) => (await (await m.flow.runOpenFlow(id)).json()) as { code: string; reasons?: string[]; tradeId?: string };
+
+    m.openDeps.setOpenSnapshotProviderForTests(async () => front, () => loaded);
+    const refused = await open(record().id);
+    assert.match(refused.reasons!.join(), /no live chain for expiry 2026-10-13/, "the expiring chain never stands in for the rolled one");
+
+    let clockNow = start;
+    m.openDeps.setOpenSnapshotProviderForTests(async () => { clockNow = loaded; return next; }, () => clockNow);
+    seedLiveBooks(next, loaded.getTime());
+    const opened = await open(record().id);
+    assert.equal(opened.code, "OPENED", JSON.stringify(opened));
+    const engine = m.paperStore.getPaperTradingEngine();
+    const trade = () => engine.getTrades().find((t) => t.id === opened.tradeId)!;
+    assert.equal(trade().expiry, "2026-10-13");
+
+    engine.evaluateOpenTrades(front, loaded, front.expiry);
+    assert.notEqual(trade().monitoring?.status, "STALE_QUOTES", "the front chain's pass leaves the rolled trade alone");
+    engine.evaluateOpenTrades(next, loaded, next.expiry);
+    assert.equal(trade().monitoring?.status, "OK");
+    engine.closeDeadlineTrades(at("15:15"));
+  });
+
   it("lab-scalp-2m: the 5-minute trend pullback feed that used to record is not collected live (LIVE_DISABLED_PROFILES)", async () => {
     const now = at("10:12");
     const snapshot = liveSnapshot(now);

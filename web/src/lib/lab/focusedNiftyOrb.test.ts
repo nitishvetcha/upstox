@@ -88,6 +88,13 @@ describe("planFocusedOrb", () => {
     assert.deepEqual(p.warnings, []);
   });
 
+  it("maps a put's negative delta the same way as a call's", () => {
+    const p = planFocusedOrb({ ...base, signal: { ...sig, direction: "PE" }, delta: -0.5 });
+    assert.ok(p.ok);
+    assert.equal(p.stop, 199);
+    assert.deepEqual(p.warnings, []);
+  });
+
   it("caps the stop at 20% of premium and warns when delta is unknown", () => {
     const p = planFocusedOrb({ ...base, delta: null });
     assert.ok(p.ok);

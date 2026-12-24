@@ -252,6 +252,15 @@ export async function getSnapshot(index: UnderlyingId, deps?: FallbackDeps, now?
   return promise;
 }
 
+// The chain for one expiry: the nearest one from getSnapshot, or a later one fetched live (a trade rolled off an expiring
+// contract). When the later chain cannot be fetched the nearest is returned, so callers must compare `expiry`.
+export async function getSnapshotForExpiry(index: UnderlyingId, expiry: string | null | undefined): Promise<Snapshot> {
+  const front = await getSnapshot(index);
+  if (!expiry || front.fallbackReason || expiry <= front.expiry) return front;
+  const { data, fallbackReason } = await withFallback((p) => buildSnapshot(p, index, undefined, expiry));
+  return fallbackReason ? front : data;
+}
+
 export const getAnalysis = cache(async (index: UnderlyingId) => analyze(await getSnapshot(index)));
 
 export type DashboardData = {

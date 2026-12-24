@@ -26,6 +26,7 @@ export interface LiveSetup {
   scannedAt: string | null;   // when the engine produced or re-checked this setup; null while a scan is still running
   signalAt?: string | null;   // Option Runner only: when the signal fired
   dataLive: boolean;          // market and option chain were both LIVE in the scan
+  strategyBlock?: string | null; // Exec-V1 only: why its own final check refuses this setup (optionLegGuard.ts)
 }
 
 export interface DecisionContext { now: Date; lockedOut: boolean | null }
@@ -38,6 +39,25 @@ export interface LiveDecision {
   reason: string;
   scannedAt: string | null;
   indexes: IndexRow[];
+  perTradeLimitRs?: number;      // the configured loss limit per trade (capital x risk %), shown beside the 1-lot loss
+}
+
+// What one lot costs and what it loses at the stop, in rupees, before charges. Null without a live price or lot size.
+export function oneLotMoney(s: Pick<LiveSetup, "ltp" | "stop" | "lotSize">): { cost: number; loss: number } | null {
+  if (s.ltp === null || s.lotSize === null) return null;
+  return { cost: Math.round(s.ltp * s.lotSize), loss: Math.round((s.ltp - s.stop) * s.lotSize) };
+}
+
+// One line for the box and the Telegram BUY. It says so when the loss is above the configured per-trade limit.
+export function oneLotRiskLine(s: Pick<LiveSetup, "ltp" | "stop" | "lotSize">, limitRs: number | undefined): { text: string; over: boolean } | null {
+  const m = oneLotMoney(s);
+  if (!m) return null;
+  const rs = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+  const over = limitRs !== undefined && m.loss > limitRs;
+  return {
+    over,
+    text: `1 lot costs ${rs(m.cost)} and loses about ${rs(m.loss)} at the stop, before charges.${over ? ` This is above your own limit of ${rs(Math.round(limitRs))} per trade.` : ""}`,
+  };
 }
 
 // Spread as a percent of mid, from the live book.
@@ -60,6 +80,7 @@ export function setupFromContract(c: ContractOpportunity, result: Pick<OptionsOp
     quoteAt: c.liveLtpAt ?? c.quoteResponseTime ?? null,
     scannedAt,
     dataLive: result.dataQuality.market === "LIVE" && result.dataQuality.optionChain === "LIVE",
+    strategyBlock: c.execV1Block ?? null,
   };
 }
 
@@ -67,6 +88,7 @@ function gateBlock(s: LiveSetup, now: Date): string | null {
   const time = entryTimeBlock(s.lane, s.expiry, now) ?? scanAgeBlock(s.scannedAt, now);
   if (time) return time;
   if (!s.dataLive) return "Market data is not live";
+  if (s.strategyBlock) return s.strategyBlock;
   if (s.lane === "OPTION_RUNNER") {
     const age = s.signalAt ? now.getTime() - Date.parse(s.signalAt) : NaN;
     if (!(age >= 0 && age <= SIGNAL_MAX_AGE_MS)) return "Signal is over 30 minutes old";
