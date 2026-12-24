@@ -21,24 +21,24 @@ const working = (over: Partial<Record<string, unknown>> = {}) =>
     createdAt: "2026-12-08T04:00:00.000Z",
     provenance: "LIVE_COLLECTOR",
     source: "LIVE",
-    strategyProfile: "lab-candle-5m",
+    strategyProfile: "lab-options-runner",
     entry: 120.5,
     stop: 108,
     target1: 140,
     labMeta: {
-      patternName: "VWAP_ENGULFING_5M",
+      patternName: "AFTERNOON_TREND_5M",
       sizing: { lots: 2, quantity: 150, lotSize: 75, riskRupees: 1500, oneLotRiskRupees: 750 },
     },
     ...over,
   }) as unknown as PaperOpportunity;
 
 describe("labHomeStatus", () => {
-  it("shows a working A+ 5m candle setup with its premium levels and the net rupees at stop", () => {
+  it("shows a working A+ Option Runner setup with its premium levels and the net rupees at stop", () => {
     const status = labHomeStatus([working()], NOW, READY as never, "2026-12-08T04:00:00.000Z");
     assert.equal(status.setups.length, 1);
     const s = status.setups[0];
     assert.equal(s.label, "NIFTY 24500 CE");
-    assert.equal(s.badge, "5m Candle · VWAP Engulfing");
+    assert.equal(s.badge, "Option Runner · Afternoon Trend");
     assert.equal(s.grade, "Grade A+ · 88/100");
     assert.equal(s.status, "OPEN");
     assert.equal(s.premiumEntry, 120.5);
@@ -50,16 +50,17 @@ describe("labHomeStatus", () => {
   });
 
   it("shows no max entry or net at stop when the lot size is not recorded", () => {
-    const opp = working({ labMeta: { patternName: "VWAP_ENGULFING_5M", sizing: { lots: 0, quantity: 0, riskRupees: 0, oneLotRiskRupees: 900 } } });
+    const opp = working({ labMeta: { patternName: "AFTERNOON_TREND_5M", sizing: { lots: 0, quantity: 0, riskRupees: 0, oneLotRiskRupees: 900 } } });
     const [s] = labHomeStatus([opp], NOW, READY as never, null).setups;
     assert.equal(s.netAtStop, null);
     assert.equal(s.maxEntry, null);
   });
 
-  it("drops B-grade, exec-v1, fixture, closed and unlinked setups", () => {
+  it("drops B-grade, exec-v1, research (5m candle), fixture, closed and unlinked setups", () => {
     const all = [
       working({ id: "b", grade: "B" }),
       working({ id: "exec", strategyProfile: "exec-v1" }),
+      working({ id: "candle", strategyProfile: "lab-candle-5m" }),
       working({ id: "fixture", provenance: "FIXTURE" }),
       working({ id: "closed", status: "STOP_HIT" }),
       working({ id: "unlinked", openedPaperTradeId: null }),

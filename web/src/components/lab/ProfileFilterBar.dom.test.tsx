@@ -1,4 +1,4 @@
-// Component test for the Strategy profile filter: four primary links and two research links, each pointing at its view, with the active one marked.
+// Component test for the Strategy profile filter: the primary links, then the research links, each pointing at its view, with the active one marked.
 // Run with: npm run test:dom
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -27,14 +27,14 @@ test("the profile filter links each view and marks the active one", async () => 
     root.render(React.createElement(ProfileFilterBar, { basePath: "/opportunities", active: "lab-scalp-2m" }));
   });
   const links = Array.from(container.querySelectorAll("a")) as HTMLAnchorElement[];
-  assert.deepEqual(links.map((a) => a.textContent), ["All Active", "Exec-V1", "5m Candle Lab", "Option Runner Lab", "Focused NIFTY ORB", "NIFTY Confluence", "5m Trend Pullback Lab", "Stocks Intraday Lab"]);
+  assert.deepEqual(links.map((a) => a.textContent), ["All Active", "Exec-V1", "Option Runner Lab", "Focused NIFTY ORB", "NIFTY Confluence", "5m Candle Lab", "5m Trend Pullback Lab", "Stocks Intraday Lab"]);
   assert.deepEqual(links.map((a) => a.getAttribute("href")), [
     "/opportunities?profile=all",
     "/opportunities?profile=exec-v1",
-    "/opportunities?profile=lab-candle-5m",
     "/opportunities?profile=lab-options-runner",
     "/opportunities?profile=lab-focused-nifty-orb",
     "/opportunities?profile=lab-nifty-confluence",
+    "/opportunities?profile=lab-candle-5m",
     "/opportunities?profile=lab-scalp-2m",
     "/opportunities?profile=lab-stocks-intraday",
   ]);

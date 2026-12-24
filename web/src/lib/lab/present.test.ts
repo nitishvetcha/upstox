@@ -18,11 +18,11 @@ describe("parseProfileFilter", () => {
   it("accepts every filter value", () => {
     for (const v of ["all", "exec-v1", "lab-candle-5m", "lab-scalp-2m", "lab-options-runner", "lab-stocks-intraday"]) assert.equal(parseProfileFilter(v), v);
   });
-  it("shows the disabled and negative-expectancy lanes only in the research group, and labels the default All Active", () => {
-    assert.deepEqual(PRIMARY_PROFILE_FILTERS, ["all", "exec-v1", "lab-candle-5m", "lab-options-runner", "lab-focused-nifty-orb", "lab-nifty-confluence"]);
-    assert.deepEqual(RESEARCH_PROFILE_FILTERS, ["lab-scalp-2m", "lab-stocks-intraday"]);
+  it("shows the disabled, unproven and negative-expectancy lanes only in the research group, and labels the default All Active", () => {
+    assert.deepEqual(PRIMARY_PROFILE_FILTERS, ["all", "exec-v1", "lab-options-runner", "lab-focused-nifty-orb", "lab-nifty-confluence"]);
+    assert.deepEqual(RESEARCH_PROFILE_FILTERS, ["lab-candle-5m", "lab-scalp-2m", "lab-stocks-intraday"]);
     assert.equal(PROFILE_FILTERS.find((f) => f.value === "all")?.label, "All Active");
-    assert.deepEqual([...ALL_ACTIVE_LANES], ["lab-candle-5m", "lab-options-runner", "lab-focused-nifty-orb", "lab-nifty-confluence"]);
+    assert.deepEqual([...ALL_ACTIVE_LANES], ["lab-options-runner", "lab-focused-nifty-orb", "lab-nifty-confluence"]);
   });
 });
 
@@ -136,9 +136,9 @@ describe("instrumentDetail", () => {
 });
 
 describe("scanStatusText", () => {
-  it("shows the last scan and each profile's active window", () => {
-    assert.equal(scanStatusText("2026-10-05T08:27:00Z"), "Last scan 13:57 IST · Active until 13:30 IST (5m candle) / 14:30 IST (5m pullback)"); // 13:57 IST
-    assert.equal(scanStatusText(null), "Last scan not yet on this server · Active until 13:30 IST (5m candle) / 14:30 IST (5m pullback)");
+  it("shows the last scan", () => {
+    assert.equal(scanStatusText("2026-10-05T08:27:00Z"), "Last scan 13:57 IST"); // 13:57 IST
+    assert.equal(scanStatusText(null), "Last scan not yet on this server");
     // A scan restored from an earlier session shows its date; today's does not.
     assert.ok(scanStatusText("2026-10-05T08:27:00Z", new Date("2026-10-06T04:00:00Z")).startsWith("Last scan 2026-10-05 13:57 IST"));
     assert.ok(scanStatusText("2026-10-05T08:27:00Z", new Date("2026-10-05T09:00:00Z")).startsWith("Last scan 13:57 IST"));

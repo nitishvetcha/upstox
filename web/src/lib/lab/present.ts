@@ -4,7 +4,6 @@ import type { Candle } from "../types.ts";
 import { numText } from "../displayNumbers.ts";
 import { istMinute, runningVwap } from "./bars.ts";
 import { ENTRY_CUTOFF_MIN } from "./candle5m.ts";
-import { PULLBACK_TO_MIN as PULLBACK_ENTRY_CUTOFF_MIN } from "./pullback5m.ts";
 import {
   isExecV1Record, isLabProfile, LAB_PER_TRADE_RISK, LAB_RULES, LAB_SINGLE_LOT_RISK, profileOf,
   type LabPatternName, type LabProfile, type LabSizing, type StrategyProfile,
@@ -144,10 +143,10 @@ export const PROFILE_FILTERS: ReadonlyArray<{ value: ProfileFilter; label: strin
   { value: "lab-focused-nifty-orb", label: "Focused NIFTY ORB" },
   { value: "lab-nifty-confluence", label: "NIFTY Confluence" },
 ];
-export const PRIMARY_PROFILE_FILTERS: ReadonlyArray<ProfileFilter> = ["all", "exec-v1", "lab-candle-5m", "lab-options-runner", "lab-focused-nifty-orb", "lab-nifty-confluence"];
-export const RESEARCH_PROFILE_FILTERS: ReadonlyArray<ProfileFilter> = ["lab-scalp-2m", "lab-stocks-intraday"];
-// The lanes the All Active view shows: live-enabled and not negative-expectancy.
-export const ALL_ACTIVE_LANES: ReadonlyArray<StrategyProfile> = ["lab-candle-5m", "lab-options-runner", "lab-focused-nifty-orb", "lab-nifty-confluence"];
+export const PRIMARY_PROFILE_FILTERS: ReadonlyArray<ProfileFilter> = ["all", "exec-v1", "lab-options-runner", "lab-focused-nifty-orb", "lab-nifty-confluence"];
+export const RESEARCH_PROFILE_FILTERS: ReadonlyArray<ProfileFilter> = ["lab-candle-5m", "lab-scalp-2m", "lab-stocks-intraday"];
+// The lanes the All Active view shows. The 5m Candle lane still scans and paper trades, but it is unproven, so it shows under Research.
+export const ALL_ACTIVE_LANES: ReadonlyArray<StrategyProfile> = ["lab-options-runner", "lab-focused-nifty-orb", "lab-nifty-confluence"];
 
 // exec-v1 is the global default (paper APIs and the journal depend on it). /opportunities passes its own fallback of "all".
 export const DEFAULT_PROFILE_FILTER: ProfileFilter = "exec-v1";
@@ -220,12 +219,12 @@ export function candleCutoffNote(now: Date): string | null {
     : null;
 }
 
-// One line at the top of the lab section: when the scanner last ran and until when each profile takes new entries.
+// One line at the top of the lab section: when the scanner last ran.
 // A scan restored from an earlier session (scanSnapshot.ts) carries its IST date, so it never reads as today's.
 export function scanStatusText(lastScanAt: string | null, now?: Date): string {
   const day = lastScanAt ? istToday(new Date(lastScanAt)) : null;
   const last = lastScanAt ? `${now && day !== istToday(now) ? `${day} ` : ""}${hhmm(istMinute(lastScanAt))} IST` : "not yet on this server";
-  return `Last scan ${last} · Active until ${CANDLE_ENTRY_CUTOFF_TEXT} (5m candle) / ${hhmm(PULLBACK_ENTRY_CUTOFF_MIN)} IST (5m pullback)`;
+  return `Last scan ${last}`;
 }
 
 export interface ChartModel {

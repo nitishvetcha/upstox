@@ -1300,7 +1300,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   const risk = dailyRiskWithManual(getPaperTradingEngine().getTrades(), new Date());
   // Read once per render: the one-position-per-index guard needs the operator's open real-money positions.
   const manualTrades = readManualTrades();
-  // /opportunities opens on All Active (candle 5m + options runner + Exec-V1); the global default stays exec-v1.
+  // /opportunities opens on All Active (Exec-V1 + the active option lanes); the global default stays exec-v1.
   const filter = parseProfileFilter(profile, "all");
   // A lab-only view skips the exec scanner and its market data load.
   if (filter === "lab-candle-5m" || filter === "lab-scalp-2m" || filter === "lab-options-runner" || filter === "lab-stocks-intraday") {
@@ -1396,7 +1396,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
         <div className="flex flex-wrap items-center gap-2">
           <AutoRefreshControl isWarming={Boolean(result.warming)} forceParam="refresh" />
           <nav className="flex flex-wrap gap-2 text-xs" aria-label="Jump to section">
-            {[["#sec-stocks", "Stocks"], ["#sec-options", "Options"], ["#sec-rejected", "Rejected"]].map(([href, label]) => (
+            {[["#sec-options", "Options"], ["#sec-rejected", "Rejected"], ["#sec-stocks", "Research"]].map(([href, label]) => (
               <a key={href} href={href} className="rounded border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-zinc-300 hover:bg-zinc-700">{label}</a>
             ))}
           </nav>
@@ -1436,8 +1436,117 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
         <p key={f} className="text-xs text-red-400">Could not load {f}</p>
       ))}
 
-      {/* ── A. STOCK RECOMMENDATIONS ───────────────────────────────────── */}
-      <Section id="sec-stocks" title="A. Stock Recommendations" tone="text-zinc-100">
+      {/* ── A. OPTIONS RECOMMENDATIONS ────────────────────────────────── */}
+      <Section id="sec-options" title="A. Options Recommendations (Indices &amp; Commodities)" tone="text-zinc-100">
+        <div className="mt-2 mb-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2 mb-1">
+            <span className={tw.pill("zinc")}>HOLDING HORIZON: INTRADAY TACTICAL</span>
+            <span className="font-semibold text-zinc-200">2–4 Hour Horizon (Exit before session close: 15:15 IST Equity / 23:15 IST MCX)</span>
+          </div>
+          <p className="text-zinc-400">
+            Option targets and stops are calibrated to intraday delta expansion and expected session moves. They are <strong>NOT overnight expiry holds</strong>. Exit on Target/Stop hit or square off before the close of the trading session (15:15 IST for NSE/BSE Equity, 23:15 IST for MCX Commodities).
+          </p>
+        </div>
+        <p className="mt-1 mb-4 text-xs text-zinc-500">
+          CE = long call (bullish) · PE = long put (bearish) · Grade C = watch-only · REJECT = failed gates. Entry, stop and targets are engine outputs.
+        </p>
+        <div className="space-y-6">
+          {indexOptions.map((o, idx) => (
+            <OptionsIndexSection key={`${o.underlying}-${idx}`} result={o} altResult={altByUnderlying.get(o.underlying)} now={now} scanAt={scanAt} scoreBands={scoreBands} risk={risk} manualTrades={manualTrades} />
+          ))}
+          {indexOptions.length === 0 && (
+            <Empty msg="No index options data loaded." />
+          )}
+        </div>
+      </Section>
+
+      {/* ── B. REJECTED / NO TRADE ────────────────────────────────────── */}
+      <details id="sec-rejected" className="scroll-mt-4">
+        <summary className="cursor-pointer">
+          <h2 className={`${tw.sectionHead} text-zinc-100`}>B. Rejected &amp; No-Trade Details</h2>
+        </summary>
+        <p className="mb-4 text-xs text-zinc-500">
+          Exact rejection reasons per contract and per index. Rejected contracts are excluded from recommendation sections above.
+        </p>
+
+        {indexOptions.map((o, idx) => {
+          const rej = o.rejectedContracts;
+          if (rej.length === 0 && o.recommendedStrategy !== "NO_TRADE") return null;
+          return (
+            <div key={`${o.underlying}-${idx}`} className="mb-6 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
+              <div className="flex flex-wrap items-center gap-2 mb-3">
+                <h3 className="font-bold text-zinc-200">{o.underlying}</h3>
+                {o.recommendedStrategy === "NO_TRADE" && (
+                  <span className={tw.pill("amber")}>NO TRADE</span>
+                )}
+                <span className="text-xs text-zinc-500">{rej.length} contract{rej.length !== 1 ? "s" : ""} rejected</span>
+              </div>
+              {o.noOpportunityReason && (
+                <p className="mb-2 text-xs text-amber-300">Reason: {o.noOpportunityReason}</p>
+              )}
+              {rej.length > 0 && (
+                <div className="space-y-1" data-testid="candidate-rejection-reasons">
+                  {rej.map((item, idx) => <RejectedOptionRow key={`${item.strike}-${item.optionType}-${idx}`} item={item} />)}
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {/* Rejected stocks (grade reasons) */}
+        {(() => {
+          const rejStocks = [
+            ...intradayResult.topOpportunities.filter((s) => s.grade === "REJECT"),
+            ...swingResult.topOpportunities.filter((s) => s.grade === "REJECT"),
+          ];
+          const obsStocks = [
+            ...intradayResult.topOpportunities.filter((s) => s.grade === "C"),
+            ...swingResult.topOpportunities.filter((s) => s.grade === "C"),
+          ];
+          return (
+            <div className="space-y-4">
+              {rejStocks.length > 0 && (
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
+                  <h3 className="font-bold text-zinc-200 mb-3">Stocks — REJECT grade ({rejStocks.length})</h3>
+                  <div className="space-y-1">
+                    {rejStocks.map((s, idx) => (
+                      <div key={`${s.symbol}-${idx}`} className="flex items-start gap-3 rounded bg-zinc-950/50 px-2 py-1.5 text-xs">
+                        <span className="font-mono text-zinc-400 w-20 shrink-0">{s.symbol}</span>
+                        <span className="text-red-400">{s.gradeReasons?.join(" · ") ?? "REJECT"}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {obsStocks.length > 0 && (
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <h3 className="font-bold text-zinc-200">Stocks — Grade C Observation Only ({obsStocks.length})</h3>
+                    <span className="text-xs text-amber-400/80 bg-amber-950/50 border border-amber-800/40 px-2 py-0.5 rounded">Forward Paper Tracking</span>
+                  </div>
+                  <p className="text-xs text-zinc-400 mb-3">
+                    Grade C stocks are kept out of active recommendation lanes due to sub-1.0 historical profit factor (PF 0.69). Tracked for research.
+                  </p>
+                  <div className="space-y-1">
+                    {obsStocks.map((s, idx) => (
+                      <div key={`${s.symbol}-${idx}`} className="flex items-start justify-between rounded bg-zinc-950/50 px-2.5 py-1.5 text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-semibold text-zinc-200 w-20 shrink-0">{s.symbol}</span>
+                          <span className="text-zinc-400">{s.setup} · Score {s.opportunityScore}/100</span>
+                        </div>
+                        <span className="text-amber-300 font-mono text-[11px]">{s.gradeReasons?.join(" · ") || "Observation only"}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+      </details>
+
+      {/* ── C. RESEARCH: STOCK SCANNERS ───────────────────────────────────── */}
+      <Section id="sec-stocks" title="C. Research: Stock Scanners (not trade signals)" tone="text-zinc-100">
 
         <details id="sec-research" className="mt-4 rounded-xl border border-zinc-800 bg-zinc-950/40 p-3">
           <summary className="cursor-pointer text-sm font-semibold text-zinc-300 hover:text-white">
@@ -1446,7 +1555,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
             <span className="ml-2 text-xs font-normal text-zinc-500">not actionable: negative after costs or unvalidated</span>
           </summary>
           <p className="mb-3 mt-2 text-xs text-zinc-500">
-            Shown for research only. The intraday scanner is negative after trading costs (historical PF 0.69), and the legacy swing scanner is not the swing engine. Neither list feeds the actionable picks above.
+            Shown for research only. The intraday scanner is negative after trading costs (historical PF 0.69), and the legacy swing scanner is not the swing engine. Neither list feeds the option picks above.
           </p>
           <div className="mb-3">
             <ResearchShadowSection />
@@ -1534,115 +1643,6 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           Long-term stock picks live in <Link href="/long-term" className="text-sky-400 underline underline-offset-2">Long-Term Stocks</Link>. This page covers intraday, MCX and swing-v1 setups only.
         </p>
       </Section>
-
-      {/* ── B. OPTIONS RECOMMENDATIONS ────────────────────────────────── */}
-      <Section id="sec-options" title="B. Options Recommendations (Indices &amp; Commodities)" tone="text-zinc-100">
-        <div className="mt-2 mb-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3 text-xs">
-          <div className="flex flex-wrap items-center gap-2 mb-1">
-            <span className={tw.pill("zinc")}>HOLDING HORIZON: INTRADAY TACTICAL</span>
-            <span className="font-semibold text-zinc-200">2–4 Hour Horizon (Exit before session close: 15:15 IST Equity / 23:15 IST MCX)</span>
-          </div>
-          <p className="text-zinc-400">
-            Option targets and stops are calibrated to intraday delta expansion and expected session moves. They are <strong>NOT overnight expiry holds</strong>. Exit on Target/Stop hit or square off before the close of the trading session (15:15 IST for NSE/BSE Equity, 23:15 IST for MCX Commodities).
-          </p>
-        </div>
-        <p className="mt-1 mb-4 text-xs text-zinc-500">
-          CE = long call (bullish) · PE = long put (bearish) · Grade C = watch-only · REJECT = failed gates. Entry, stop and targets are engine outputs.
-        </p>
-        <div className="space-y-6">
-          {indexOptions.map((o, idx) => (
-            <OptionsIndexSection key={`${o.underlying}-${idx}`} result={o} altResult={altByUnderlying.get(o.underlying)} now={now} scanAt={scanAt} scoreBands={scoreBands} risk={risk} manualTrades={manualTrades} />
-          ))}
-          {indexOptions.length === 0 && (
-            <Empty msg="No index options data loaded." />
-          )}
-        </div>
-      </Section>
-
-      {/* ── C. REJECTED / NO TRADE ────────────────────────────────────── */}
-      <details id="sec-rejected" className="scroll-mt-4">
-        <summary className="cursor-pointer">
-          <h2 className={`${tw.sectionHead} text-zinc-100`}>C. Rejected &amp; No-Trade Details</h2>
-        </summary>
-        <p className="mb-4 text-xs text-zinc-500">
-          Exact rejection reasons per contract and per index. Rejected contracts are excluded from recommendation sections above.
-        </p>
-
-        {indexOptions.map((o, idx) => {
-          const rej = o.rejectedContracts;
-          if (rej.length === 0 && o.recommendedStrategy !== "NO_TRADE") return null;
-          return (
-            <div key={`${o.underlying}-${idx}`} className="mb-6 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
-              <div className="flex flex-wrap items-center gap-2 mb-3">
-                <h3 className="font-bold text-zinc-200">{o.underlying}</h3>
-                {o.recommendedStrategy === "NO_TRADE" && (
-                  <span className={tw.pill("amber")}>NO TRADE</span>
-                )}
-                <span className="text-xs text-zinc-500">{rej.length} contract{rej.length !== 1 ? "s" : ""} rejected</span>
-              </div>
-              {o.noOpportunityReason && (
-                <p className="mb-2 text-xs text-amber-300">Reason: {o.noOpportunityReason}</p>
-              )}
-              {rej.length > 0 && (
-                <div className="space-y-1" data-testid="candidate-rejection-reasons">
-                  {rej.map((item, idx) => <RejectedOptionRow key={`${item.strike}-${item.optionType}-${idx}`} item={item} />)}
-                </div>
-              )}
-            </div>
-          );
-        })}
-
-        {/* Rejected stocks (grade reasons) */}
-        {(() => {
-          const rejStocks = [
-            ...intradayResult.topOpportunities.filter((s) => s.grade === "REJECT"),
-            ...swingResult.topOpportunities.filter((s) => s.grade === "REJECT"),
-          ];
-          const obsStocks = [
-            ...intradayResult.topOpportunities.filter((s) => s.grade === "C"),
-            ...swingResult.topOpportunities.filter((s) => s.grade === "C"),
-          ];
-          return (
-            <div className="space-y-4">
-              {rejStocks.length > 0 && (
-                <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
-                  <h3 className="font-bold text-zinc-200 mb-3">Stocks — REJECT grade ({rejStocks.length})</h3>
-                  <div className="space-y-1">
-                    {rejStocks.map((s, idx) => (
-                      <div key={`${s.symbol}-${idx}`} className="flex items-start gap-3 rounded bg-zinc-950/50 px-2 py-1.5 text-xs">
-                        <span className="font-mono text-zinc-400 w-20 shrink-0">{s.symbol}</span>
-                        <span className="text-red-400">{s.gradeReasons?.join(" · ") ?? "REJECT"}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {obsStocks.length > 0 && (
-                <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
-                  <div className="flex items-center gap-2 mb-2">
-                    <h3 className="font-bold text-zinc-200">Stocks — Grade C Observation Only ({obsStocks.length})</h3>
-                    <span className="text-xs text-amber-400/80 bg-amber-950/50 border border-amber-800/40 px-2 py-0.5 rounded">Forward Paper Tracking</span>
-                  </div>
-                  <p className="text-xs text-zinc-400 mb-3">
-                    Grade C stocks are kept out of active recommendation lanes due to sub-1.0 historical profit factor (PF 0.69). Tracked for research.
-                  </p>
-                  <div className="space-y-1">
-                    {obsStocks.map((s, idx) => (
-                      <div key={`${s.symbol}-${idx}`} className="flex items-start justify-between rounded bg-zinc-950/50 px-2.5 py-1.5 text-xs">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-semibold text-zinc-200 w-20 shrink-0">{s.symbol}</span>
-                          <span className="text-zinc-400">{s.setup} · Score {s.opportunityScore}/100</span>
-                        </div>
-                        <span className="text-amber-300 font-mono text-[11px]">{s.gradeReasons?.join(" · ") || "Observation only"}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })()}
-      </details>
 
       {/* Recent tracked outcomes */}
       {outcomes.length > 0 && (
