@@ -730,6 +730,14 @@ function buildTradePlan(
   }
 }
 
+class IncompleteHistory extends Error {
+  candles: Candle[];
+  constructor(candles: Candle[]) {
+    super("incomplete daily history");
+    this.candles = candles;
+  }
+}
+
 /**
  * Load daily candles for a single instrument, cached per-instrument and session date.
  * Per-instrument caching ensures that:
@@ -746,14 +754,11 @@ export async function loadInstrumentDailyCandles(
   const sessionDate = istToday(now);
   const cacheKey = `stock-daily-candles:${instrumentKey}:${sessionDate}`;
   return cached(cacheKey, 6 * 3600_000, async () => {
-    const f = fetcher ?? upstoxHistoryFetcher(token);
-    try {
-      const hist = await loadHistory(instrumentKey, "1d", "6M", f, { now });
-      return hist.candles;
-    } catch {
-      return [];
-    }
-  });
+    const hist = await loadHistory(instrumentKey, "1d", "6M", fetcher ?? upstoxHistoryFetcher(token), { now });
+    // Rejected, so the cache drops it: a failed or partial download must not stand for the rest of the day.
+    if (hist.coverage.status !== "FULL") throw new IncompleteHistory(hist.candles);
+    return hist.candles;
+  }).catch((e) => (e instanceof IncompleteHistory ? e.candles : []));
 }
 
 // 6 months of daily candles per instrument, cached per-instrument per session.
@@ -1238,7 +1243,7 @@ export async function scanStocks(kind: "intraday" | "swing", now = new Date(), d
         .filter((k): k is string => Boolean(k));
       const orb5mMap = new Map<string, Candle[]>();
       await Promise.all(orbKeys.map(async (key) => {
-        const c = await cached(`stock-5m-candles:${key}:${sessionDate}`, 6 * 3600_000, async () => {
+        const c = await cached(`stock-5m-candles:${key}:${sessionDate}`, 5 * 60_000, async () => {
           try {
             const { candles } = await loadHistory(key, "5m", "1M", upstoxHistoryFetcher(token!), { now });
             return candles;

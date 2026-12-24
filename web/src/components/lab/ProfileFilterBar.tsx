@@ -9,6 +9,7 @@ export function ProfileFilterBar({ basePath, active }: { basePath: string; activ
     <Link
       key={f.value}
       href={`${basePath}?profile=${f.value}`}
+      prefetch={false} // same reason as the sidebar links
       aria-current={active === f.value ? "page" : undefined}
       className={`rounded-full border px-3 py-1 ${active === f.value ? "border-sky-500 bg-sky-500/15 text-sky-200" : "border-zinc-700 text-zinc-400 hover:text-zinc-200"}`}
     >

@@ -6,7 +6,8 @@ const g = globalThis as typeof globalThis & { __upstoxCache?: Map<string, Entry>
 const cache = (g.__upstoxCache ??= new Map<string, Entry>());
 
 // Insertion order of a Map is the recency order here: a hit moves its entry to the end.
-export const MAX_ENTRIES = 80;
+// Must hold one full stock scan (about 200 daily-candle keys): below that, every scan evicts and re-downloads its own history.
+export const MAX_ENTRIES = 400;
 
 export function clearUpstoxCache() {
   cache.clear();
