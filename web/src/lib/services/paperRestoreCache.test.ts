@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { _resetPoolForTesting, _setPoolForTesting } from "./supabasePersistence.ts";
-import {
+import { CHECKPOINT_MIN_INTERVAL_MS,
   _resetPaperPersistenceForTesting,
   checkpointValidationState,
   paperPersistenceBlockedReason,
@@ -12,6 +12,7 @@ import {
   restorePaperValidationState,
 } from "./paperValidationPersistence.ts";
 import { savePaperOpportunity, type PaperOpportunity } from "./paperOpportunityStore.ts";
+import { getPaperTradingEngine } from "./paperStore.ts";
 
 // Keep the ledger and the opportunity store out of the repository's data directories.
 process.env.DATABASE_URL = "postgres://paper-test.invalid/validation";
@@ -190,7 +191,7 @@ test("settlement evidence is checkpointed on the first state change, then only w
 
   // First state change in this process: the settlement blob is read and written once.
   savePaperOpportunity(makeOpp({ id: "opp-settle-1", status: "OPEN", closedAt: null }));
-  const first = await checkpointValidationState({}, t0 + 60_000);
+  const first = await checkpointValidationState({}, t0 + CHECKPOINT_MIN_INTERVAL_MS);
   assert.equal(first.ok, true);
   assert.equal(client.writes.length, 1);
   const afterFirst = durableQueries();
@@ -198,8 +199,30 @@ test("settlement evidence is checkpointed on the first state change, then only w
 
   // Another state change, with the settlement files unchanged: the row is written, the settlement blob is not touched.
   savePaperOpportunity(makeOpp({ id: "opp-settle-2", status: "OPEN", closedAt: null }));
-  const second = await checkpointValidationState({}, t0 + 120_000);
+  const second = await checkpointValidationState({}, t0 + 2 * CHECKPOINT_MIN_INTERVAL_MS);
   assert.equal(second.ok, true);
   assert.equal(client.writes.length, 2);
   assert.equal(durableQueries(), afterFirst);
+});
+
+test("a trade opening is uploaded at once, while price-only changes wait 15 minutes", async () => {
+  resetPersistence();
+  const client = fakeDb({ select: cloudRow() });
+  _setPoolForTesting(client);
+  const t0 = Date.parse("2026-12-03T10:00:00.000Z");
+  assert.equal((await restorePaperValidationState(t0)).status, "RESTORED");
+  savePaperOpportunity(makeOpp({ id: "opp-mark-1", status: "OPEN", closedAt: null }));
+  const held = await checkpointValidationState({}, t0 + 60_000);
+  assert.equal(held.deferred, true);
+  assert.equal(client.writes.length, 0);
+  const engine = getPaperTradingEngine();
+  const prev = { trades: engine.getTrades(), events: engine.getEvents() };
+  try {
+    engine.setTrades([...prev.trades, { id: "pt_new", status: "OPEN" } as never], [...prev.events, { tradeId: "pt_new", event: "PAPER_TRADE_OPENED", timestamp: new Date(t0).toISOString() } as never]);
+    const now = await checkpointValidationState({}, t0 + 120_000);
+    assert.equal(now.deferred, undefined);
+    assert.equal(client.writes.length, 1);
+  } finally {
+    engine.setTrades(prev.trades, prev.events);
+  }
 });

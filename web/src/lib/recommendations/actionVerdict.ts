@@ -33,6 +33,9 @@ export interface ActionVerdict {
 
 // Lanes that may ever carry real money. Anything else is paper or research only.
 export function realMoneyEligibility(lane: VerdictLane, underlying: string): { eligible: boolean; reason: string } {
+  // Owner decision 2026-12-28: Exec-V1 paper results are clearly negative (24 wins, 99 losses), so it is paper only
+  // unless EXEC_V1_REAL_MONEY=on is set on the server. Not set in the browser either, so the card agrees with the server.
+  if (lane === "EXEC_V1" && process.env.EXEC_V1_REAL_MONEY !== "on") return { eligible: false, reason: "Exec-V1 is losing in paper tests: paper only" };
   if (lane === "CANDLE_5M") return { eligible: false, reason: "5m Candle Lab is experimental: paper only" };
   if (lane === "RESEARCH_STOCK") return { eligible: false, reason: "Research / Shadow stock lane: paper only" };
   if (lane === "MCX") return { eligible: false, reason: "MCX commodity: not a real-money lane" };

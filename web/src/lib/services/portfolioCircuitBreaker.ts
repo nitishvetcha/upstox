@@ -6,7 +6,7 @@
 // 4. Directional Correlation Guard.
 
 import { getRiskConfig, type RiskConfig } from "./risk/riskConfig.ts";
-import { CONFLUENCE_ACCOUNT_CAPITAL, LAB_ACCOUNT_CAPITAL, profileOf, type LabProfile } from "../lab/profiles.ts";
+import { CONFLUENCE_ACCOUNT_CAPITAL, LAB_ACCOUNT_CAPITAL, profileOf, type LabProfile, type StrategyProfile } from "../lab/profiles.ts";
 import { istDate } from "../lab/bars.ts";
 import type { PaperTrade } from "../paperTypes.ts";
 
@@ -35,7 +35,15 @@ export interface TradeExitSummary {
   realizedPnl: number;
 }
 
+// The paper ledger, set by paperStore when the engine is created. Nothing else reports closed trades to the breakers, so
+// without it their daily loss and loss streak stay at zero.
+let ledgerReader: (() => readonly PaperTrade[]) | null = null;
+export function setBreakerLedger(read: (() => readonly PaperTrade[]) | null): void {
+  ledgerReader = read;
+}
+
 class PortfolioCircuitBreaker {
+  private heatResetAtMs = 0;
   private status: CircuitBreakerStatus = "NORMAL";
   private consecutiveLosses = 0;
   private heatStopExpiresAtMs: number | null = null;
@@ -44,9 +52,36 @@ class PortfolioCircuitBreaker {
   private recentExits: TradeExitSummary[] = [];
   private readonly overrideConfig?: Partial<RiskConfig>;
 
-  constructor(overrideConfig?: Partial<RiskConfig>) {
+  private readonly profile?: StrategyProfile;
+
+  constructor(overrideConfig?: Partial<RiskConfig>, profile?: StrategyProfile) {
     this.overrideConfig = overrideConfig;
+    this.profile = profile;
     this.checkSessionReset();
+  }
+
+  // Today's (IST) losses and loss streak for this breaker's profile, from the ledger. Losses before an operator reset
+  // still count towards the daily loss, but not towards the heat stop.
+  private syncFromLedger(now: Date): void {
+    if (!ledgerReader || !this.profile) return;
+    let trades: readonly PaperTrade[];
+    try { trades = ledgerReader(); } catch { return; }
+    const today = istDate(now.toISOString());
+    const closed = trades
+      .filter((t) => profileOf(t) === this.profile && t.exitTimestamp && typeof t.realizedPnL === "number" && istDate(t.exitTimestamp) === today)
+      .sort((a, b) => Date.parse(a.exitTimestamp!) - Date.parse(b.exitTimestamp!));
+    this.realizedDailyLoss = closed.reduce((n, t) => n + Math.max(0, -(t.realizedPnL as number)), 0);
+    let streak = 0;
+    let lastLossMs = 0;
+    for (let i = closed.length - 1; i >= 0; i--) {
+      const t = closed[i]!;
+      const at = Date.parse(t.exitTimestamp!);
+      if ((t.realizedPnL as number) >= 0 || at <= this.heatResetAtMs) break;
+      if (streak === 0) lastLossMs = at;
+      streak++;
+    }
+    this.consecutiveLosses = streak;
+    this.heatStopExpiresAtMs = streak >= 2 ? lastLossMs + 60 * 60 * 1000 : null;
   }
 
   /**
@@ -74,6 +109,7 @@ class PortfolioCircuitBreaker {
     unrealizedMtmLoss = 0
   ): CircuitBreakerState {
     this.checkSessionReset(now);
+    this.syncFromLedger(now);
     const config = getRiskConfig(this.overrideConfig);
     const capital = config.accountCapital > 0 ? config.accountCapital : 100_000;
     const maxDailyLossAllowed = capital * (config.maxDailyLossPercent / 100);
@@ -227,7 +263,8 @@ class PortfolioCircuitBreaker {
   /**
    * Allows manual operator override to reset heat stop.
    */
-  public resetHeatStop(): void {
+  public resetHeatStop(now: Date = new Date()): void {
+    this.heatResetAtMs = now.getTime();
     this.heatStopExpiresAtMs = null;
     this.consecutiveLosses = 0;
     if (this.status === "HEAT_STOP") {
@@ -239,6 +276,7 @@ class PortfolioCircuitBreaker {
    * Testing helper to reset all circuit breaker state.
    */
   public resetAll(): void {
+    this.heatResetAtMs = 0;
     this.status = "NORMAL";
     this.consecutiveLosses = 0;
     this.heatStopExpiresAtMs = null;
@@ -249,18 +287,18 @@ class PortfolioCircuitBreaker {
 }
 
 // Global singleton instance
-export const circuitBreaker = new PortfolioCircuitBreaker();
+export const circuitBreaker = new PortfolioCircuitBreaker(undefined, "exec-v1");
 // One breaker per lab profile: a losing streak on one lab never pauses another lab, and neither touches exec-v1.
 // Up to 4 open positions per profile, so one open trade never blocks a fresh setup.
 export const labCircuitBreakers: Record<LabProfile, PortfolioCircuitBreaker> = {
-  "lab-candle-5m": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 4 }),
-  "lab-scalp-2m": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 4 }),
-  "lab-options-runner": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 4 }),
-  "lab-stocks-intraday": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 5 }),
+  "lab-candle-5m": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 4 }, "lab-candle-5m"),
+  "lab-scalp-2m": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 4 }, "lab-scalp-2m"),
+  "lab-options-runner": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 4 }, "lab-options-runner"),
+  "lab-stocks-intraday": new PortfolioCircuitBreaker({ accountCapital: LAB_ACCOUNT_CAPITAL, maxConcurrentPositions: 5 }, "lab-stocks-intraday"),
   // Focused NIFTY ORB is sized on the configured paper capital, so its daily-loss limit is measured on that capital too.
-  "lab-focused-nifty-orb": new PortfolioCircuitBreaker({ accountCapital: getRiskConfig().accountCapital, maxConcurrentPositions: 2 }),
+  "lab-focused-nifty-orb": new PortfolioCircuitBreaker({ accountCapital: getRiskConfig().accountCapital, maxConcurrentPositions: 2 }, "lab-focused-nifty-orb"),
   // NIFTY Confluence: its own ₹25,000 paper capital, one position at a time (one trade a day is enforced in the collector).
-  "lab-nifty-confluence": new PortfolioCircuitBreaker({ accountCapital: CONFLUENCE_ACCOUNT_CAPITAL, maxConcurrentPositions: 1 }),
+  "lab-nifty-confluence": new PortfolioCircuitBreaker({ accountCapital: CONFLUENCE_ACCOUNT_CAPITAL, maxConcurrentPositions: 1 }, "lab-nifty-confluence"),
 };
 
 const HEAT_STOP_LOSSES = 2;

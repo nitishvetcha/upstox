@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DecisionPanel } from "./DecisionPanel.tsx";
 import { decide, type LiveSetup } from "../../lib/recommendations/decision.ts";
+// These cards test the Exec-V1 BUY path, which is off live by default (actionVerdict.ts).
+process.env.EXEC_V1_REAL_MONEY ??= "on";
 
 const now = new Date("2026-12-16T14:00:00+05:30");
 const at = now.toISOString();

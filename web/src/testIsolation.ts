@@ -13,3 +13,5 @@ const isolated: Record<string, string> = {
   LAB_PREMIUM_DIR: ".test-data/lab-premium",
 };
 for (const [name, dir] of Object.entries(isolated)) process.env[name] ??= dir;
+// The verdict tests exercise Exec-V1's BUY path; live it is off by default (actionVerdict.ts), and a test covers that.
+process.env.EXEC_V1_REAL_MONEY ??= "on";

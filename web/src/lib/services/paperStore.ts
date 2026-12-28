@@ -3,6 +3,7 @@ import { quoteManager } from "./streamingQuoteManager.ts";
 import { upstoxStreamClient } from "./upstoxStreamClient.ts";
 import { logEvent } from "../ops/structuredLog.ts";
 import { loadPaperLedger, savePaperLedger } from "./paperLedgerStore.ts";
+import { setBreakerLedger } from "./portfolioCircuitBreaker.ts";
 
 // Process-wide singleton, kept on globalThis so every route bundle shares one engine (and one in-memory ledger).
 // State is durable: loaded from .data/paper-trades on first use and saved on every change, so a restart resumes
@@ -34,6 +35,7 @@ export function getPaperTradingEngine(): PaperTradingEngine {
     });
     engine.setTrades(ledger.trades, ledger.events);
     g.__upstoxPaperEngine = engine;
+    setBreakerLedger(() => engine.getTrades());
   }
   return g.__upstoxPaperEngine;
 }

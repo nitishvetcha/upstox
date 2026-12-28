@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { CandidateCard, CandidateRow, VerdictLine } from "./CandidateViews.tsx";
 import { toGraded, type RawCandidate } from "../../lib/recommendations/candidates.ts";
 import { actionVerdict, type VerdictInput } from "../../lib/recommendations/actionVerdict.ts";
+// These cards test the Exec-V1 BUY path, which is off live by default (actionVerdict.ts).
+process.env.EXEC_V1_REAL_MONEY ??= "on";
 
 const raw = (over: Partial<RawCandidate> = {}): RawCandidate => ({
   id: "c1", symbol: "NIFTY", strike: 24500, optionType: "CE", lane: "exec-v1.2", entry: 120, stop: 104, t1: 140,

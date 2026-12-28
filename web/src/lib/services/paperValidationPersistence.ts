@@ -77,6 +77,11 @@ export async function restoreSettlementEvidence(dir = DEFAULT_SETTLEMENT_DIR, io
 }
 
 export const CHECKPOINT_HEARTBEAT_MS = 30 * 60 * 1000;
+// Each write uploads the whole state (megabytes), and live prices change it every minute, which used tens of GB a month.
+// A trade opening, closing or adding an event is written at once; anything else (price marks, new or updated signals)
+// waits up to this long. shortcut: a crash can lose up to 15 minutes of signal records and marks, never a trade; send
+// only the changed rows if that matters.
+export const CHECKPOINT_MIN_INTERVAL_MS = 15 * 60 * 1000;
 // Cadence of the cloud version check (updated_at only) for a process already restored. Multi-writer safety comes from this
 // check together with the compare-and-swap write.
 export const RESTORE_VERSION_CHECK_MS = 5 * 60 * 1000;
@@ -133,6 +138,8 @@ interface StoredCounts {
   updatedAtRaw: string | null;
   fingerprint: string | null;
   lastWriteAtMs: number;
+  // Trade and event counts of the stored row: a change here is written at once.
+  ledgerKey?: string;
 }
 let persistence: { status: RestoreStatus; known: StoredCounts | null; reason: string | null } = {
   status: "PENDING",
@@ -220,7 +227,7 @@ export async function restorePaperValidationState(nowMs = Date.now()): Promise<P
       // No cloud row yet: the first checkpoint creates it from whatever this process holds.
       persistence = {
         status: "RESTORED",
-        known: { trades: 0, protectedIds: [], updatedAtRaw: null, fingerprint: null, lastWriteAtMs: 0 },
+        known: { trades: 0, protectedIds: [], updatedAtRaw: null, fingerprint: null, lastWriteAtMs: 0, ledgerKey: "0|0" },
         reason: null,
       };
       lastVersionCheckMs = nowMs;
@@ -263,6 +270,7 @@ export async function restorePaperValidationState(nowMs = Date.now()): Promise<P
           pruneHotValidationOpportunities(snapshot.opportunities, nowMs),
         ),
         lastWriteAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : nowMs,
+        ledgerKey: `${snapshot.trades.length}|${snapshot.events.length}`,
       },
       reason: null,
     };
@@ -293,6 +301,8 @@ function refuse(reason: string): false {
 export interface CheckpointResult {
   ok: boolean;
   skippedUnchanged?: boolean;
+  // Changed, but only in prices or signal records: held back until CHECKPOINT_MIN_INTERVAL_MS has passed.
+  deferred?: boolean;
   prunedOpportunities?: number;
   // Payload bytes written to the cloud row this checkpoint; 0 when it was skipped.
   bytes?: number;
@@ -339,6 +349,10 @@ export async function checkpointValidationState(
   if (!options.forceReset && unchanged && nowMs - known.lastWriteAtMs < CHECKPOINT_HEARTBEAT_MS) {
     return { ok: true, skippedUnchanged: true, prunedOpportunities, bytes: 0 };
   }
+  const ledgerKey = `${trades.length}|${events.length}`;
+  if (!options.forceReset && ledgerKey === known.ledgerKey && nowMs - known.lastWriteAtMs < CHECKPOINT_MIN_INTERVAL_MS) {
+    return { ok: true, skippedUnchanged: false, deferred: true, prunedOpportunities, bytes: 0 };
+  }
 
   const saved = await savePaperValidationSnapshot(trades, events, opportunities, known.updatedAtRaw);
   if (!saved.ok) {
@@ -355,6 +369,7 @@ export async function checkpointValidationState(
     updatedAtRaw: saved.updatedAtRaw,
     fingerprint,
     lastWriteAtMs: nowMs,
+    ledgerKey,
   };
   const settlementOk = await checkpointSettlementIfChanged();
   return { ok: settlementOk, skippedUnchanged: false, prunedOpportunities, bytes: saved.bytes };

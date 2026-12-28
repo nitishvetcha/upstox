@@ -108,3 +108,18 @@ test("option runner on the three live indexes is eligible; the candle lab is not
 test("eligibility is checked before lockout: paper lanes say paper even when locked", () => {
   assert.equal(v({ lane: "CANDLE_5M", lockedOut: true }).state, "PAPER_ONLY");
 });
+
+test("Exec-V1 is paper only unless EXEC_V1_REAL_MONEY=on", () => {
+  const prev = process.env.EXEC_V1_REAL_MONEY;
+  delete process.env.EXEC_V1_REAL_MONEY;
+  try {
+    const v = actionVerdict({ lane: "EXEC_V1", underlying: "NIFTY", conviction: "A+", fill: "Prime", ltp: 100, maxEntry: 110, lockedOut: false });
+    assert.equal(v.state, "PAPER_ONLY");
+    assert.equal(v.buy, false);
+    assert.equal(v.sendTelegram, false);
+    assert.equal(actionVerdict({ lane: "OPTION_RUNNER", underlying: "NIFTY", conviction: "A+", fill: "Prime", ltp: 100, maxEntry: 110, lockedOut: false }).buy, true, "Option Runner is unchanged");
+  } finally {
+    if (prev === undefined) delete process.env.EXEC_V1_REAL_MONEY;
+    else process.env.EXEC_V1_REAL_MONEY = prev;
+  }
+});

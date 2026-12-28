@@ -1,4 +1,4 @@
-import { describe, it, beforeEach } from "node:test";
+import { describe, it, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { circuitBreaker, labCircuitBreakers, profileHeatStop } from "./portfolioCircuitBreaker.ts";
 import type { PaperTrade } from "../paperTypes.ts";
@@ -180,4 +180,30 @@ describe("portfolioCircuitBreaker", () => {
     const gate2 = circuitBreaker.canOpenTrade(1, new Date(), 0, "CRUDEOIL", ["NIFTY"]);
     assert.equal(gate2.allowed, true);
   });
+});
+
+test("the Exec-V1 breaker reads today's losses and loss streak from the ledger", async () => {
+  const { circuitBreaker: cb, setBreakerLedger } = await import("./portfolioCircuitBreaker.ts");
+  const now = new Date("2026-12-28T09:00:00.000Z"); // 14:30 IST
+  const closed = (id: string, pnl: number, exitIso: string, profile?: string) =>
+    ({ id, status: "STOPPED_OUT", realizedPnL: pnl, exitTimestamp: exitIso, ...(profile ? { strategyProfile: profile } : {}) }) as never;
+  cb.resetAll();
+  setBreakerLedger(() => [
+    closed("a", -1660, "2026-12-28T08:30:00.000Z"),
+    closed("b", -1872, "2026-12-28T08:40:00.000Z"),
+    closed("lab", -9000, "2026-12-28T08:45:00.000Z", "lab-candle-5m"),
+    closed("old", -5000, "2026-12-24T08:40:00.000Z"),
+  ]);
+  try {
+    const s = cb.getState(now);
+    assert.equal(s.realizedDailyLoss, 3532, "today's Exec-V1 losses only");
+    assert.equal(s.consecutiveLosses, 2);
+    assert.equal(s.isTradeAllowed, false);
+    cb.resetHeatStop(now);
+    assert.equal(cb.getState(now).consecutiveLosses, 0, "an operator reset clears the streak but not the daily loss");
+    assert.equal(cb.getState(now).realizedDailyLoss, 3532);
+  } finally {
+    setBreakerLedger(null);
+    cb.resetAll();
+  }
 });

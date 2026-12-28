@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { _resetPoolForTesting, _setPoolForTesting } from "./supabasePersistence.ts";
 import {
   _resetPaperPersistenceForTesting,
-  CHECKPOINT_HEARTBEAT_MS,
+  CHECKPOINT_HEARTBEAT_MS, CHECKPOINT_MIN_INTERVAL_MS,
   checkpointPaperValidationState,
   checkpointValidationState,
   paperPersistenceBlockedReason,
@@ -154,7 +154,7 @@ function makeOpp(overrides: Partial<PaperOpportunity>): PaperOpportunity {
   } as PaperOpportunity;
 }
 
-test("dirty-state fingerprint skips unchanged checkpoints within 30m, writes on change, and writes 30m heartbeat", async () => {
+test("dirty-state fingerprint skips unchanged checkpoints within 30m, writes a change within 15m, and writes 30m heartbeat", async () => {
   resetPersistence();
   const oppsDir = mkdtempSync(path.join(tmpdir(), "paper-opps-dirty-"));
   const prevOppDir = process.env.PAPER_OPPORTUNITY_DIR;
@@ -199,19 +199,25 @@ test("dirty-state fingerprint skips unchanged checkpoints within 30m, writes on 
         updatedAt: new Date(baseMs + 4 * 60_000).toISOString(),
         closedAt: null,
       }));
-      const dirtyWrite = await checkpointValidationState({}, baseMs + 4 * 60_000);
+      // A new signal record with no trade change is held back until 15 minutes after the last write.
+      const deferred = await checkpointValidationState({}, baseMs + 4 * 60_000);
+      assert.equal(deferred.ok, true);
+      assert.equal(deferred.deferred, true);
+      assert.equal(client.writes.length, 0);
+      const writeAt = baseMs + CHECKPOINT_MIN_INTERVAL_MS;
+      const dirtyWrite = await checkpointValidationState({}, writeAt);
       assert.equal(dirtyWrite.ok, true);
       assert.equal(dirtyWrite.skippedUnchanged, false);
       assert.equal(client.writes.length, 1);
 
       // Unchanged 10 minutes after last write -> still skipped
-      const skip2 = await checkpointValidationState({}, baseMs + 14 * 60_000);
+      const skip2 = await checkpointValidationState({}, writeAt + 10 * 60_000);
       assert.equal(skip2.ok, true);
       assert.equal(skip2.skippedUnchanged, true);
       assert.equal(client.writes.length, 1);
 
       // >= 30 minutes elapsed -> heartbeat write runs
-      const heartbeat = await checkpointValidationState({}, baseMs + 4 * 60_000 + CHECKPOINT_HEARTBEAT_MS);
+      const heartbeat = await checkpointValidationState({}, writeAt + CHECKPOINT_HEARTBEAT_MS);
       assert.equal(heartbeat.ok, true);
       assert.equal(heartbeat.skippedUnchanged, false);
       assert.equal(client.writes.length, 2);

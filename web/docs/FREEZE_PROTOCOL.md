@@ -98,3 +98,11 @@ Owner decision. One lot of an index option risks more than the per-trade limit, 
 - **Not changed:** the strategy rules, the real-money per-trade limit and its warning, the daily loss limits, and the position-count limit.
 - **Alert:** the Exec-V1 entry message now carries the same one-lot loss line as the BUY box.
 - **Effect to know:** paper losses count towards the shared daily lockout, so an Exec-V1 paper loss can block a BUY later that day.
+
+## Exec-V1 paper only, breakers and cloud uploads (2026-12-28)
+
+Owner decision after the first Exec-V1 paper trades (both lost, -Rs 3,532) and a journal of 24 wins and 99 losses.
+
+- **Exec-V1 is paper only.** The verdict never reads BUY for Exec-V1 and Telegram sends no Exec-V1 entry alert, unless the server sets `EXEC_V1_REAL_MONEY=on`. Paper trades continue. Option Runner is unchanged.
+- **Circuit breakers read the ledger.** The banner's daily loss and the 2-loss, 60-minute pause were never fed closed trades. Each breaker now counts today's (IST) closed trades of its own profile.
+- **Cloud uploads.** The full paper state was uploaded every minute when prices changed (about 40 GB a month on Render). A trade change is still uploaded at once; other changes wait up to 15 minutes.
