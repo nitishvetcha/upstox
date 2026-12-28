@@ -127,7 +127,7 @@ export function TopBar({
                 {signed(change)} ({signed(pct)}%)
               </span>
             )}
-            <span className="text-zinc-500">{t.expiry}</span>
+            {t.expiry && <span className="text-zinc-500" title="Nearest options expiry">exp {t.expiry}</span>}
           </div>
         );
       })}

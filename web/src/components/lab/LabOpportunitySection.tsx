@@ -1,6 +1,6 @@
 import { listPaperOpportunities, isFixture, type PaperOpportunity } from "@/lib/services/paperOpportunityStore";
 import { PAPER_ONLY_NOTICE } from "@/lib/recommendations/actionVerdict";
-import { isLabProfile, labRuleSummary, profileOf, type StrategyProfile } from "@/lib/lab/profiles";
+import { isLabProfile, isLiveLabProfile, labRuleSummary, profileOf, type StrategyProfile } from "@/lib/lab/profiles";
 import {
   barReadinessLine, breakdownText, latestCheckLine, candleCutoffNote, gradeText, isLabSessionActivity, isWorkingLabSetup, recordBadge,
   scanStatusText, sizingText, whyNoSetupLines, ALL_ACTIVE_LANES, CANDLE_LANE_STATUS, type ProfileFilter,
@@ -13,7 +13,8 @@ import { istToday } from "@/lib/time";
 import { numText } from "@/lib/displayNumbers";
 import { labCardMoney } from "@/lib/lab/cardMoney";
 import { LabIntradayChart } from "./LabIntradayChart";
-import { readSecondSignalWatches, type SecondSignalWatch } from "@/lib/lab/niftyConfluence";
+import { confluenceEnabled, readSecondSignalWatches, type SecondSignalWatch } from "@/lib/lab/niftyConfluence";
+import { focusedNiftyOrbEnabled } from "@/lib/lab/focusedNiftyOrb";
 
 // Premium levels for the option chart. The live trade's stop moves when the trail runs, so it is read from the trade.
 function optionLevelsOf(opp: PaperOpportunity): OptionLevels | null {
@@ -44,6 +45,10 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
   const readiness = lastLabBarReadiness().filter((r) => lanes.includes(r.lane as StrategyProfile));
   const whyNone = whyNoSetupLines(readiness, lastLabScan(), lanes, regimeCountsOn(today));
   // The 5m section says why it is quiet after its 13:30 IST entry cutoff; active trades are still managed.
+  // A switched-off lane says so, so an empty tab never reads as broken.
+  const laneOff = isLabProfile(filter) && !isLiveLabProfile(filter) ? "This lane is switched off for live scanning: it lost money in paper tests. Only its past records show here."
+    : filter === "lab-focused-nifty-orb" && !focusedNiftyOrbEnabled() ? "Focused NIFTY ORB is switched off on this server (FOCUSED_NIFTY_ORB is not on). It scans nothing and records nothing."
+    : filter === "lab-nifty-confluence" && !confluenceEnabled() ? "NIFTY Confluence is switched off on this server (CONFLUENCE_NIFTY_SCANNER is not on). It scans nothing and records nothing." : null;
   const cutoffNote = filter === "lab-candle-5m" ? candleCutoffNote(new Date()) : null;
   return (
     <section aria-label="Strategy Lab recommendations" className="space-y-4">
@@ -52,10 +57,11 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
       </h2>
       {lanes.includes("lab-candle-5m") && <p role="note" className="rounded-lg border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-xs font-semibold text-amber-200">{CANDLE_LANE_STATUS}</p>}
       {lanes.includes("lab-candle-5m") && <p data-testid="paper-only-notice" role="note" className="rounded-lg border border-red-700/60 bg-red-950/40 px-3 py-2 text-xs font-bold text-red-200">{PAPER_ONLY_NOTICE}</p>}
+      {laneOff && <p role="status" className="rounded-lg border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-sm font-semibold text-amber-200">{laneOff}</p>}
       <p className="text-xs text-zinc-500">{scanStatusText(lastLabScan(), new Date())}</p>
       <p className="text-xs text-zinc-400">{barReadinessLine(readiness)}</p>
       <p className="text-xs text-zinc-400">{latestCheckLine(readiness)}</p>
-      <p className="text-xs text-zinc-400">{dailyContextText(lastDailyContextRows())}</p>
+      {filter !== "lab-stocks-intraday" && <p className="text-xs text-zinc-400">{dailyContextText(lastDailyContextRows())}</p>}
       {cutoffNote && <p role="status" className="rounded-lg border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-sm text-amber-200">{cutoffNote}</p>}
       {newest.length === 0 ? (
         <div className="space-y-1 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-xs text-zinc-400">

@@ -38,7 +38,7 @@ describe("whyNoSetupLines", () => {
   });
   it("names the blocker or a missing scan instead of counts, and skips lanes outside the view", () => {
     const lines = whyNoSetupLines([row("lab-candle-5m", null, "bars start 09:20"), row("lab-options-runner", null)], null, ["lab-candle-5m"]);
-    assert.deepEqual(lines, ["Why 0 setups right now · last scan not yet on this server", "5m Candle NIFTY: ✗ bars start 09:20"]);
+    assert.deepEqual(lines, ["Why 0 setups right now · last scan none yet (scans run in market hours, 09:15 to 15:30 IST)", "5m Candle NIFTY: ✗ bars start 09:20"]);
   });
 
   it("shows the last bar and its outcome for a lane without gate counts, not 'no bar scanned yet'", () => {
@@ -138,7 +138,7 @@ describe("instrumentDetail", () => {
 describe("scanStatusText", () => {
   it("shows the last scan", () => {
     assert.equal(scanStatusText("2026-10-05T08:27:00Z"), "Last scan 13:57 IST"); // 13:57 IST
-    assert.equal(scanStatusText(null), "Last scan not yet on this server");
+    assert.equal(scanStatusText(null), "Last scan none yet (scans run in market hours, 09:15 to 15:30 IST)");
     // A scan restored from an earlier session shows its date; today's does not.
     assert.ok(scanStatusText("2026-10-05T08:27:00Z", new Date("2026-10-06T04:00:00Z")).startsWith("Last scan 2026-10-05 13:57 IST"));
     assert.ok(scanStatusText("2026-10-05T08:27:00Z", new Date("2026-10-05T09:00:00Z")).startsWith("Last scan 13:57 IST"));

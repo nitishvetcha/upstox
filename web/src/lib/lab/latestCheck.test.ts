@@ -46,6 +46,6 @@ describe("latestCheckLine", () => {
   });
 
   it("says so when no lab scan has run in this process", () => {
-    assert.equal(latestCheckLine([]), "Latest check: no lab scan yet in this process");
+    assert.equal(latestCheckLine([]), "Latest check: none yet");
   });
 });

@@ -92,11 +92,10 @@ export function CircuitBreakerBanner() {
           <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
           <div className="space-y-1">
             <div className="text-sm font-semibold tracking-wide text-red-100">
-              🛑 MAX DAILY LOSS CIRCUIT BREAKER TRIPPED
+              🛑 EXEC-V1 DAILY LOSS LIMIT HIT
             </div>
             <p className="text-xs text-red-300">
-              Cumulative realized daily loss (₹{state.realizedDailyLoss.toLocaleString("en-IN")}) has breached the daily risk ceiling (₹{state.maxDailyLossAllowed.toLocaleString("en-IN")}).
-              All automated & paper trade entries are strictly halted until next session (09:15 IST).
+              Exec-V1 lost ₹{state.realizedDailyLoss.toLocaleString("en-IN")} today, over its ₹{state.maxDailyLossAllowed.toLocaleString("en-IN")} daily limit. No new Exec-V1 entries until the next session (09:15 IST). The lab strategies have their own limits.
             </p>
           </div>
         </div>

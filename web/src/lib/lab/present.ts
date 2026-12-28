@@ -28,7 +28,7 @@ export function isLabSessionActivity(opp: PaperOpportunity, today: string): bool
 
 // The last completed bar per lane and what it showed: "Latest check: NIFTY 5m 10:40 bar no breakout (vol 0.8x, RSI 51, EMA9<EMA21) · ..."
 export function latestCheckLine(rows: LabBarReadiness[]): string {
-  if (rows.length === 0) return "Latest check: no lab scan yet in this process";
+  if (rows.length === 0) return "Latest check: none yet";
   const parts = rows.map((r) => {
     if (!r.latest) return r.blocker ? `${r.index} ${laneLabel(r)} ✗ ${r.blocker}` : `${r.index} ${laneLabel(r)} no completed bar yet`;
     const { barTime, outcome, volRatio, rsi, trend, gates } = r.latest;
@@ -47,7 +47,7 @@ export function latestCheckLine(rows: LabBarReadiness[]): string {
 const laneLabel = (r: { timeframe: string; lane?: string }) => (r.lane && SHORT_PROFILE[r.lane as LabProfile]) || r.timeframe;
 
 export function barReadinessLine(rows: LabBarReadiness[]): string {
-  if (rows.length === 0) return "Bars: no live lab scan yet in this process";
+  if (rows.length === 0) return "Bars: no scan yet";
   const byIndex = new Map<string, string[]>();
   for (const r of rows) byIndex.set(r.index, [...(byIndex.get(r.index) ?? []), r.blocker ? `${laneLabel(r)} ✗ ${r.blocker}` : `${laneLabel(r)} ✓`]);
   return `Bars ready: ${[...byIndex].map(([index, parts]) => `${index} ${parts.join(" ")}`).join(" · ")}`;
@@ -68,7 +68,7 @@ const GATE_LABEL: Record<string, string> = {
 export function whyNoSetupLines(
   rows: LabBarReadiness[], lastScanAt: string | null, lanes: ReadonlyArray<StrategyProfile>, regime?: Record<RegimeCode, number>,
 ): string[] {
-  const last = lastScanAt ? `${hhmm(istMinute(lastScanAt))} IST` : "not yet on this server";
+  const last = lastScanAt ? `${hhmm(istMinute(lastScanAt))} IST` : "none yet (scans run in market hours, 09:15 to 15:30 IST)";
   const lines = [`Why 0 setups right now · last scan ${last}`];
   for (const r of rows) {
     if (!r.lane || !lanes.includes(r.lane as StrategyProfile)) continue;
@@ -223,7 +223,7 @@ export function candleCutoffNote(now: Date): string | null {
 // A scan restored from an earlier session (scanSnapshot.ts) carries its IST date, so it never reads as today's.
 export function scanStatusText(lastScanAt: string | null, now?: Date): string {
   const day = lastScanAt ? istToday(new Date(lastScanAt)) : null;
-  const last = lastScanAt ? `${now && day !== istToday(now) ? `${day} ` : ""}${hhmm(istMinute(lastScanAt))} IST` : "not yet on this server";
+  const last = lastScanAt ? `${now && day !== istToday(now) ? `${day} ` : ""}${hhmm(istMinute(lastScanAt))} IST` : "none yet (scans run in market hours, 09:15 to 15:30 IST)";
   return `Last scan ${last}`;
 }
 
