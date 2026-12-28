@@ -3,7 +3,7 @@
 import type { Candle, OptionRow, Snapshot, UnderlyingId } from "../types.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { createPaperOpportunity } from "../services/paperOpportunityMonitor.ts";
-import { isExpiryToday, midSpreadPct } from "../services/executionFilters.ts";
+import { ACTIVE_FILTER_VERSION, isExpiryToday, laneEntryWindow, midSpreadPct } from "../services/executionFilters.ts";
 import {
   appendConfluenceEvent, CONFLUENCE_NEXT_EXPIRY_FEED_MIN, CONFLUENCE_STRATEGY_VERSION, confluenceEnabled, confluenceStatusText, OiRing, runConfluenceCycle,
   type ConfluenceDecision, type ConfluenceSnapshot,
@@ -478,6 +478,12 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
             }
           }
 
+          // The same entry window the paper engine applies at open: a signal it would refuse is not recorded as a setup.
+          const window = laneEntryWindow({ lane: profile, expiry: chain.expiry, now, filterVersion: ACTIVE_FILTER_VERSION });
+          if (window) {
+            blocked.push(`${index} ${profile}: ${window.message}`);
+            continue;
+          }
           const row = pickLabStrike(chain, profile, signal.direction, now);
           if (!row) {
             errors.push(`${index} ${profile}: no ATM strike in the chain`);

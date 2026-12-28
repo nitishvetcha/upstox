@@ -1303,7 +1303,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   // /opportunities opens on All Active (Exec-V1 + the active option lanes); the global default stays exec-v1.
   const filter = parseProfileFilter(profile, "all");
   // A lab-only view skips the exec scanner and its market data load.
-  if (filter === "lab-candle-5m" || filter === "lab-scalp-2m" || filter === "lab-options-runner" || filter === "lab-stocks-intraday") {
+  if (filter !== "all" && filter !== "exec-v1") {
     return (
       <div className="mx-auto max-w-360 space-y-8 tabular-nums">
         <ProfileFilterBar basePath="/opportunities" active={filter} />
