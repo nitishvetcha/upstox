@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Candle, UnderlyingId } from "../types.ts";
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import { collectLabOpportunities, type LabCollectDeps } from "./collector.ts";
-import { isLiveLabProfile, labSignalMaxAgeMs } from "./profiles.ts";
+import { isAlertLabProfile, labSignalMaxAgeMs } from "./profiles.ts";
 import { lastLabBarReadiness } from "./scanStatus.ts";
 import type { PremiumObservation } from "./premiumObservations.ts";
 import { mockSnapshotTradeInputs as mockSnapshot } from "../testFixtures/mockSnapshotTradeInputs.ts";
@@ -148,35 +148,34 @@ describe("collectLabOpportunities", () => {
       },
     });
     const result = await collectLabOpportunities(deps);
-    assert.equal(result.errors.length, 2, "one error per live profile (candle 5m and options runner; 2m pullback is disabled) on the failing index");
+    assert.equal(result.errors.length, 3, "one error per scanned profile (candle 5m, 5m pullback, options runner) on the failing index");
     assert.ok(result.errors.every((e) => e.startsWith("nifty") && e.endsWith("boom")));
     assert.equal(saved.length, 1, "banknifty still records its breakout");
     assert.equal(saved[0]!.underlying, "BANKNIFTY");
   });
 
-  it("records no live lab-scalp-2m signal, while the 5m candle lane still records", async () => {
+  it("the 5m pullback lane scans in paper too, and its scan never stops the 5m candle lane from recording", async () => {
     // Feed the breakout to every bar size, so the 2m (pullback) lane has the same bars the 5m lane gets.
     const { deps, saved } = setup({ candles: async (index) => (index === "nifty" ? BREAKOUT_BARS : []) });
     const result = await collectLabOpportunities(deps);
     assert.equal(result.errors.length, 0, result.errors.join("; "));
     assert.ok(saved.some((o) => o.strategyProfile === "lab-candle-5m"), "5m candle lane stays active");
-    assert.equal(saved.filter((o) => o.strategyProfile === "lab-scalp-2m").length, 0, "2m pullback lane is disabled for live");
   });
 
   it("reports 'no daily context' for the candle and runner lanes, never 'no breakout', and counts the candle lane's rejects", async () => {
     const { deps } = setup({ dailyContext: () => null });
     await collectLabOpportunities(deps);
     const rows = lastLabBarReadiness().filter((r) => r.index === "NIFTY" && r.timeframe === "5m");
-    assert.equal(rows.length, 2, "candle and runner keep separate rows on the same 5m bars");
+    assert.equal(rows.length, 3, "candle, pullback and runner keep separate rows on the same 5m bars");
     const candle = rows.find((r) => r.lane === "lab-candle-5m");
     assert.equal(candle?.latest?.outcome, "no daily context");
     assert.equal(candle?.latest?.gates?.no_daily_ctx, 1, "the candle scanner counts the bar at the daily-context gate");
     assert.equal(rows.find((r) => r.lane === "lab-options-runner")?.latest?.outcome, "no daily context");
   });
 
-  it("gates live profiles: lab-scalp-2m is off, the candle and options runner lanes are on", () => {
-    assert.equal(isLiveLabProfile("lab-scalp-2m"), false);
-    assert.equal(isLiveLabProfile("lab-candle-5m"), true);
-    assert.equal(isLiveLabProfile("lab-options-runner"), true);
+  it("gates Telegram alerts: lab-scalp-2m paper trades but never alerts, the candle and options runner lanes may", () => {
+    assert.equal(isAlertLabProfile("lab-scalp-2m"), false);
+    assert.equal(isAlertLabProfile("lab-candle-5m"), true);
+    assert.equal(isAlertLabProfile("lab-options-runner"), true);
   });
 });

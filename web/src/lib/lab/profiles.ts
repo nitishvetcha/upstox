@@ -19,15 +19,14 @@ export const LAB_SINGLE_LOT_RISK = LAB_ACCOUNT_CAPITAL * (LAB_SINGLE_LOT_RISK_PE
 export const LAB_PROFILES = ["lab-candle-5m", "lab-scalp-2m", "lab-options-runner", "lab-stocks-intraday", "lab-focused-nifty-orb", "lab-nifty-confluence"] as const;
 export type LabProfile = (typeof LAB_PROFILES)[number];
 export type StrategyProfile = "exec-v1" | LabProfile;
-// Profiles the live collector does not scan or auto-open. Their metadata and history stay loaded. lab-scalp-2m (5m Trend Pullback)
-// lost in the backtest at commit d6980ae3: Net R -123.5 IS, -118.8 OOS, Net PF 0.85 / 0.77 at 0.35% spread.
-export const LIVE_DISABLED_PROFILES: readonly LabProfile[] = ["lab-scalp-2m"];
-export function isLiveLabProfile(profile: LabProfile): boolean {
-  return !LIVE_DISABLED_PROFILES.includes(profile);
+// Lanes that scan and paper trade but never send Telegram alerts. lab-scalp-2m (5m Trend Pullback) lost in the backtest at
+// commit d6980ae3 (Net R -123.5 IS, -118.8 OOS), so it collects paper evidence only.
+export const NO_ALERT_PROFILES: readonly LabProfile[] = ["lab-scalp-2m"];
+export function isAlertLabProfile(profile: LabProfile): boolean {
+  return !NO_ALERT_PROFILES.includes(profile);
 }
-// Indices the Option Runner Lab scans; the candle labs keep all five. IS 2022–2024 at 1.0% spread (options-runner-multi,
-// options-runner-new-indices): NIFTY PF 1.69, BANKNIFTY 1.69, FINNIFTY 2.57. SENSEX 0.54 and MIDCPNIFTY 0.81 were refuted.
-export const RUNNER_LIVE_INDEXES: readonly UnderlyingId[] = ["nifty", "banknifty", "finnifty"];
+// The Option Runner scans all five indices in paper. Backtests (IS 2022–2024, 1.0% spread) passed NIFTY, BANKNIFTY and FINNIFTY
+// only (SENSEX PF 0.54, MIDCPNIFTY 0.81): only those three are REAL_MONEY_INDEXES (actionVerdict.ts).
 
 // Names of stored records stay in the union after a pattern is retired (VWAP_ENGULFING_5M, MOMENTUM_SWING_2M, VWAP_RECLAIM_2M),
 // so old journal rows still type-check and label.

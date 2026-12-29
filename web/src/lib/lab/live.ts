@@ -64,10 +64,8 @@ export async function runLabCollection(now: Date = new Date()): Promise<LabColle
       }
     },
     // Focused NIFTY ORB: its breaker's verdict on a new trade. Open positions are counted again at open (paperOpportunityOpenFlow.ts).
-    focusedBreakerBlock: () => {
-      const r = labCircuitBreakers["lab-focused-nifty-orb"].canOpenTrade(0, now, 0);
-      return r.allowed ? null : (r.reason ?? "circuit breaker active");
-    },
+    // Focused NIFTY ORB records past a halt in paper; the open flow tags the trade afterHalt (paperOpportunityOpenFlow.ts).
+    focusedBreakerBlock: () => null,
     // NIFTY Confluence: its breaker's verdict on a new trade. One position at a time is enforced at open (paperOpportunityOpenFlow.ts).
     confluenceBreakerBlock: () => {
       const r = labCircuitBreakers["lab-nifty-confluence"].canOpenTrade(0, now, 0);

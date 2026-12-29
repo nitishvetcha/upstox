@@ -152,10 +152,12 @@ async function attemptLabOpen(id: string, opp: PaperOpportunity, earlyFacts: Ope
   const portfolio = paperPortfolioRiskContext(ledger.getTrades(), profile);
   // No correlated-index guard for lab profiles: NIFTY and BANKNIFTY lab trades are separate research books.
   const cb = labCircuitBreakers[profile].canOpenTrade(portfolio.openPositionsCount, now, portfolio.unrealizedMtmLoss);
-  if (!cb.allowed) return finish(id, decideOpen({ ...earlyFacts, circuitBreakerRejected: cb.reason }));
   // Heat stop from this profile's own ledger trades: another lab's losses never pause it.
   const heat = profileHeatStop(ledger.getTrades(), profile, now);
-  if (heat.active) return finish(id, decideOpen({ ...earlyFacts, circuitBreakerRejected: heat.reason }));
+  const halt = !cb.allowed ? cb.reason ?? "circuit breaker active" : heat.active ? heat.reason ?? "heat stop active" : null;
+  // Owner decision 2026-12-29: lab lanes are paper only, so a halt tags the trade instead of refusing it. NIFTY Confluence
+  // keeps its pre-registered 20-trade protocol, halts included.
+  if (halt && profile === "lab-nifty-confluence") return finish(id, decideOpen({ ...earlyFacts, circuitBreakerRejected: halt }));
 
   // The signal's own expiry: after an expiry-day roll that is not the nearest one.
   const snapshot = await openDeps.getSnapshot(index, opp.expiry);
@@ -185,7 +187,7 @@ async function attemptLabOpen(id: string, opp: PaperOpportunity, earlyFacts: Ope
 
   if (getPaperOpportunity(id)?.openedPaperTradeId) return finish(id, ALREADY_OPEN);
   const labRunner = profile === "lab-options-runner" && opp.labMeta ? runnerEntryRisk(opp.direction, opp.labMeta.bars) : null;
-  const result = ledger.processRecommendation(analysis, now, undefined, { opportunityId: id, strategyProfile: profile, labRunner });
+  const result = ledger.processRecommendation(analysis, now, undefined, { opportunityId: id, strategyProfile: profile, labRunner, afterHalt: halt });
   const facts: OpenFacts = {
     opp,
     provenance,

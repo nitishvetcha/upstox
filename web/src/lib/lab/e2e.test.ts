@@ -236,7 +236,7 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     engine.closeDeadlineTrades(at("15:15"));
   });
 
-  it("lab-scalp-2m: the 5-minute trend pullback feed that used to record is not collected live (LIVE_DISABLED_PROFILES)", async () => {
+  it("lab-scalp-2m: the 5-minute trend pullback feed records a paper signal (owner decision 2026-12-29: paper evidence)", async () => {
     const now = at("10:12");
     const snapshot = liveSnapshot(now);
 
@@ -251,7 +251,30 @@ describe("Strategy Lab end to end (simulated market session)", () => {
     });
     assert.deepEqual(collected.errors, []);
     const created = collected.created.map((id) => m.store.getPaperOpportunity(id)!);
-    assert.equal(created.filter((o) => o.strategyProfile === "lab-scalp-2m").length, 0, "the pullback lane records nothing live");
+    assert.equal(created.filter((o) => o.strategyProfile === "lab-scalp-2m").length, 1, "the pullback lane records its signal in paper");
+  });
+
+  it("a halted lab lane still opens its paper trade and tags it afterHalt (owner decision 2026-12-29)", async () => {
+    const now = at("10:12");
+    const snapshot = liveSnapshot(now);
+    const opp = m.store.listPaperOpportunities().find((o) => o.strategyProfile === "lab-scalp-2m" && o.status === "OPEN" && !o.openedPaperTradeId);
+    assert.ok(opp, "the pullback signal from the test above is still open");
+    const { labCircuitBreakers } = await import("../services/portfolioCircuitBreaker.ts");
+    const breaker = labCircuitBreakers["lab-scalp-2m"];
+    const real = breaker.canOpenTrade.bind(breaker);
+    breaker.canOpenTrade = () => ({ allowed: false, reason: "DAILY HALT (test)" }) as ReturnType<typeof real>;
+    try {
+      m.openDeps.setOpenSnapshotProviderForTests(async () => snapshot, () => now);
+      seedLiveBooks(snapshot, now.getTime());
+      const response = await m.flow.runOpenFlow(opp.id);
+      const body = (await response.json()) as { tradeId?: string };
+      assert.equal(response.status, 201, JSON.stringify(body));
+      const trade = m.paperStore.getPaperTradingEngine().getTrades().find((t) => t.id === body.tradeId)!;
+      assert.equal(trade.afterHalt, "DAILY HALT (test)");
+      m.paperStore.getPaperTradingEngine().closeDeadlineTrades(at("15:15"));
+    } finally {
+      breaker.canOpenTrade = real;
+    }
   });
 
   it("default production config opens a 1-lot NIFTY ATM lab trade while exec-v1 keeps its own capital and trades one paper lot above its limit", async () => {

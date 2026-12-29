@@ -72,7 +72,7 @@ export function labComparison(opportunities: PaperOpportunity[], trades: PaperTr
 
 export interface LossClusterRow { group: string; bucket: string; trades: number; wins: number; netRupees: number }
 
-// Where closed paper option trades make and lose money, after charges: by entry hour, expiry day and entry spread.
+// Where closed paper option trades make and lose money, after charges: by entry hour, expiry day, entry spread and whether the lane was halted.
 // A bucket that loses across many trades is a candidate block, to be tested only on new days, never the ones counted here.
 export function lossClusters(trades: PaperTrade[]): LossClusterRow[] {
   const closed = trades.filter((t) => t.instrumentType !== "STOCK" && !NOT_CLOSED.has(t.status) && typeof t.realizedPnL === "number" && t.entryTimestamp);
@@ -92,6 +92,8 @@ export function lossClusters(trades: PaperTrade[]): LossClusterRow[] {
     add("Expiry day", istDay(t.entryTimestamp!) === t.expiry ? "Entered on expiry day" : "Not expiry day", pnl);
     const spread = t.entrySpreadPct;
     add("Entry spread", typeof spread !== "number" ? "Not recorded" : spread > 1 ? "Wider than 1%" : "1% or less", pnl);
+    // Lab trades a halted lane would have refused (afterHalt): do the halts save money?
+    add("Loss limit", t.afterHalt ? "Taken after the lane's halt" : "Normal entry", pnl);
   }
   return [...rows.values()].sort((a, b) => a.group.localeCompare(b.group) || a.bucket.localeCompare(b.bucket));
 }

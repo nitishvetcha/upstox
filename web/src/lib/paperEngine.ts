@@ -416,7 +416,7 @@ export class PaperTradingEngine {
     analysis: Analysis,
     now: Date = new Date(),
     overrideInputs?: { existingOpenRisk?: number; realizedDailyLoss?: number },
-    link: { opportunityId?: string | null; strategyProfile?: StrategyProfile; labRunner?: { direction: "LONG" | "SHORT"; atr: number } | null } = {},
+    link: { opportunityId?: string | null; strategyProfile?: StrategyProfile; labRunner?: { direction: "LONG" | "SHORT"; atr: number } | null; afterHalt?: string | null } = {},
   ): { created: boolean; trade: PaperTrade | null; reason: string } {
     const snapshot = analysis.snapshot;
     const plan = analysis.plan;
@@ -757,6 +757,7 @@ export class PaperTradingEngine {
       ...(lane === "exec-v1" ? {} : { strategyProfile: lane }),
       ...(link.labRunner && lane === "lab-options-runner" ? { labRunner: link.labRunner } : {}),
       ...(v12Trigger ? { entryTriggerPrice: v12Trigger.price } : {}),
+      ...(link.afterHalt && lane !== "exec-v1" ? { afterHalt: link.afterHalt } : {}),
       executionMode: "PAPER",
       monitoring: { status: "OK", lastValidQuoteAt: now.toISOString(), reason: null },
       riskConfigSnapshot: riskConfig,

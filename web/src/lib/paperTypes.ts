@@ -142,6 +142,9 @@ export interface PaperTrade {
   labStock?: { direction: "LONG" | "SHORT"; atr: number; riskPerShare: number; signalTime: string; stopKind: "INITIAL" | "BREAKEVEN" | "TRAIL"; lastBar: string | null } | null;
   // Lab options runner only: the underlying direction and ATR at entry, for the Day 2+ adverse-gap exit (runner.ts).
   labRunner?: { direction: "LONG" | "SHORT"; atr: number } | null;
+  // Lab paper trades only: the lane breaker or heat stop that would have refused this entry. Paper evidence keeps
+  // collecting past a halt; this tag lets readiness compare trades taken after a halt with the rest.
+  afterHalt?: string | null;
   peakPrice?: number | null; // lab trades: highest observed mark since entry, drives the trailing stop
   peakNetR?: number | null; // lab trades: highest net R (after estimated charges) since entry, for the post-entry manager
   target1: number;

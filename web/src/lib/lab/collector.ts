@@ -21,7 +21,7 @@ import { emptyRunnerGates, runnerExpiryGate, runnerRvolAt, scanAfternoonRunner, 
 import { contractObservation, type PremiumObservation } from "./premiumObservations.ts";
 import { evaluateTradeRisk } from "../services/risk/riskService.ts";
 import {
-  isLiveLabProfile, LAB_PER_TRADE_RISK, LAB_PROFILES, LAB_RULES, LAB_SINGLE_LOT_RISK, labFallbackLotSize, labRiskOverride, labSignalMaxAgeMs, RUNNER_LIVE_INDEXES, targetRFor,
+  LAB_PER_TRADE_RISK, LAB_PROFILES, LAB_RULES, LAB_SINGLE_LOT_RISK, labFallbackLotSize, labRiskOverride, labSignalMaxAgeMs, targetRFor,
   type LabOpportunityMeta, type LabProfile, type LabSignal,
 } from "./profiles.ts";
 import { recordMomentum } from "./postEntryManager.ts";
@@ -163,8 +163,8 @@ export async function collectLabOpportunities(deps: LabCollectDeps): Promise<Lab
     let rolled: Snapshot | null | undefined;
     for (const profile of LAB_PROFILES) {
       if (profile === "lab-stocks-intraday") continue; // equities: stocksLive.ts
-      if (profile === "lab-options-runner" && !RUNNER_LIVE_INDEXES.includes(index)) continue; // IS-refuted indices (profiles.ts)
-      if (!isLiveLabProfile(profile)) continue; // disabled for live trading (profiles.ts LIVE_DISABLED_PROFILES)
+      // Owner decision 2026-12-29: every lab lane scans every index in paper, so each collects forward evidence. Telegram and
+      // real money stay separate: NO_ALERT_PROFILES (profiles.ts) and REAL_MONEY_INDEXES (actionVerdict.ts).
       if (profile === "lab-focused-nifty-orb" && !(focusedNiftyOrbEnabled() && index === "nifty")) continue; // FOCUSED_NIFTY_ORB=on, NIFTY only
       if (profile === "lab-nifty-confluence" && !(confluenceEnabled() && index === "nifty")) continue; // CONFLUENCE_NIFTY_SCANNER=on, NIFTY only
       const timeframe = LAB_RULES[profile].timeframe;

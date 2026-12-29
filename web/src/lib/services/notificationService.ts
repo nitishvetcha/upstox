@@ -18,7 +18,7 @@ import { istToday } from "../time.ts";
 import { durableIo, type DurableIo } from "./durableState.ts";
 import { isPositionalStrategy } from "./trackedPicksStore.ts";
 import { labCardMoney } from "../lab/cardMoney.ts";
-import { isLabProfile, isLiveLabProfile } from "../lab/profiles.ts";
+import { isLabProfile, isAlertLabProfile } from "../lab/profiles.ts";
 import { roundTripDeliveryCharges } from "../stockV2/risk.ts";
 
 export interface NotificationConfig {
@@ -403,7 +403,7 @@ export async function notifyOpportunitySignal(
     return { alerted: false, telegram: false, discord: false, reason: "Option chain not verified: no alert" };
   }
   const lab = context.labProfile;
-  if (lab !== undefined && (!isLabProfile(lab) || !isLiveLabProfile(lab))) {
+  if (lab !== undefined && (!isLabProfile(lab) || !isAlertLabProfile(lab))) {
     return { alerted: false, telegram: false, discord: false, reason: `Lane ${lab} is disabled or unknown for live alerts` };
   }
 

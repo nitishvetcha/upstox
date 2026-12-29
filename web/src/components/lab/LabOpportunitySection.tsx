@@ -1,6 +1,6 @@
 import { listPaperOpportunities, isFixture, type PaperOpportunity } from "@/lib/services/paperOpportunityStore";
 import { PAPER_ONLY_NOTICE } from "@/lib/recommendations/actionVerdict";
-import { isLabProfile, isLiveLabProfile, labRuleSummary, profileOf, type StrategyProfile } from "@/lib/lab/profiles";
+import { isLabProfile, labRuleSummary, profileOf, type StrategyProfile } from "@/lib/lab/profiles";
 import {
   barReadinessLine, breakdownText, latestCheckLine, candleCutoffNote, gradeText, isLabSessionActivity, isWorkingLabSetup, recordBadge,
   scanStatusText, sizingText, whyNoSetupLines, ALL_ACTIVE_LANES, CANDLE_LANE_STATUS, type ProfileFilter,
@@ -46,8 +46,7 @@ export function LabOpportunitySection({ filter }: { filter: ProfileFilter }) {
   const whyNone = whyNoSetupLines(readiness, lastLabScan(), lanes, regimeCountsOn(today));
   // The 5m section says why it is quiet after its 13:30 IST entry cutoff; active trades are still managed.
   // A switched-off lane says so, so an empty tab never reads as broken.
-  const laneOff = isLabProfile(filter) && !isLiveLabProfile(filter) ? "This lane is switched off for live scanning: it lost money in paper tests. Only its past records show here."
-    : filter === "lab-focused-nifty-orb" && !focusedNiftyOrbEnabled() ? "Focused NIFTY ORB is switched off on this server (FOCUSED_NIFTY_ORB is not on). It scans nothing and records nothing."
+  const laneOff = filter === "lab-focused-nifty-orb" && !focusedNiftyOrbEnabled() ? "Focused NIFTY ORB is switched off on this server (FOCUSED_NIFTY_ORB is not on). It scans nothing and records nothing."
     : filter === "lab-nifty-confluence" && !confluenceEnabled() ? "NIFTY Confluence is switched off on this server (CONFLUENCE_NIFTY_SCANNER is not on). It scans nothing and records nothing." : null;
   const cutoffNote = filter === "lab-candle-5m" ? candleCutoffNote(new Date()) : null;
   return (
