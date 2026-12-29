@@ -9,7 +9,7 @@ import { warmMcxContractCache } from "@/lib/services/mcxContractResolver";
 import { getAccessToken } from "@/lib/services/upstoxAuth";
 import { getPaperTradingEngine } from "@/lib/services/paperStore";
 import { COLLECTOR_FILTER_VERSION } from "@/lib/services/executionFilters";
-import { execV1Records, labComparison } from "@/lib/lab/comparison";
+import { execV1Records, labComparison, lossClusters } from "@/lib/lab/comparison";
 import { runnerScorecard } from "@/lib/lab/runnerScorecard";
 import { allNews } from "@/lib/services/newsApi";
 import { execGateStatus } from "@/lib/services/execGate";
@@ -56,6 +56,8 @@ export async function GET(request: Request) {
     },
     breaker: circuitBreaker.getState(),
     labComparison: labComparison(opportunities, trades),
+    // Every closed paper option trade, all lanes: where money is made and lost after charges.
+    lossClusters: lossClusters(trades),
     runnerScorecard: runnerScorecard(opportunities, trades),
     // Today's Exec-V1 option scan: candidates evaluated, passed, and why the rest were refused (null before the first cycle).
     execV1Scan: execV1ScanOn(istDay(new Date())),

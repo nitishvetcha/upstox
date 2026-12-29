@@ -3,6 +3,8 @@
 // records only here.
 import type { PaperOpportunity } from "../services/paperOpportunityStore.ts";
 import type { PaperTrade } from "../paperTypes.ts";
+import { istMinute } from "./bars.ts";
+import { istDay } from "../paperMath.ts";
 import { classifyPopulation } from "../services/readinessPopulation.ts";
 import { isExecV1Record, LAB_PROFILES, LAB_RULES, labRuleSummary, profileOf, type LabProfile, type StrategyProfile } from "./profiles.ts";
 
@@ -23,6 +25,17 @@ export interface LabComparisonRow {
   winRate: number | null;
   profitFactor: number | null;
   excluded: Record<string, number>;
+  avgR: number | null;    // net R per costed trade: what one more trade is worth on average, after costs
+  verdict: string;        // plain reading of the numbers; never a real-money approval
+}
+
+// Below this many costed trades a lane result is mostly luck (the Confluence pre-registered test also uses 20).
+export const MIN_EVIDENCE_TRADES = 20;
+
+export function laneVerdict(costed: number, netR: number, profitFactor: number | null): string {
+  if (costed < MIN_EVIDENCE_TRADES) return `Too few trades to judge (${costed} of ${MIN_EVIDENCE_TRADES})`;
+  if (netR <= 0) return "Losing after costs";
+  return profitFactor !== null && profitFactor >= 1.3 ? "Making money in paper: keep testing" : "About break-even after costs";
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -51,6 +64,34 @@ export function labComparison(opportunities: PaperOpportunity[], trades: PaperTr
       winRate: realized.length ? round2(realized.filter((r) => r > 0).length / realized.length) : null,
       profitFactor: grossLoss > 0 ? round2(grossWin / grossLoss) : null,
       excluded,
+      avgR: realized.length ? round2(realized.reduce((sum, r) => sum + r, 0) / realized.length) : null,
+      verdict: laneVerdict(realized.length, round2(realized.reduce((sum, r) => sum + r, 0)), grossLoss > 0 ? round2(grossWin / grossLoss) : null),
     };
   });
+}
+
+export interface LossClusterRow { group: string; bucket: string; trades: number; wins: number; netRupees: number }
+
+// Where closed paper option trades make and lose money, after charges: by entry hour, expiry day and entry spread.
+// A bucket that loses across many trades is a candidate block, to be tested only on new days, never the ones counted here.
+export function lossClusters(trades: PaperTrade[]): LossClusterRow[] {
+  const closed = trades.filter((t) => t.instrumentType !== "STOCK" && !NOT_CLOSED.has(t.status) && typeof t.realizedPnL === "number" && t.entryTimestamp);
+  const rows = new Map<string, LossClusterRow>();
+  const add = (group: string, bucket: string, pnl: number) => {
+    const key = `${group}|${bucket}`;
+    const row = rows.get(key) ?? { group, bucket, trades: 0, wins: 0, netRupees: 0 };
+    row.trades += 1;
+    if (pnl > 0) row.wins += 1;
+    row.netRupees = round2(row.netRupees + pnl);
+    rows.set(key, row);
+  };
+  for (const t of closed) {
+    const pnl = t.realizedPnL as number;
+    const hour = Math.floor(istMinute(t.entryTimestamp!) / 60);
+    add("Entry time (IST)", `${String(hour).padStart(2, "0")}:00 to ${String(hour + 1).padStart(2, "0")}:00`, pnl);
+    add("Expiry day", istDay(t.entryTimestamp!) === t.expiry ? "Entered on expiry day" : "Not expiry day", pnl);
+    const spread = t.entrySpreadPct;
+    add("Entry spread", typeof spread !== "number" ? "Not recorded" : spread > 1 ? "Wider than 1%" : "1% or less", pnl);
+  }
+  return [...rows.values()].sort((a, b) => a.group.localeCompare(b.group) || a.bucket.localeCompare(b.bucket));
 }

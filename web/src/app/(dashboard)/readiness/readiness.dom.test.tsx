@@ -32,11 +32,11 @@ const report = {
   labComparison: [
     {
       profile: "lab-candle-5m", label: "5m Candle Lab", rules: "5m bars · stop -25% · T1 +37.5% (1.5R) · trail to entry at +1R · time exit 25m",
-      signals: 3, openTrades: 1, closedTrades: 2, costedTrades: 2, netR: 1, winRate: 0.5, profitFactor: 2, excluded: { still_open: 1 },
+      signals: 3, openTrades: 1, closedTrades: 2, costedTrades: 2, netR: 1, winRate: 0.5, profitFactor: 2, excluded: { still_open: 1 }, avgR: 0.5, verdict: "Too few trades to judge (2 of 20)",
     },
     {
       profile: "lab-scalp-2m", label: "2m Scalp Lab", rules: "2m bars · stop -18% · T1 +22% (1.22R) · no trail · time exit 8m · spread <= 0.8% of LTP",
-      signals: 0, openTrades: 0, closedTrades: 0, costedTrades: 0, netR: 0, winRate: null, profitFactor: null, excluded: {},
+      signals: 0, openTrades: 0, closedTrades: 0, costedTrades: 0, netR: 0, winRate: null, profitFactor: null, excluded: {}, avgR: null, verdict: "Too few trades to judge (0 of 20)",
     },
   ],
   mcxContractHealth: [],
@@ -69,13 +69,13 @@ test("the Strategy Lab Comparison table renders one row per lab profile with its
   const candle = rows.find((tr) => cellsOf(tr)[0] === "5m Candle Lab");
   assert.ok(candle, "the 5m Candle Lab row is rendered");
   assert.deepEqual(cellsOf(candle), [
-    "5m Candle Lab", "3", "1", "2", "2", "1.00", "50%", "2.00",
+    "5m Candle Lab", "Too few trades to judge (2 of 20)", "3", "1", "2", "2", "1.00", "0.50", "50%", "2.00",
     "5m bars · stop -25% · T1 +37.5% (1.5R) · trail to entry at +1R · time exit 25m", "still_open 1",
   ]);
   const scalp = rows.find((tr) => cellsOf(tr)[0] === "2m Scalp Lab");
   assert.ok(scalp, "the 2m Scalp Lab row is rendered");
   assert.deepEqual(cellsOf(scalp), [
-    "2m Scalp Lab", "0", "0", "0", "0", "0.00", "—", "—",
+    "2m Scalp Lab", "Too few trades to judge (0 of 20)", "0", "0", "0", "0", "0.00", "—", "—", "—",
     "2m bars · stop -18% · T1 +22% (1.22R) · no trail · time exit 8m · spread <= 0.8% of LTP", "none",
   ]);
   await act(async () => root.unmount());

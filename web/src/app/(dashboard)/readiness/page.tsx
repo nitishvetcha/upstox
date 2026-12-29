@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { StrategyReadinessReport } from "@/lib/services/strategyReadiness";
 import type { McxContractHealth } from "@/lib/services/mcxContractHealth";
-import type { LabComparisonRow } from "@/lib/lab/comparison";
+import type { LabComparisonRow, LossClusterRow } from "@/lib/lab/comparison";
 import type { RunnerScorecard } from "@/lib/lab/runnerScorecard";
 import { numText } from "@/lib/displayNumbers";
 import { breakerLine, grossToNetText, persistenceLine, type HealthLine } from "@/lib/paperHealth";
@@ -15,6 +15,7 @@ type Payload = {
   gate?: { entries: "ACTIVE" | "PAUSED" | "IDLE"; eventRisk: string; line: string };
   strategies: StrategyReadinessReport[];
   labComparison?: LabComparisonRow[];
+  lossClusters?: LossClusterRow[];
   runnerScorecard?: RunnerScorecard;
   mcxContractHealth: McxContractHealth[];
   disclaimer: string;
@@ -216,10 +217,23 @@ export default function ReadinessPage() {
       <p className="mb-3 text-xs text-zinc-500">Paper-only research profiles, kept out of the exec-v1 cards above. Not evidence for real-money trading.</p>
       <div className="max-h-[70vh] overflow-auto rounded-xl border border-zinc-800 bg-zinc-900 p-4">
         <table className="w-full min-w-180 text-left text-sm tabular-nums">
-          <thead className="sticky top-0 z-10 bg-zinc-900 text-xs text-zinc-500"><tr>{["Profile", "Signals", "Open", "Closed", "Costed", "Net R", "Win rate", "PF", "Rules", "Excluded"].map((h) => <th key={h} className="whitespace-nowrap px-3 py-2 text-left font-medium">{h}</th>)}</tr></thead>
-          <tbody>{(data.labComparison ?? []).map((row) => <tr key={row.profile} className="border-t border-zinc-800 align-top"><td className="whitespace-nowrap px-3 py-2 font-medium text-zinc-100">{row.label}</td><td className="whitespace-nowrap px-3 py-2">{plain(row.signals)}</td><td className="whitespace-nowrap px-3 py-2">{plain(row.openTrades)}</td><td className="whitespace-nowrap px-3 py-2">{plain(row.closedTrades)}</td><td className="whitespace-nowrap px-3 py-2">{plain(row.costedTrades)}</td><td className="whitespace-nowrap px-3 py-2 font-mono">{numText(row.netR)}</td><td className="whitespace-nowrap px-3 py-2">{pct(row.winRate)}</td><td className="whitespace-nowrap px-3 py-2 font-mono">{numText(row.profitFactor)}</td><td className="px-3 py-2 text-xs text-zinc-400">{row.rules}</td><td className="px-3 py-2 text-xs text-zinc-500">{Object.entries(row.excluded).map(([k, n]) => `${k} ${n}`).join(" · ") || "none"}</td></tr>)}</tbody>
+          <thead className="sticky top-0 z-10 bg-zinc-900 text-xs text-zinc-500"><tr>{["Profile", "Verdict", "Signals", "Open", "Closed", "Costed", "Net R", "Avg R / trade", "Win rate", "PF", "Rules", "Excluded"].map((h) => <th key={h} className="whitespace-nowrap px-3 py-2 text-left font-medium">{h}</th>)}</tr></thead>
+          <tbody>{(data.labComparison ?? []).map((row) => <tr key={row.profile} className="border-t border-zinc-800 align-top"><td className="whitespace-nowrap px-3 py-2 font-medium text-zinc-100">{row.label}</td><td className="px-3 py-2 text-xs text-zinc-300">{row.verdict}</td><td className="whitespace-nowrap px-3 py-2">{plain(row.signals)}</td><td className="whitespace-nowrap px-3 py-2">{plain(row.openTrades)}</td><td className="whitespace-nowrap px-3 py-2">{plain(row.closedTrades)}</td><td className="whitespace-nowrap px-3 py-2">{plain(row.costedTrades)}</td><td className="whitespace-nowrap px-3 py-2 font-mono">{numText(row.netR)}</td><td className="whitespace-nowrap px-3 py-2 font-mono">{numText(row.avgR)}</td><td className="whitespace-nowrap px-3 py-2">{pct(row.winRate)}</td><td className="whitespace-nowrap px-3 py-2 font-mono">{numText(row.profitFactor)}</td><td className="px-3 py-2 text-xs text-zinc-400">{row.rules}</td><td className="px-3 py-2 text-xs text-zinc-500">{Object.entries(row.excluded).map(([k, n]) => `${k} ${n}`).join(" · ") || "none"}</td></tr>)}</tbody>
         </table>
       </div>
+    </section>
+
+    <section>
+      <h2 className="mb-1 text-lg font-semibold text-zinc-100">Where paper trades make and lose money</h2>
+      <p className="mb-3 text-xs text-zinc-500">Every closed paper option trade, all lanes, in ₹ after charges. A group that keeps losing over many trades is a case to block, then test the block only on new days.</p>
+      {(data.lossClusters ?? []).length === 0 ? <p className="text-sm text-zinc-400">No closed paper option trades yet.</p> : (
+        <div className="overflow-auto rounded-xl border border-zinc-800 bg-zinc-900 p-4">
+          <table className="w-full min-w-120 text-left text-sm tabular-nums">
+            <thead className="text-xs text-zinc-500"><tr>{["Group", "Case", "Trades", "Wins", "Net ₹"].map((h) => <th key={h} className="px-3 py-2 font-medium">{h}</th>)}</tr></thead>
+            <tbody>{(data.lossClusters ?? []).map((r) => <tr key={r.group + r.bucket} className="border-t border-zinc-800"><td className="px-3 py-2 text-zinc-400">{r.group}</td><td className="px-3 py-2 text-zinc-100">{r.bucket}</td><td className="px-3 py-2">{plain(r.trades)}</td><td className="px-3 py-2">{plain(r.wins)}</td><td className={`px-3 py-2 font-mono ${r.netRupees < 0 ? "text-red-400" : "text-emerald-400"}`}>{numText(r.netRupees)}</td></tr>)}</tbody>
+          </table>
+        </div>
+      )}
     </section>
 
     <section><h2 className="mb-3 text-lg font-semibold text-zinc-100">MCX Contract Health</h2><div className="grid gap-3 md:grid-cols-2">{data.mcxContractHealth.map((contract) => <article key={contract.underlying} className="rounded-xl border border-zinc-800 bg-zinc-900 p-4"><div className="flex justify-between gap-2"><h3 className="font-semibold">{contract.underlying.toUpperCase()}</h3><span className={`rounded border px-2 py-1 text-xs ${tone(contract.status)}`}>{contract.status.replace(/_/g, " ")}</span></div><p className="mt-2 font-mono text-xs text-zinc-400">{contract.instrumentKey}{contract.configuredExpiry ? ` · Exp: ${contract.configuredExpiry}` : ""}</p><p className="mt-2 text-sm text-zinc-300">{contract.message}</p></article>)}</div></section>

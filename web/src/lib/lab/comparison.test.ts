@@ -98,3 +98,28 @@ describe("execV1Records", () => {
     assert.deepEqual(out.trades.map((t) => t.id), ["t-exec"]);
   });
 });
+
+describe("laneVerdict and lossClusters", () => {
+  it("never calls a lane good below 20 costed trades, and calls a net loser losing", async () => {
+    const { laneVerdict } = await import("./comparison.ts");
+    assert.equal(laneVerdict(4, 9, 3), "Too few trades to judge (4 of 20)");
+    assert.equal(laneVerdict(25, -1, 0.8), "Losing after costs");
+    assert.equal(laneVerdict(25, 6, 1.5), "Making money in paper: keep testing");
+    assert.equal(laneVerdict(25, 1, 1.1), "About break-even after costs");
+  });
+
+  it("groups closed option trades by IST entry hour, expiry day and spread, in rupees after charges", async () => {
+    const { lossClusters } = await import("./comparison.ts");
+    const rows = lossClusters([
+      trade("a", { status: "STOP_HIT", entryTimestamp: "2026-12-29T09:00:00.000Z", expiry: "2026-12-29", realizedPnL: -100, entrySpreadPct: 2 }), // 14:30 IST, expiry day
+      trade("b", { status: "TARGET_HIT", entryTimestamp: "2026-12-28T04:00:00.000Z", expiry: "2026-12-29", realizedPnL: 60, entrySpreadPct: 0.5 }), // 09:30 IST
+      trade("c", { status: "OPEN", entryTimestamp: "2026-12-28T04:00:00.000Z", expiry: "2026-12-29", realizedPnL: null }),
+    ]);
+    const find = (bucket: string) => rows.find((r) => r.bucket === bucket);
+    assert.deepEqual(find("14:00 to 15:00"), { group: "Entry time (IST)", bucket: "14:00 to 15:00", trades: 1, wins: 0, netRupees: -100 });
+    assert.equal(find("Entered on expiry day")!.netRupees, -100);
+    assert.equal(find("Not expiry day")!.wins, 1);
+    assert.equal(find("Wider than 1%")!.trades, 1);
+    assert.equal(rows.reduce((n, r) => n + (r.group === "Expiry day" ? r.trades : 0), 0), 2);
+  });
+});
